@@ -1,4 +1,4 @@
-<package name='TargetedBeast' version='1.1.0'>
+<package name='mixedEMAT' version='0.0.1'>
   <depends on='BEAST.base' atleast='2.7.2'/>
   <depends on='BEAST.app' atleast='2.7.2'/>
 
@@ -6,39 +6,39 @@
       <service type="beast.base.core.BEASTInterface">
 
 
-        <provider classname="targetedbeast.edgeweights.EdgeWeights"/>
-        <provider classname="targetedbeast.edgeweights.ConsensusWeights"/>
-        <provider classname="targetedbeast.edgeweights.ParsimonyWeights"/>
-        <provider classname="targetedbeast.edgeweights.ParsimonyWeights2"/>
-        <provider classname="targetedbeast.edgeweights.PCAWeights"/>
-        <provider classname="targetedbeast.edgeweights.FelsensteinWeights"/>
-        <provider classname="targetedbeast.edgeweights.CombinedEdgeWeights"/>
+        <provider classname="mixedEMAT.edgeweights.EdgeWeights"/>
+        <provider classname="mixedEMAT.edgeweights.ConsensusWeights"/>
+        <provider classname="mixedEMAT.edgeweights.ParsimonyWeights"/>
+        <provider classname="mixedEMAT.edgeweights.ParsimonyWeights2"/>
+        <provider classname="mixedEMAT.edgeweights.PCAWeights"/>
+        <provider classname="mixedEMAT.edgeweights.FelsensteinWeights"/>
+        <provider classname="mixedEMAT.edgeweights.CombinedEdgeWeights"/>
         
-        <provider classname="targetedbeast.init.ensureNoZeroEdgeLength"/>
+        <provider classname="mixedEMAT.init.ensureNoZeroEdgeLength"/>
 
-        <provider classname="targetedbeast.likelihood.SlowTreeLikelihood"/>
-        <provider classname="targetedbeast.likelihood.SlowBeerLikelihoodCore"/>
-        <provider classname="targetedbeast.likelihood.SlowBeerLikelihoodCore4"/>
-        <provider classname="targetedbeast.likelihood.RapidTreeLikelihood"/>
-        <provider classname="targetedbeast.logger.CladeLogger"/>
+        <provider classname="mixedEMAT.likelihood.SlowTreeLikelihood"/>
+        <provider classname="mixedEMAT.likelihood.SlowBeerLikelihoodCore"/>
+        <provider classname="mixedEMAT.likelihood.SlowBeerLikelihoodCore4"/>
+        <provider classname="mixedEMAT.likelihood.RapidTreeLikelihood"/>
+        <provider classname="mixedEMAT.logger.CladeLogger"/>
 
-        <provider classname="targetedbeast.alignment.ConsensusAlignment"/>
-        <provider classname="targetedbeast.alignment.RapidAlignment"/>
+        <provider classname="mixedEMAT.alignment.ConsensusAlignment"/>
+        <provider classname="mixedEMAT.alignment.RapidAlignment"/>
 
-        <provider classname="targetedbeast.coalescent.RapidTreeIntervals"/>
+        <provider classname="mixedEMAT.coalescent.RapidTreeIntervals"/>
 
-        <provider classname="targetedbeast.operators.AdaptableOperatorSampler"/>
-        <provider classname="targetedbeast.operators.IntervalScaleOperator"/>
-        <provider classname="targetedbeast.operators.BactrianIntervalScaleOperator"/>
-        <provider classname="targetedbeast.operators.HeightBasedNodeRandomizer"/>
-        <provider classname="targetedbeast.operators.WeightBasedNodeRandomizer"/>
-        <provider classname="targetedbeast.operators.RangeSlide"/>
-        <provider classname="targetedbeast.operators.TargetedWilsonBalding"/>
-        <provider classname="targetedbeast.operators.TargetedWilsonBaldingFixedHeight"/>
-        <provider classname="targetedbeast.operators.WeightedWideOperator"/>
-        <provider classname="targetedbeast.operators.NodeRandomizer"/>
+        <provider classname="mixedEMAT.operators.AdaptableOperatorSampler"/>
+        <provider classname="mixedEMAT.operators.IntervalScaleOperator"/>
+        <provider classname="mixedEMAT.operators.BactrianIntervalScaleOperator"/>
+        <provider classname="mixedEMAT.operators.HeightBasedNodeRandomizer"/>
+        <provider classname="mixedEMAT.operators.WeightBasedNodeRandomizer"/>
+        <provider classname="mixedEMAT.operators.RangeSlide"/>
+        <provider classname="mixedEMAT.operators.TargetedWilsonBalding"/>
+        <provider classname="mixedEMAT.operators.TargetedWilsonBaldingFixedHeight"/>
+        <provider classname="mixedEMAT.operators.WeightedWideOperator"/>
+        <provider classname="mixedEMAT.operators.NodeRandomizer"/>
 
-        <provider classname="targetedbeast.operatorschedule.TargetedOperatorSchedule"/>
+        <provider classname="mixedEMAT.operatorschedule.TargetedOperatorSchedule"/>
     </service>
 
   <!-- Add other dependencies as necessary. -->

@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<beast version="2.7"
+       namespace="beast.pkgmaker
+                 :beast.base.inference
+                 :beast.base.evolution.alignment
+                 :beast.base.evolution.tree
+                 :beast.base.evolution.tree.coalescent
+                 :beast.base.evolution.sitemodel
+                 :beast.base.evolution.substitutionmodel
+                 :beast.base.evolution.likelihood
+                 :beast.base.evolution.operator
+                 :beast.base.inference.parameter
+                 :mixedEMAT.operatorschedule">
+
+    <!-- 1. Simulated Alignment -->
+    <data id="alignment" dataType="nucleotide">
+        <sequence id="seq_Taxon1" taxon="Taxon1" totalcount="4">AAAAAAAAAA</sequence>
+        <sequence id="seq_Taxon2" taxon="Taxon2" totalcount="4">AAAAAAATTT</sequence>
+        <sequence id="seq_Taxon3" taxon="Taxon3" totalcount="4">TTTTTTTAAA</sequence>
+    </data>
+
+    <!-- 2. Simple JC69 Site Model -->
+    <siteModel id="siteModel" spec="SiteModel">
+        <substModel id="jc69" spec="JukesCantor"/>
+    </siteModel>
+
+    <!-- 3. Random Starting Tree -->
+    <tree id="tree" spec="RandomTree">
+        <taxonset id="taxa" spec="TaxonSet" alignment="@alignment"/>
+        <populationModel id="popModel" spec="ConstantPopulation">
+            <parameter id="popSize" spec="RealParameter" name="popSize" value="1.0"/>
+        </populationModel>
+    </tree>
+
+    <!-- 4. Main MCMC Runner -->
+    <run id="mcmc" spec="MCMC" chainLength="1000">
+        
+        <!-- Custom Operator Schedule (lowercase input name) -->
+        <operatorschedule id="targetedSchedule" spec="TargetedOperatorSchedule"/>
+
+        <state id="state" storeEvery="100">
+            <stateNode idref="tree"/>
+        </state>
+
+        <!-- Likelihood -->
+        <distribution id="posterior" spec="CompoundDistribution">
+            <distribution id="likelihood" spec="TreeLikelihood" data="@alignment" tree="@tree" siteModel="@siteModel"/>
+        </distribution>
+
+        <!-- Standard Tree Operators -->
+        <operator id="WilsonBalding" spec="WilsonBalding" tree="@tree" weight="1.0"/>
+        <operator id="SubtreeSlide" spec="SubtreeSlide" tree="@tree" weight="1.0"/>
+
+        <!-- Screen Output -->
+        <logger id="screenlog" logEvery="100">
+            <log idref="posterior"/>
+            <log idref="likelihood"/>
+        </logger>
+    </run>
+</beast>
