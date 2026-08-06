@@ -26,6 +26,7 @@ public class ConsensusAlignment extends Alignment {
 
     @Override
     public void initAndValidate() {
+
         Alignment data = alignmentInput.get();
         m_dataType = data.getDataType();
 
@@ -36,7 +37,7 @@ public class ConsensusAlignment extends Alignment {
 
         calcPatterns();
         setupAscertainment();
-        
+                
 //        // print out all the data to sysout by taxa
 //		System.out.print("[");
 //		for (int i = 0; i < taxaNames.size(); i++) {

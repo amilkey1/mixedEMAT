@@ -23,6 +23,7 @@
         <provider classname="mixedEMAT.logger.CladeLogger"/>
 
         <provider classname="mixedEMAT.alignment.ConsensusAlignment"/>
+        <provider classname="mixedEMAT.alignment.ParsimonyFilteredAlignment"/>
         <provider classname="mixedEMAT.alignment.RapidAlignment"/>
 
         <provider classname="mixedEMAT.coalescent.RapidTreeIntervals"/>

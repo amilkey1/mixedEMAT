@@ -75,7 +75,7 @@ public class RapidAlignment extends Alignment {
 
     @Override
     public void initAndValidate() {
-
+  
         if (sequenceInput.get().size() == 0 && defaultInput.get().size() == 0) {
             throw new IllegalArgumentException("Either a sequence input must be specified, or a map of strings must be specified");
         }
@@ -117,6 +117,7 @@ public class RapidAlignment extends Alignment {
             sortByTaxonSet(taxonSetInput.get());
         }
         Log.info.println(toString(false));
+
     }
 
     /**
