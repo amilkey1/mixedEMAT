@@ -26,12 +26,12 @@ public class ParsimonyFilteredAlignment extends Alignment {
     	
         Alignment rawAlignment = rawAlignmentInput.get();
         
-     // Check if source alignment exists and contains sites
+        // Check if source alignment exists and contains sites
         if (rawAlignment == null || rawAlignment.getSiteCount() == 0) {
             throw new IllegalArgumentException("Source alignment is null or empty!");
         }
         
-     // 1. Initialize/clear stateCounts inherited from standard Alignment
+        // 1. Initialize/clear stateCounts inherited from standard Alignment
         if (this.stateCounts == null) {
             this.stateCounts = new ArrayList<>();
         } else {
@@ -62,10 +62,44 @@ public class ParsimonyFilteredAlignment extends Alignment {
                 selectedSiteIndices.add(site);
             }
         }
+        
+        // account for possibility of 0 sites in either group
+        if (selectedSiteIndices.isEmpty()) {
+        	System.out.println(String.format("alignment %s is empty", getID()));
+        	
+        	// make up a new unknown site
+        	this.counts = new ArrayList<>();
+        	int unknownState = dataType.getStateCount();
+        	
+        	for (int i = 0; i < taxonCount; i++) {
+                List<Integer> taxonStates = new ArrayList<>();
+                taxonStates.add(unknownState);
+                this.counts.add(taxonStates);
+            }
+        	
+        	calcPatterns();
+        	
+        	// set pattern weight to 0 so this site will not get included in the likelihood calculation
+        	this.patternWeight = new int[]{0};
+        	
+            return;
+        }
 
         // Initialize pattern structures for the selected sites
         filterSites(rawAlignment, selectedSiteIndices);
         
+    }
+    
+    @Override
+    public int getSiteCount() {
+        // Returns 0 if patternWeight is empty
+        return (patternWeight == null || patternWeight.length == 0) ? 0 : super.getSiteCount();
+    }
+    
+    @Override
+    public int getPatternCount() {
+        // Standard BEAST 2 TreeLikelihood checks getPatternCount() first
+        return (patternWeight == null || patternWeight.length == 0) ? 0 : super.getPatternCount();
     }
 
     private boolean isSiteInformative(Alignment alignment, int siteIndex, int taxonCount, DataType dataType) {

@@ -14,16 +14,16 @@
                  :mixedEMAT.operatorschedule
                  :mixedEMAT.alignment">
 
-    <!-- 1. Simulated Alignment -->
+    <!-- Alignment -->
     <data id="alignment" dataType="nucleotide">
         <sequence id="seq_Taxon1" taxon="Taxon1" totalcount="4">AT</sequence>
         <sequence id="seq_Taxon2" taxon="Taxon2" totalcount="4">AA</sequence>
-        <sequence id="seq_Taxon3" taxon="Taxon3" totalcount="4">TT</sequence>
-        <sequence id="seq_Taxon4" taxon="Taxon4" totalcount="4">TT</sequence>
+        <sequence id="seq_Taxon3" taxon="Taxon3" totalcount="4">TC</sequence>
+        <sequence id="seq_Taxon4" taxon="Taxon4" totalcount="4">TC</sequence>
 
     </data>
     
-    <!-- 2. Parsimony Informative Alignment -->
+    <!-- Parsimony Informative Alignment -->
 	<distribution id="informativeLikelihood" spec="TreeLikelihood" tree="@tree" siteModel="@siteModel">
 
 		<data id="informativeSites" 
@@ -32,7 +32,7 @@
 			keepInformative="true"/>
 	</distribution>
 
-    <!-- 2. Parsimony Uninformative Alignment -->
+    <!-- Parsimony Uninformative Alignment -->
 	<distribution id="uninformativeLikelihood" spec="TreeLikelihood" tree="@tree" siteModel="@siteModel">
 
 		<data id="uninformativeSites" 
@@ -41,12 +41,12 @@
 			keepInformative="false"/>
 	</distribution>
 	
-    <!-- 4. Simple JC69 Site Model -->
+    <!-- Site Model -->
     <siteModel id="siteModel" spec="SiteModel">
         <substModel id="jc69" spec="JukesCantor"/>
     </siteModel>
 
-    <!-- 5. Random Starting Tree -->
+    <!-- Random Starting Tree -->
     <tree id="tree" spec="RandomTree">
         <taxonset id="taxa" spec="TaxonSet" alignment="@alignment"/>
         <populationModel id="popModel" spec="ConstantPopulation">
@@ -54,7 +54,7 @@
         </populationModel>
     </tree>
 
-    <!-- 6. Main MCMC Runner -->
+    <!-- MCMC settings -->
     <run id="mcmc" spec="MCMC" chainLength="1000">
         
         <!-- Custom Operator Schedule (lowercase input name) -->
@@ -64,10 +64,12 @@
             <stateNode idref="tree"/>
         </state>
 
-        <!-- Likelihood -->
-        <distribution id="likelihood" spec="CompoundDistribution">
-			<distribution idref="informativeLikelihood"/>
-            <distribution idref="uninformativeLikelihood"/>
+        <!-- Posterior -->
+        <distribution id="posterior" spec="CompoundDistribution">
+        	<distribution id="likelihood" spec="CompoundDistribution">
+				<distribution idref="informativeLikelihood"/>
+            	<distribution idref="uninformativeLikelihood"/>
+        	</distribution>
         </distribution>
 
         <!-- Standard Tree Operators -->
@@ -76,8 +78,15 @@
 
         <!-- Screen Output -->
         <logger id="screenlog" logEvery="100">
+        	<log idref="posterior"/>
             <log idref="informativeLikelihood"/>
             <log idref="uninformativeLikelihood"/>
+            <log idref="likelihood"/>
         </logger>
+        
+		<!-- Tree file output-->
+		<logger id="treelog" spec="Logger" fileName="sample.trees" logEvery="100" mode="tree">
+			<log idref="tree"/>
+		</logger>
     </run>
 </beast>
