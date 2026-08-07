@@ -1,1 +1,1 @@
-## Package currently is just a copy of TargetedBeast for further development.
+# So far, this package splits alignment into two groups, parsimony informative and parsimony uninformative. Parsimony uninformative sites go into EMAT likelihood class for likelihood calculation. Also, the mutation store classes initializes mutations at variable parsimony uninformative sites by placing them on random branches, which may not always be consistent with the sampled history. No calculations have been tested.
