@@ -31,14 +31,14 @@ public class ParsimonyFilteredAlignment extends Alignment {
             throw new IllegalArgumentException("Source alignment is null or empty!");
         }
         
-        // 1. Initialize/clear stateCounts inherited from standard Alignment
+        // Clear stateCounts inherited from standard Alignment
         if (this.stateCounts == null) {
             this.stateCounts = new ArrayList<>();
         } else {
             this.stateCounts.clear();
         }
 
-        // 2. Populate stateCounts from the source alignment or DataType
+        // populate stateCounts from the source alignment (DataType)
         boolean keepInformative = keepInformativeInput.get();
         
         this.taxaNames = rawAlignment.getTaxaNames();

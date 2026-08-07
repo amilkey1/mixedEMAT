@@ -16,10 +16,10 @@
 
     <!-- Alignment -->
     <data id="alignment" dataType="nucleotide">
-        <sequence id="seq_Taxon1" taxon="Taxon1" totalcount="4">AT</sequence>
-        <sequence id="seq_Taxon2" taxon="Taxon2" totalcount="4">AA</sequence>
-        <sequence id="seq_Taxon3" taxon="Taxon3" totalcount="4">TC</sequence>
-        <sequence id="seq_Taxon4" taxon="Taxon4" totalcount="4">TC</sequence>
+        <sequence id="seq_Taxon1" taxon="Taxon1" totalcount="4">AC</sequence>
+        <sequence id="seq_Taxon2" taxon="Taxon2" totalcount="4">AC</sequence>
+        <sequence id="seq_Taxon3" taxon="Taxon3" totalcount="4">TT</sequence>
+        <sequence id="seq_Taxon4" taxon="Taxon4" totalcount="4">TA</sequence>
 
     </data>
     
@@ -33,8 +33,9 @@
 	</distribution>
 
     <!-- Parsimony Uninformative Alignment -->
-	<distribution id="uninformativeLikelihood" spec="TreeLikelihood" tree="@tree" siteModel="@siteModel">
-
+	<distribution id="uninformativeLikelihood" spec="mixedEMAT.likelihood.EmatLikelihood" tree="@tree" siteModel="@siteModel">
+	
+	<!-- <distribution id="uninformativeLikelihood" spec="TreeLikelihood" tree="@tree" siteModel="@siteModel"> -->
 		<data id="uninformativeSites" 
 			spec="mixedEMAT.alignment.ParsimonyFilteredAlignment" 
 			alignment="@alignment" 
@@ -62,14 +63,30 @@
 
         <state id="state" storeEvery="100">
             <stateNode idref="tree"/>
+            
+            <!-- call MutationStore -->
+            <stateNode id="mutationStore"
+                       spec="mixedEMAT.mutations.MutationStore" 
+                       tree="@tree" 
+                       data="@uninformativeSites"/>
         </state>
 
         <!-- Posterior -->
+        
         <distribution id="posterior" spec="CompoundDistribution">
+        	<!-- Prior -->
+			<distribution id="prior" spec="CompoundDistribution">
+				<distribution id="YuleModel" spec="beast.base.evolution.speciation.YuleModel" tree="@tree">
+                    <birthDiffRate spec="parameter.RealParameter" id="birthRate" value="1.0"/>
+                    </distribution>
+        	</distribution>
+        	
+        	<!-- Likelihood -->
         	<distribution id="likelihood" spec="CompoundDistribution">
 				<distribution idref="informativeLikelihood"/>
             	<distribution idref="uninformativeLikelihood"/>
         	</distribution>
+        	
         </distribution>
 
         <!-- Standard Tree Operators -->

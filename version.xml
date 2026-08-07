@@ -16,6 +16,7 @@
         
         <provider classname="mixedEMAT.init.ensureNoZeroEdgeLength"/>
 
+        <provider classname="mixedEMAT.likelihood.EmatLikelihood"/>
         <provider classname="mixedEMAT.likelihood.SlowTreeLikelihood"/>
         <provider classname="mixedEMAT.likelihood.SlowBeerLikelihoodCore"/>
         <provider classname="mixedEMAT.likelihood.SlowBeerLikelihoodCore4"/>
@@ -40,6 +41,8 @@
         <provider classname="mixedEMAT.operators.NodeRandomizer"/>
 
         <provider classname="mixedEMAT.operatorschedule.TargetedOperatorSchedule"/>
+        
+        <provider classname="mixedEMAT.mutations.MutationStore"/>
     </service>
 
   <!-- Add other dependencies as necessary. -->
