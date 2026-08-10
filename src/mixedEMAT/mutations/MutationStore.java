@@ -19,8 +19,9 @@ import beast.base.inference.StateNode;
 
 @Description("This class stores information about mutations")
 
-// TODO: not sure if TreeLikelihood is the correct way to do this; doing this for now to access tree and alignment
 public class MutationStore extends StateNode {
+	
+	private static final MutationStore INSTANCE = new MutationStore();
 	
 	// Inputs for XML parsing
     public final Input<Tree> treeInput = new Input<>(
@@ -29,19 +30,26 @@ public class MutationStore extends StateNode {
     public final Input<Alignment> dataInput = new Input<>(
         "data", "Sequence data used to initialize sites and taxons", Validate.OPTIONAL);
     
-	// [nodeId][i]
-	private int[][] siteIndices;
-	private byte[][] fromStates;
-	private byte[][] toStates;
-	private int[] mutationCounts; // number of mutations per branch
+	// [nodeId][index]
+    // index corresponds to the mutation event we are discussing
+	private static int[][] siteIndices;
+	private static byte[][] fromStates;
+	private static byte[][] toStates;
+	private static int[] mutationCounts; // number of mutations per branch
+	private static double[][] mutationTimes; // timing of mutations
 	
 	// Backup state arrays for MCMC store/restore operations
-    private int[][] storedSiteIndices;
-    private byte[][] storedFromStates;
-    private byte[][] storedToStates;
-    private int[] storedMutationCounts;
+    private static int[][] storedSiteIndices;
+    private static byte[][] storedFromStates;
+    private static byte[][] storedToStates;
+    private static int[] storedMutationCounts;
+    private static double[][] storedMutationTimes;
 	
 	private static final int initialCapacityPerBranch = 16; // 16 may be a safe start since most branches won't have near 16 mutations
+	
+	public static MutationStore getInstance() {
+		return INSTANCE;
+	}
 	
 	public MutationStore() {	
 	}
@@ -51,6 +59,7 @@ public class MutationStore extends StateNode {
 		this.fromStates = new byte[maxNodeCount][initialCapacityPerBranch];
 		this.toStates = new byte[maxNodeCount][initialCapacityPerBranch];
 		this.mutationCounts = new int[maxNodeCount];
+		this.mutationTimes = new double[maxNodeCount][initialCapacityPerBranch];
 	}
 
 	@Override
@@ -88,8 +97,8 @@ public class MutationStore extends StateNode {
 		Node[] taxonNodes = new Node[taxonCount];
 		for (int taxon = 0; taxon < taxonCount; taxon++) {
 			String taxonNameString = alignment.getTaxaNames().get(taxon);
-			int taxonNameInt = alignment.getTaxonIndex(taxonNameString)
-;			taxonNodes[taxon] = tree.getNode(taxonNameInt);
+			int taxonNameInt = alignment.getTaxonIndex(taxonNameString);			
+			taxonNodes[taxon] = tree.getNode(taxonNameInt);
 			if (taxonNodes[taxon] == null) {
 				// if node names aren't mapped
 				taxonNodes[taxon] = tree.getNode(taxon);
@@ -142,6 +151,7 @@ public class MutationStore extends StateNode {
 			siteIndices[nodeId] = Arrays.copyOf(siteIndices[nodeId], newCapacity);
 			fromStates[nodeId] = Arrays.copyOf(fromStates[nodeId], newCapacity);
 			toStates[nodeId] = Arrays.copyOf(toStates[nodeId], newCapacity);
+			mutationTimes[nodeId] = Arrays.copyOf(mutationTimes[nodeId], newCapacity);
 		}
 		
 		// update arrays containing mutation information
@@ -149,6 +159,7 @@ public class MutationStore extends StateNode {
 		fromStates[nodeId][count] = fromState;
 		toStates[nodeId][count] = toState;
 		mutationCounts[nodeId] = count + 1;
+		mutationTimes[nodeId][count] = 0.0; // initialize mutation times to 0 (exactly at tips of tree; time goes backwards)
 	}
 
 	private void initializeArrays(int maxNodes) {
@@ -156,16 +167,22 @@ public class MutationStore extends StateNode {
         fromStates = new byte[maxNodes][initialCapacityPerBranch];
         toStates = new byte[maxNodes][initialCapacityPerBranch];
         mutationCounts = new int[maxNodes];
+        mutationTimes = new double[maxNodes][initialCapacityPerBranch];
 
         storedSiteIndices = new int[maxNodes][initialCapacityPerBranch];
         storedFromStates = new byte[maxNodes][initialCapacityPerBranch];
         storedToStates = new byte[maxNodes][initialCapacityPerBranch];
         storedMutationCounts = new int[maxNodes];
+        mutationTimes = new double[maxNodes][initialCapacityPerBranch];
 	}
 	
 	// accessors
 	public int getMutationCount(int nodeId) {
 		return mutationCounts[nodeId];
+	}
+	
+	public int[] getAllMutationCounts() {
+		return mutationCounts;
 	}
 	
 	public int getSiteIndex(int nodeId, int index) {
@@ -178,6 +195,19 @@ public class MutationStore extends StateNode {
 	
 	public byte getToState(int nodeId, int index) {
 		return toStates[nodeId][index];
+	}
+	
+	public double getMutationTimes(int nodeId, int index) {
+		return mutationTimes[nodeId][index];
+	}
+	
+	public double[] getAllMutationTimesOnBranch(int nodeId) {
+		return mutationTimes[nodeId];
+	}
+	
+	public void setNewTime(int nodeId, int mutationIndex, double newTime) {
+		// update mutation time
+		mutationTimes[nodeId][mutationIndex] = newTime;
 	}
 
 	@Override
@@ -254,34 +284,27 @@ public class MutationStore extends StateNode {
 
 	@Override
 	protected void store() {
-		// TODO Auto-generated method stub
-		
+		// save state
+		System.arraycopy(mutationCounts, 0, storedMutationCounts, 0, mutationCounts.length);
+		System.arraycopy(siteIndices, 0, storedSiteIndices, 0, siteIndices.length);
+		System.arraycopy(mutationTimes, 0, storedMutationTimes, 0, mutationTimes.length);
+		System.arraycopy(fromStates, 0, storedFromStates, 0, fromStates.length);
+		System.arraycopy(toStates, 0, storedToStates, 0, toStates.length);
 	}
 
 	@Override
 	public void restore() {
-		// TODO Auto-generated method stub
-		
+		// reject the move
+		System.arraycopy(storedMutationCounts, 0, mutationCounts, 0, mutationCounts.length);
+		System.arraycopy(storedSiteIndices, 0, siteIndices, 0, siteIndices.length);
+		System.arraycopy(storedMutationTimes, 0, mutationTimes, 0, mutationTimes.length);
+		System.arraycopy(storedFromStates, 0, fromStates, 0, fromStates.length);
+		System.arraycopy(storedToStates, 0, toStates, 0, toStates.length);
 	}
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
-    
+	
+	@Override
+	public void accept() {
+		// accept move
+		super.accept(); // TODO: does this clear dirty denotation?
+	}
 }

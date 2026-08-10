@@ -16,10 +16,10 @@
 
     <!-- Alignment -->
     <data id="alignment" dataType="nucleotide">
-        <sequence id="seq_Taxon1" taxon="Taxon1" totalcount="4">AC</sequence>
-        <sequence id="seq_Taxon2" taxon="Taxon2" totalcount="4">AC</sequence>
-        <sequence id="seq_Taxon3" taxon="Taxon3" totalcount="4">TT</sequence>
-        <sequence id="seq_Taxon4" taxon="Taxon4" totalcount="4">TA</sequence>
+        <sequence id="seq_Taxon1" taxon="Taxon1" totalcount="4">ACT</sequence>
+        <sequence id="seq_Taxon2" taxon="Taxon2" totalcount="4">ACT</sequence>
+        <sequence id="seq_Taxon3" taxon="Taxon3" totalcount="4">TTA</sequence>
+        <sequence id="seq_Taxon4" taxon="Taxon4" totalcount="4">TAC</sequence>
 
     </data>
     
@@ -58,8 +58,14 @@
     <!-- MCMC settings -->
     <run id="mcmc" spec="MCMC" chainLength="1000">
         
-        <!-- Custom Operator Schedule (lowercase input name) -->
-        <operatorschedule id="targetedSchedule" spec="TargetedOperatorSchedule"/>
+        <!-- Custom Operator Schedule -->
+        <!-- <operatorschedule id="targetedSchedule" spec="TargetedOperatorSchedule"/> -->
+        
+        <!-- custom operator ID -->
+		<operator id="MutationOperator" 
+              spec="mixedEMAT.operators.MutationOperator" 
+              tree="@tree"
+              weight="3.0"/>
 
         <state id="state" storeEvery="100">
             <stateNode idref="tree"/>

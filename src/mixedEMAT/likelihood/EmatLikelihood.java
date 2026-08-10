@@ -6,6 +6,9 @@ import beast.base.evolution.likelihood.TreeLikelihood;
 import beast.base.evolution.tree.Node;
 import beast.base.evolution.tree.TreeInterface;
 
+// new class imports
+import mixedEMAT.mutations.*;
+
 @Description("Calculates EMAT likelihood for explicit mutation annotated trees")
 public class EmatLikelihood extends TreeLikelihood {
 
@@ -64,10 +67,37 @@ public class EmatLikelihood extends TreeLikelihood {
 				// = -\lambda *t + n*log(\lambda * t) - log(n!)
 				// where n is number of sites
 				// TODO: check if need to multiply by nsites
-				logP += -lambda * branchLength * nSites + nMutations * Math.log(lambda * branchLength * nSites) - logFactorial(nMutations);
+				// TODO: need to take into account where the mutation is in terms of time
+				// I think this is the formula for observing exactly n mutations
+				// logP += -lambda * branchLength * nSites + nMutations * Math.log(lambda * branchLength * nSites) - logFactorial(nMutations);
+				
+				// TODO: need formula for computing likelihood of observed mutations
+				// TODO: Jukes Cantor for now
+				
+				// get mutation time
+				double lastMutationTime = 0.0;
+				double jcRate = lambda / 3.0; // TODO: update for other models
+				
+				for (int index = 0; index < nMutations; index++) {
+					double mutationTime = getBranchSiteMutationTime(node, index);
+					double delta = mutationTime - lastMutationTime;
+					
+					assert (delta >= 0.0);
+					
+					logP += -1.0 * lambda * delta * nSites + Math.log(jcRate);
+					// TODO: for JC model, this simplifies to
+					// logP += -1.0 * lambda * delta * nSites + nMutations * Math.log(jcRate);
+					// TODO: when updating for more complex models, can make this simplification to save time
+					lastMutationTime = mutationTime;
+				}
+				
+				// account for last segment of branch with no mutations
+				double finalDelta = branchLength - lastMutationTime;
+				assert (finalDelta >= 0.0);
+				logP += -1.0 * lambda * finalDelta * nSites;
 				
 				// if t = 0, return negative infinity
-				if (logP <= 0.0) {
+				if (branchLength <= 0.0) {
 					return Double.NEGATIVE_INFINITY;
 				}
 			}
@@ -77,12 +107,15 @@ public class EmatLikelihood extends TreeLikelihood {
 	
 	// get the mutation count that's already been assigned
 	private int getBranchMutationCount(Node node) {
-        Object mutObj = node.getMetaData("mutationCount");
-        if (mutObj instanceof Number) {
-            return ((Number) mutObj).intValue();
-        }
-        return 0; // default 0 mutations
+		int nodeId = node.getNr();
+		return MutationStore.getInstance().getMutationCount(nodeId);
     }
+	
+	// get the mutation time that's already been assigned
+	private double getBranchSiteMutationTime(Node node, int index) {
+		int nodeId = node.getNr();
+		return MutationStore.getInstance().getMutationTimes(nodeId, index);
+	}
 	
 	// calculate log(n!)
 	// TODO: probably a faster way to do this
