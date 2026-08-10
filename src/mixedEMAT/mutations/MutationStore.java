@@ -80,55 +80,54 @@ public class MutationStore extends StateNode {
 		Alignment alignment = dataInput.get();
 		TreeInterface tree = treeInput.get();
 		
-		int nodeCount = tree.getNodeCount();
 		int siteCount = alignment.getSiteCount();
 		int taxonCount = alignment.getTaxonCount();
 		
-		// make list of all non-root nodes
-		List<Node> nonRootNodes = new ArrayList<>();
-		for (int i = 0; i < nodeCount; i++) {
-			Node node = tree.getNode(i);
-			if (!node.isRoot()) {
-				nonRootNodes.add(node);
+		// initialize mutations on tip branches
+		// start by mapping taxon indices to nodes
+		Node[] taxonNodes = new Node[taxonCount];
+		for (int taxon = 0; taxon < taxonCount; taxon++) {
+			String taxonNameString = alignment.getTaxaNames().get(taxon);
+			int taxonNameInt = alignment.getTaxonIndex(taxonNameString)
+;			taxonNodes[taxon] = tree.getNode(taxonNameInt);
+			if (taxonNodes[taxon] == null) {
+				// if node names aren't mapped
+				taxonNodes[taxon] = tree.getNode(taxon);
 			}
 		}
 		
-		// get a random number
-		Random rand = new Random();
-		
-		// loop over sites
 		for (int site = 0; site < siteCount; site++) {
-			// check if site is variable (if constant, don't initialize a mutation)
-			// save the tip states
-			Set<Byte> observedStates = new HashSet<>();
+			int patternIndex = alignment.getPatternIndex(site);
+			
+			// find the most common state (default to ancestral state for initialization)
+			int[] stateCounts = new int[4];
 			for (int taxon = 0; taxon < taxonCount; taxon++) {
-				// find pattern index
-				int patternIndex = alignment.getPatternIndex(site);
-				
-				// find state
 				byte state = (byte) alignment.getPattern(patternIndex)[taxon];
-				
-				// HashSet drops duplicates silently - only store unique states
-				if (state >=0 && state < 4) { // don't count ambiguities
-					observedStates.add(state);
+				if (state >= 0&& state < 4) {
+					// don't use unknown state
+					stateCounts[state]++;
 				}
 			}
 			
-			// if the site is variable, assign mutations on random branches
-			if (observedStates.size() > 1) {
-				List<Byte> statesList = new ArrayList<>(observedStates);
+			// take maximum of state list
+			byte baseState = 0;
+			int maxCount = -1;
+			for (byte s = 0; s < 4; s++) {
+				if (stateCounts[s] > maxCount) {
+					maxCount = stateCounts[s];
+					baseState = s;
+				}
+			}
+			assert (maxCount != -1);
+			
+			// add mutation to the tip branch for any taxon that has the derived state
+			for (int taxon = 0; taxon < taxonCount; taxon++) {
+				byte observedState = (byte) alignment.getPattern(taxon, patternIndex);
 				
-				// base state is arbitrarily the state at the first taxon
-				byte baseState = statesList.get(0);
-				
-				// loop through the rest of the unique states and randomly add a mutation
-				for (int s = 1; s < statesList.size(); s++) {
-					// access the current state
-					byte currState = statesList.get(s);
-					
-					// choose a random branch
-					Node randomNode = nonRootNodes.get(rand.nextInt(nonRootNodes.size()));
-					addMutationToNode(randomNode.getNr(), site, baseState, currState);
+				// if the state is not unknown and different from the base state
+				if (observedState >= 0 && observedState < 4 && observedState != baseState) {
+					Node tipNode = taxonNodes[taxon];
+					addMutationToNode(tipNode.getNr(), site, baseState, observedState);
 				}
 			}
 		}
@@ -264,113 +263,6 @@ public class MutationStore extends StateNode {
 		// TODO Auto-generated method stub
 		
 	}
-	
-//	public void storeState() {
-//		int maxNodes = mutationCounts.length;
-//		System.arraycopy(mutationCounts, 0, storedMutationCounts, 0, maxNodes);
-//		
-//		for (int i = 0; i < maxNodes; i++) {
-//			int count = mutationCounts[i];
-//			if (storedSiteIndices[i].length < siteIndices[i].length) {
-//				storedSiteIndices[i] = new int[siteIndices[i].length];
-//				storedFromStates[i] = new byte[fromStates[i].length];
-//				storedToStates[i] = new byte[toStates[i].length];
-//			}
-//			System.arraycopy(siteIndices[i], 0, storedSiteIndices[i], 0, count);
-//			System.arraycopy(fromStates[i], 0, storedFromStates[i], 0, count);
-//			System.arraycopy(toStates[i], 0, storedToStates[i], 0, count);
-//		}
-//	}
-	
-	// --- StateNode Overrides ---
-
-//    @Override
-//    public int getDimension() {
-//        return mutationCounts != null ? mutationCounts.length : 1;
-//    }
-
-//    @Override
-//    public void setEverythingDirty(boolean isDirty) {
-//    }
-
-//    @Override
-//    public StateNode copy() {
-//    	MutationStore copy = new MutationStore();
-//    	copy.initAndValidate();
-//    	copy.assignFrom(this);
-//    	return copy;
-//    }
-
-//    @Override
-//    public void restore() {
-//        int maxNodes = storedMutationCounts.length;
-//        System.arraycopy(storedMutationCounts, 0, mutationCounts, 0, maxNodes);
-//
-//        for (int i = 0; i < maxNodes; i++) {
-//            int count = storedMutationCounts[i];
-//            System.arraycopy(storedSiteIndices[i], 0, siteIndices[i], 0, count);
-//            System.arraycopy(storedFromStates[i], 0, fromStates[i], 0, count);
-//            System.arraycopy(storedToStates[i], 0, toStates[i], 0, count);
-//        }
-//    }
-
-//    @Override
-//    public void assignFrom(StateNode other) {
-//        if (other instanceof MutationStore) {
-//            MutationStore store = (MutationStore) other;
-//            int maxNodes = store.mutationCounts.length;
-//
-//            if (this.mutationCounts == null || this.mutationCounts.length != maxNodes) {
-//                initializeArrays(maxNodes);
-//            }
-//
-//            System.arraycopy(store.mutationCounts, 0, this.mutationCounts, 0, maxNodes);
-//
-//            for (int i = 0; i < maxNodes; i++) {
-//                int count = store.mutationCounts[i];
-//                if (this.siteIndices[i].length < store.siteIndices[i].length) {
-//                    this.siteIndices[i] = new int[store.siteIndices[i].length];
-//                    this.fromStates[i] = new byte[store.fromStates[i].length];
-//                    this.toStates[i] = new byte[store.toStates[i].length];
-//                }
-//                System.arraycopy(store.siteIndices[i], 0, this.siteIndices[i], 0, count);
-//                System.arraycopy(store.fromStates[i], 0, this.fromStates[i], 0, count);
-//                System.arraycopy(store.toStates[i], 0, this.toStates[i], 0, count);
-//            }
-//        }
-//    }
-
-//    @Override
-//    public void assignFromFragile(StateNode other) {
-//        assignFrom(other);
-//    }
-
-//    @Override
-//    public int scale(double scale) {
-//        throw new UnsupportedOperationException("MutationStore cannot be scaled directly.");
-//    }
-    
-//    @Override
-//    public void assignTo(StateNode other) {
-//    	if (other instanceof MutationStore) {
-//    		((MutationStore) other).assignFrom(this);
-//    	}
-//    }
-    
-//    @Override
-//    public double getArrayValue(int i) {
-//        // Returns total mutation count on node/branch i
-//        if (mutationCounts != null && i >= 0 && i < mutationCounts.length) {
-//            return mutationCounts[i];
-//        }
-//        return 0.0;
-//    }
-    
-//    @Override
-//    public void store() {
-//    	storeState();
-//    }
-    
     
     
     
