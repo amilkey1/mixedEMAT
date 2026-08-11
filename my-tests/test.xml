@@ -16,16 +16,20 @@
 
     <!-- Alignment -->
     <data id="alignment" dataType="nucleotide">
-        <sequence id="seq_Taxon1" taxon="Taxon1" totalcount="4">ACT</sequence>
-        <sequence id="seq_Taxon2" taxon="Taxon2" totalcount="4">ACT</sequence>
-        <sequence id="seq_Taxon3" taxon="Taxon3" totalcount="4">TTA</sequence>
-        <sequence id="seq_Taxon4" taxon="Taxon4" totalcount="4">TAC</sequence>
+        <sequence id="seq_Taxon1" taxon="Taxon1" totalcount="4">AA</sequence>
+        <sequence id="seq_Taxon2" taxon="Taxon2" totalcount="4">AC</sequence>
+        <sequence id="seq_Taxon3" taxon="Taxon3" totalcount="4">TC</sequence>
+        <sequence id="seq_Taxon4" taxon="Taxon4" totalcount="4">TC</sequence>
 
     </data>
     
+	<!-- Site Model -->
+    <siteModel id="siteModel" spec="SiteModel">
+        <substModel id="jc69" spec="JukesCantor"/>
+    </siteModel>
+    
     <!-- Parsimony Informative Alignment -->
 	<distribution id="informativeLikelihood" spec="TreeLikelihood" tree="@tree" siteModel="@siteModel">
-
 		<data id="informativeSites" 
 			spec="mixedEMAT.alignment.ParsimonyFilteredAlignment" 
 			alignment="@alignment" 
@@ -33,19 +37,12 @@
 	</distribution>
 
     <!-- Parsimony Uninformative Alignment -->
-	<distribution id="uninformativeLikelihood" spec="mixedEMAT.likelihood.EmatLikelihood" tree="@tree" siteModel="@siteModel">
-	
-	<!-- <distribution id="uninformativeLikelihood" spec="TreeLikelihood" tree="@tree" siteModel="@siteModel"> -->
+	<distribution id="uninformativeLikelihood" spec="mixedEMAT.likelihood.EmatLikelihood" tree="@tree" siteModel="@siteModel" mutationStore="@mutationStore">
 		<data id="uninformativeSites" 
 			spec="mixedEMAT.alignment.ParsimonyFilteredAlignment" 
 			alignment="@alignment" 
 			keepInformative="false"/>
 	</distribution>
-	
-    <!-- Site Model -->
-    <siteModel id="siteModel" spec="SiteModel">
-        <substModel id="jc69" spec="JukesCantor"/>
-    </siteModel>
 
     <!-- Random Starting Tree -->
     <tree id="tree" spec="RandomTree">
@@ -56,29 +53,19 @@
     </tree>
 
     <!-- MCMC settings -->
-    <run id="mcmc" spec="MCMC" chainLength="1000">
-        
-        <!-- Custom Operator Schedule -->
-        <!-- <operatorschedule id="targetedSchedule" spec="TargetedOperatorSchedule"/> -->
-        
-        <!-- custom operator ID -->
-		<operator id="MutationOperator" 
-              spec="mixedEMAT.operators.MutationOperator" 
-              tree="@tree"
-              weight="3.0"/>
-
-        <state id="state" storeEvery="100">
-            <stateNode idref="tree"/>
+    <run id="mcmc" spec="MCMC" chainLength="100">
+    
+    	<state id="state" storeEvery="100">
+    		<stateNode idref="tree"/>
             
             <!-- call MutationStore -->
             <stateNode id="mutationStore"
-                       spec="mixedEMAT.mutations.MutationStore" 
-                       tree="@tree" 
-                       data="@uninformativeSites"/>
+            	spec="mixedEMAT.mutations.MutationStore" 
+            	tree="@tree"
+            	data="@uninformativeSites"/>
         </state>
-
-        <!-- Posterior -->
         
+		<!-- Posterior -->
         <distribution id="posterior" spec="CompoundDistribution">
         	<!-- Prior -->
 			<distribution id="prior" spec="CompoundDistribution">
@@ -94,8 +81,18 @@
         	</distribution>
         	
         </distribution>
-
-        <!-- Standard Tree Operators -->
+        
+        <!-- Custom Operator Schedule -->
+        <!-- <operatorschedule id="targetedSchedule" spec="TargetedOperatorSchedule"/> -->
+        
+        <!-- custom operators -->
+		<operator id="MutationOperator" 
+              spec="mixedEMAT.operators.MutationOperator" 
+              tree="@tree"
+              mutationStore="@mutationStore"
+              weight="1.0"/>
+              
+       <!-- Standard Tree Operators -->
         <operator id="WilsonBalding" spec="WilsonBalding" tree="@tree" weight="1.0"/>
         <operator id="SubtreeSlide" spec="SubtreeSlide" tree="@tree" weight="1.0"/>
 

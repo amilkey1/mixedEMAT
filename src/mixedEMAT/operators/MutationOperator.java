@@ -8,7 +8,6 @@ import beast.base.core.Input;
 import beast.base.core.Input.Validate;
 import beast.base.inference.Operator;
 import beast.base.inference.StateNode;
-import beast.base.inference.parameter.RealParameter;
 import beast.base.util.Randomizer;
 import beast.base.evolution.tree.Node;
 import beast.base.evolution.tree.Tree;
@@ -21,8 +20,8 @@ public class MutationOperator extends Operator {
 	public final Input<Tree> treeInput = new Input<> (
 			"tree", "Tree containing mutations for operator", Validate.REQUIRED);
 	
-//	public final Input<MutationStore> mutationStoreInput = new Input<> (
-//			"mutationStore", "store containing mutation events", Validate.REQUIRED);
+	public final Input<MutationStore> mutationStoreInput = new Input<> (
+			"mutationStore", "store containing mutation events", Validate.REQUIRED);
 	
 //	private Tree tree;
 //	private MutationStore mutationStore;
@@ -41,8 +40,10 @@ public class MutationOperator extends Operator {
 		
 		// randomly choose a branch with a mutation
 		TreeInterface tree = treeInput.get();
-		MutationStore mutationStore = MutationStore.getInstance();
-//		MutationStore mutationStore = mutationStoreInput.get();
+//		MutationStore mutationStore = MutationStore.getInstance();
+		MutationStore mutationStore = mutationStoreInput.get();
+		
+//		System.out.println("Before proposal, mutation time is " + mutationStore.getMutationTimes(0,0));
 		
 		int[] mutationCounts = mutationStore.getAllMutationCounts();
 		List<Integer> mutatedBranches = new ArrayList<>();
@@ -102,11 +103,12 @@ public class MutationOperator extends Operator {
 		double newTime = ThreadLocalRandom.current().nextDouble(tMin, tMax);
 		
 		// update the mutation state
-		mutationStore.startEditing(this);
-//		treeInput.startEditing(this); // marks as dirty for likelihood calculations
+		mutationStore.startEditing(this); // save previous state in case proposal is rejected
 		mutationStore.setNewTime(nodeNumber, mutationIndex, newTime);
 
 		assert (logHastingsRatio == 0.0);
+		
+//		System.out.println("after proposal, mutation time is " + mutationStore.getMutationTimes(0,0));
 		return logHastingsRatio;
 	}
 	
@@ -115,8 +117,8 @@ public class MutationOperator extends Operator {
 		// populate state nodes
 		// for beast2 MCMC code
 		List<StateNode> stateNodes = new ArrayList<>();
-		if (treeInput.get() != null) {
-			stateNodes.add(treeInput.get());
+		if (mutationStoreInput.get() != null) {
+			stateNodes.add(mutationStoreInput.get());
 		}
 		return stateNodes;
 	}

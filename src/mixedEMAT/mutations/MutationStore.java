@@ -32,24 +32,26 @@ public class MutationStore extends StateNode {
     
 	// [nodeId][index]
     // index corresponds to the mutation event we are discussing
-	private static int[][] siteIndices;
-	private static byte[][] fromStates;
-	private static byte[][] toStates;
-	private static int[] mutationCounts; // number of mutations per branch
-	private static double[][] mutationTimes; // timing of mutations
+	private int[][] siteIndices;
+	private byte[][] fromStates;
+	private byte[][] toStates;
+	private int[] mutationCounts; // number of mutations per branch
+	private double[][] mutationTimes; // timing of mutations
 	
 	// Backup state arrays for MCMC store/restore operations
-    private static int[][] storedSiteIndices;
-    private static byte[][] storedFromStates;
-    private static byte[][] storedToStates;
-    private static int[] storedMutationCounts;
-    private static double[][] storedMutationTimes;
+    private int[][] storedSiteIndices;
+    private byte[][] storedFromStates;
+    private byte[][] storedToStates;
+    private int[] storedMutationCounts;
+    private double[][] storedMutationTimes;
+    
+    private boolean isStoreDirty = false;
 	
-	private static final int initialCapacityPerBranch = 16; // 16 may be a safe start since most branches won't have near 16 mutations
+	private final int initialCapacityPerBranch = 16; // 16 may be a safe start since most branches won't have near 16 mutations
 	
-	public static MutationStore getInstance() {
-		return INSTANCE;
-	}
+//	public static MutationStore getInstance() {
+//		return INSTANCE;
+//	}
 	
 	public MutationStore() {	
 	}
@@ -71,13 +73,14 @@ public class MutationStore extends StateNode {
 		// set sizes based on number of nodes in tree
 		int maxNodes = treeInput.get().getNodeCount();
 		
-		
-		if (dataInput.get() != null) {
-			initializeArrays(maxNodes);
-			
-			// initialize random mutations
-			initializeMutations();
+		if (treeInput.get() == null || dataInput.get() == null) {
+			throw new IllegalArgumentException("dataInput and treeInput must be provided in " + getClass().getName());
 		}
+		
+		initializeArrays(maxNodes);
+			
+		// initialize random mutations
+		initializeMutations();
 	}
 
 	private void initializeMutations() {
@@ -173,7 +176,7 @@ public class MutationStore extends StateNode {
         storedFromStates = new byte[maxNodes][initialCapacityPerBranch];
         storedToStates = new byte[maxNodes][initialCapacityPerBranch];
         storedMutationCounts = new int[maxNodes];
-        mutationTimes = new double[maxNodes][initialCapacityPerBranch];
+        storedMutationTimes = new double[maxNodes][initialCapacityPerBranch];
 	}
 	
 	// accessors
@@ -207,13 +210,20 @@ public class MutationStore extends StateNode {
 	
 	public void setNewTime(int nodeId, int mutationIndex, double newTime) {
 		// update mutation time
+		startEditing(null);
+		
 		mutationTimes[nodeId][mutationIndex] = newTime;
+		isStoreDirty = true;
+		
+		setEverythingDirty(true); // mark as dirty for likelihood calculations
+		
+//		System.out.println("Mutating Store ID: " + System.identityHashCode(this));
+//		setSomethingDirty(true);
 	}
 
 	@Override
 	public void init(PrintStream out) {
 		// TODO Auto-generated method stub
-		
 	}
 
 	@Override
@@ -243,7 +253,7 @@ public class MutationStore extends StateNode {
 	@Override
 	public void setEverythingDirty(boolean isDirty) {
 		// TODO Auto-generated method stub
-		
+		super.setSomethingIsDirty(isDirty);
 	}
 
 	@Override
@@ -305,6 +315,6 @@ public class MutationStore extends StateNode {
 	@Override
 	public void accept() {
 		// accept move
-		super.accept(); // TODO: does this clear dirty denotation?
+		super.accept();
 	}
 }

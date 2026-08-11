@@ -2,6 +2,7 @@ package mixedEMAT.likelihood;
 
 //BEAST2 base class import
 import beast.base.core.Description;
+import beast.base.core.Input;
 import beast.base.evolution.likelihood.TreeLikelihood;
 import beast.base.evolution.tree.Node;
 import beast.base.evolution.tree.TreeInterface;
@@ -11,9 +12,14 @@ import mixedEMAT.mutations.*;
 
 @Description("Calculates EMAT likelihood for explicit mutation annotated trees")
 public class EmatLikelihood extends TreeLikelihood {
+	
+	public final Input<MutationStore> mutationStoreInput = new Input<>("mutationStore",
+			"mutation store instance managed by mcmc",
+			Input.Validate.REQUIRED);
 
 	@Override
     public void initAndValidate() {
+//		MutationStore mutationStore = mutationStoreInput.get();
         super.initAndValidate();
         // TODO: Additional EMAT initialization goes here
     }
@@ -54,6 +60,10 @@ public class EmatLikelihood extends TreeLikelihood {
 			
 			assert (nMutations == 0); // TODO: should be 0 for now
 			
+			// TODO: testing
+//			nSites = 100;
+//			branchLength = 0.5;
+			
 			if (nMutations == 0) {
 				// probability of no mutation where branch length is waiting time
 				// log(e^-{\lambda * t} = -\lambda * t
@@ -80,6 +90,9 @@ public class EmatLikelihood extends TreeLikelihood {
 				
 				for (int index = 0; index < nMutations; index++) {
 					double mutationTime = getBranchSiteMutationTime(node, index);
+					int currentState = getCurrentState(node, index);
+					int nextState = getNextState(node, index);
+					
 					double delta = mutationTime - lastMutationTime;
 					
 					assert (delta >= 0.0);
@@ -108,13 +121,25 @@ public class EmatLikelihood extends TreeLikelihood {
 	// get the mutation count that's already been assigned
 	private int getBranchMutationCount(Node node) {
 		int nodeId = node.getNr();
-		return MutationStore.getInstance().getMutationCount(nodeId);
+		return mutationStoreInput.get().getMutationCount(nodeId);
     }
+	
+	// get current state
+	private int getCurrentState(Node node, int index) {
+		int nodeId = node.getNr();
+		return mutationStoreInput.get().getFromState(nodeId, index);
+	}
+	
+	// get next state
+	private int getNextState(Node node, int index) {
+		int nodeId = node.getNr();
+		return mutationStoreInput.get().getToState(nodeId, index);
+	}
 	
 	// get the mutation time that's already been assigned
 	private double getBranchSiteMutationTime(Node node, int index) {
 		int nodeId = node.getNr();
-		return MutationStore.getInstance().getMutationTimes(nodeId, index);
+		return mutationStoreInput.get().getMutationTimes(nodeId, index);
 	}
 	
 	// calculate log(n!)
@@ -127,4 +152,22 @@ public class EmatLikelihood extends TreeLikelihood {
 	    return sum;
 	}
 	
+	@Override
+	public boolean requiresRecalculation() {
+		// check if MutationStore changed
+		MutationStore mutationStore = mutationStoreInput.get();
+		if (super.requiresRecalculation()) { // check default things for changes
+			return true;
+		}
+		
+//		System.out.println("Checking Store ID: " + System.identityHashCode(mutationStore) + " | isDirty: " + mutationStore.isDirtyCalculation());
+		
+		// check MutationStore for changes
+		if (mutationStore.isDirtyCalculation() || mutationStore.somethingIsDirty()) {
+//		if (mutationStore != null && mutationStore.isDirtyCalculation()) {
+			return true;
+		}
+		
+		return false;
+	}
 }
