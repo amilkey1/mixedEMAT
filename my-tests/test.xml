@@ -101,7 +101,7 @@
         
         <!-- custom operators -->
 		<operator id="MutationOperator" 
-              spec="mixedEMAT.operators.MutationOperator" 
+              spec="mixedEMAT.operators.MutationTimeOperator" 
               tree="@tree"
               mutationStore="@mutationStore"
               weight="1.0"/>

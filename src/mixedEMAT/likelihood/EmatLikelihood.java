@@ -81,17 +81,11 @@ public class EmatLikelihood extends TreeLikelihood {
 				logP += -lambda * branchLength * nSites;
 			}
 			else {
-				// probability of n mutations where branch length is waiting time
-				// Poisson distribution gives the formula
-				// log(e^{-\lambda * t) * (\lambda *t)^n) / n!)
-				// = -\lambda *t + n*log(\lambda * t) - log(n!)
-				// where n is number of sites
-				// TODO: check if need to multiply by nsites
-				// I think this is the formula for observing exactly n mutations
-				// logP += -lambda * branchLength * nSites + nMutations * Math.log(lambda * branchLength * nSites) - logFactorial(nMutations);
-				
-				// generalizable to GTR type models
+				// probability of n mutations where branch length is waiting time	
+				// generalize to GTR type models
 				// eigen decomposition for Q matrix
+				
+				// TODO: double check nsites for non-JC models
 				EigenDecomposition eigen = substModel.getEigenDecomposition(null);
 				
 				// eigenvalues and eigenvectors take base frequencies into account already

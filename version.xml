@@ -39,7 +39,7 @@
         <provider classname="mixedEMAT.operators.TargetedWilsonBaldingFixedHeight"/>
         <provider classname="mixedEMAT.operators.WeightedWideOperator"/>
         <provider classname="mixedEMAT.operators.NodeRandomizer"/>
-        <provider classname="mixedEMAT.operators.MutationOperator"/>
+        <provider classname="mixedEMAT.operators.MutationTimeOperator"/>
 
         <provider classname="mixedEMAT.operatorschedule.TargetedOperatorSchedule"/>
         

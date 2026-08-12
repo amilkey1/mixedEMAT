@@ -14,7 +14,7 @@ import beast.base.evolution.tree.Tree;
 import beast.base.evolution.tree.TreeInterface;
 import mixedEMAT.mutations.*;
 
-public class MutationOperator extends Operator {
+public class MutationTimeOperator extends Operator {
 	
 	// inputs for XML parsing
 	public final Input<Tree> treeInput = new Input<> (
