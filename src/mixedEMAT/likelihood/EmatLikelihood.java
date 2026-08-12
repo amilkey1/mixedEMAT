@@ -6,7 +6,9 @@ import beast.base.core.Input;
 import beast.base.evolution.likelihood.TreeLikelihood;
 import beast.base.evolution.tree.Node;
 import beast.base.evolution.tree.TreeInterface;
-
+import beast.base.evolution.sitemodel.SiteModel;
+import beast.base.evolution.substitutionmodel.SubstitutionModel;
+import beast.base.evolution.substitutionmodel.EigenDecomposition;
 // new class imports
 import mixedEMAT.mutations.*;
 
@@ -16,6 +18,13 @@ public class EmatLikelihood extends TreeLikelihood {
 	public final Input<MutationStore> mutationStoreInput = new Input<>("mutationStore",
 			"mutation store instance managed by mcmc",
 			Input.Validate.REQUIRED);
+	
+	public final Input<SubstitutionModel> substModelInput = new Input<>(
+			"substitutionModel",
+			"substitution model used for likelihood calculations",
+			Input.Validate.REQUIRED);
+		
+//    public SubstitutionModel getSubstitutionModel() {return substitutionModel;}
 
 	@Override
     public void initAndValidate() {
@@ -39,6 +48,7 @@ public class EmatLikelihood extends TreeLikelihood {
     }
 	
 	private double computeEMATLogP() {
+		SubstitutionModel substModel = substModelInput.get();
 		double logP = 0.0;
 		
         int nSites = dataInput.get().getSiteCount();
@@ -77,16 +87,33 @@ public class EmatLikelihood extends TreeLikelihood {
 				// = -\lambda *t + n*log(\lambda * t) - log(n!)
 				// where n is number of sites
 				// TODO: check if need to multiply by nsites
-				// TODO: need to take into account where the mutation is in terms of time
 				// I think this is the formula for observing exactly n mutations
 				// logP += -lambda * branchLength * nSites + nMutations * Math.log(lambda * branchLength * nSites) - logFactorial(nMutations);
 				
-				// TODO: need formula for computing likelihood of observed mutations
-				// TODO: Jukes Cantor for now
+				// generalizable to GTR type models
+				// eigen decomposition for Q matrix
+				EigenDecomposition eigen = substModel.getEigenDecomposition(null);
+				
+				// eigenvalues and eigenvectors take base frequencies into account already
+				double[] E = eigen.getEigenValues();  // real parts of eigenvalues
+				double[] V = eigen.getEigenVectors(); // right eigenvectors
+				double[] Vinv = eigen.getInverseEigenVectors(); // left eigenvectors
+				
+				// calculate Q_ij = sum_k (V_ik & E_k * Vinv_kj)
+				double[][] Q = new double[4][4];
+				for (int i = 0; i < 4; i++) {
+					for (int j = 0; j < 4; j++) {
+						double sum = 0.0;
+						for (int k = 0; k < 4; k++) {
+							sum += V[i * 4 + k] * E[k] * Vinv[k * 4 + j];
+						}
+						Q[i][j] = sum;
+					}
+				}
 				
 				// get mutation time
 				double lastMutationTime = 0.0;
-				double jcRate = lambda / 3.0; // TODO: update for other models
+//				double jcRate = lambda / 3.0; // TODO: update for other models
 				
 				for (int index = 0; index < nMutations; index++) {
 					double mutationTime = getBranchSiteMutationTime(node, index);
@@ -97,10 +124,17 @@ public class EmatLikelihood extends TreeLikelihood {
 					
 					assert (delta >= 0.0);
 					
-					logP += -1.0 * lambda * delta * nSites + Math.log(jcRate);
 					// TODO: for JC model, this simplifies to
 					// logP += -1.0 * lambda * delta * nSites + nMutations * Math.log(jcRate);
 					// TODO: when updating for more complex models, can make this simplification to save time
+					double q_ij = Q[currentState][nextState];
+					
+					double transitionRate = q_ij;
+					
+					// TODO: include lambda still?
+					logP += -1.0 * lambda * delta * nSites + Math.log(transitionRate);
+					
+					
 					lastMutationTime = mutationTime;
 				}
 				

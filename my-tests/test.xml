@@ -16,17 +16,24 @@
 
     <!-- Alignment -->
     <data id="alignment" dataType="nucleotide">
-        <sequence id="seq_Taxon1" taxon="Taxon1" totalcount="4">AA</sequence>
+        <sequence id="seq_Taxon1" taxon="Taxon1" totalcount="4">AT</sequence>
         <sequence id="seq_Taxon2" taxon="Taxon2" totalcount="4">AC</sequence>
         <sequence id="seq_Taxon3" taxon="Taxon3" totalcount="4">TC</sequence>
         <sequence id="seq_Taxon4" taxon="Taxon4" totalcount="4">TC</sequence>
 
     </data>
     
+    <!-- substitution model -->
+    <substModel id="substModel" spec="HKY">
+    	<kappa id="kappa" spec="parameter.RealParameter" value="2.0"/>
+    	<frequencies id="freqs" spec="Frequencies">
+    		<frequencies id="freqParameter" spec="parameter.RealParameter"
+    		value="0.25 0.25 0.25 0.25" dimension="4" lower="0.0" upper="1.0" estimate="true"/>
+    	</frequencies>
+    </substModel>
+    
 	<!-- Site Model -->
-    <siteModel id="siteModel" spec="SiteModel">
-        <substModel id="jc69" spec="JukesCantor"/>
-    </siteModel>
+    <siteModel id="siteModel" spec="SiteModel" substModel="@substModel"/>
     
     <!-- Parsimony Informative Alignment -->
 	<distribution id="informativeLikelihood" spec="TreeLikelihood" tree="@tree" siteModel="@siteModel">
@@ -37,7 +44,7 @@
 	</distribution>
 
     <!-- Parsimony Uninformative Alignment -->
-	<distribution id="uninformativeLikelihood" spec="mixedEMAT.likelihood.EmatLikelihood" tree="@tree" siteModel="@siteModel" mutationStore="@mutationStore">
+	<distribution id="uninformativeLikelihood" spec="mixedEMAT.likelihood.EmatLikelihood" tree="@tree" siteModel="@siteModel" substitutionModel="@substModel" mutationStore="@mutationStore">
 		<data id="uninformativeSites" 
 			spec="mixedEMAT.alignment.ParsimonyFilteredAlignment" 
 			alignment="@alignment" 
@@ -53,10 +60,12 @@
     </tree>
 
     <!-- MCMC settings -->
-    <run id="mcmc" spec="MCMC" chainLength="100">
+    <run id="mcmc" spec="MCMC" chainLength="10">
     
     	<state id="state" storeEvery="100">
     		<stateNode idref="tree"/>
+    		<stateNode idref="kappa"/>
+    		<stateNode idref="freqParameter"/>
             
             <!-- call MutationStore -->
             <stateNode id="mutationStore"
@@ -68,7 +77,12 @@
 		<!-- Posterior -->
         <distribution id="posterior" spec="CompoundDistribution">
         	<!-- Prior -->
-			<distribution id="prior" spec="CompoundDistribution">
+				<distribution id="prior" spec="CompoundDistribution">
+					<!-- LogNormal prior for kappa -->
+    				<distribution id="KappaPrior" spec="beast.base.inference.distribution.Prior" x="@kappa">
+        				<distr spec="beast.base.inference.distribution.LogNormalDistributionModel" M="1.0" S="1.25"/>
+    				</distribution>
+    
 				<distribution id="YuleModel" spec="beast.base.evolution.speciation.YuleModel" tree="@tree">
                     <birthDiffRate spec="parameter.RealParameter" id="birthRate" value="1.0"/>
                     </distribution>
@@ -93,15 +107,20 @@
               weight="1.0"/>
               
        <!-- Standard Tree Operators -->
-        <operator id="WilsonBalding" spec="WilsonBalding" tree="@tree" weight="1.0"/>
-        <operator id="SubtreeSlide" spec="SubtreeSlide" tree="@tree" weight="1.0"/>
+        <operator id="WilsonBalding" spec="WilsonBalding" tree="@tree" weight="0.0"/>
+        <operator id="SubtreeSlide" spec="SubtreeSlide" tree="@tree" weight="0.0"/>
+        
+        <!-- scale kappa operator -->
+        <operator id="KappaScaler" spec="ScaleOperator" parameter="@kappa" scaleFactor="0.75" weight="1.0"/>
 
         <!-- Screen Output -->
-        <logger id="screenlog" logEvery="100">
+        <logger id="screenlog" logEvery="1">
         	<log idref="posterior"/>
             <log idref="informativeLikelihood"/>
             <log idref="uninformativeLikelihood"/>
             <log idref="likelihood"/>
+    		<log idref="kappa"/>
+    		<log idref="freqParameter"/>
         </logger>
         
 		<!-- Tree file output-->
