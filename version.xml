@@ -40,6 +40,7 @@
         <provider classname="mixedEMAT.operators.WeightedWideOperator"/>
         <provider classname="mixedEMAT.operators.NodeRandomizer"/>
         <provider classname="mixedEMAT.operators.MutationTimeOperator"/>
+        <provider classname="mixedEMAT.operators.MutationBranchOperator"/>
 
         <provider classname="mixedEMAT.operatorschedule.TargetedOperatorSchedule"/>
         

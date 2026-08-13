@@ -12,8 +12,10 @@ import beast.base.util.Randomizer;
 import beast.base.evolution.tree.Node;
 import beast.base.evolution.tree.Tree;
 import beast.base.evolution.tree.TreeInterface;
+import beast.base.core.Description;
 import mixedEMAT.mutations.*;
 
+@Description("Proposes moving a mutation on its current branch.")
 public class MutationTimeOperator extends Operator {
 	
 	// inputs for XML parsing
@@ -23,14 +25,8 @@ public class MutationTimeOperator extends Operator {
 	public final Input<MutationStore> mutationStoreInput = new Input<> (
 			"mutationStore", "store containing mutation events", Validate.REQUIRED);
 	
-//	private Tree tree;
-//	private MutationStore mutationStore;
-	
 	@Override
 	public void initAndValidate() {
-		// access tree and mutation store which are needed for operators
-//		tree = treeInput.get();
-//		mutationStore = mutationStoreInput.get();
 	}
 
 	@Override
@@ -40,7 +36,6 @@ public class MutationTimeOperator extends Operator {
 		
 		// randomly choose a branch with a mutation
 		TreeInterface tree = treeInput.get();
-//		MutationStore mutationStore = MutationStore.getInstance();
 		MutationStore mutationStore = mutationStoreInput.get();
 		
 //		System.out.println("Before proposal, mutation time is " + mutationStore.getMutationTimes(0,0));

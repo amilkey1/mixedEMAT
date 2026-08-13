@@ -123,6 +123,10 @@ public class EmatLikelihood extends TreeLikelihood {
 					// TODO: when updating for more complex models, can make this simplification to save time
 					double q_ij = Q[currentState][nextState];
 					
+					if (q_ij <= 0.0) {
+						return Double.NEGATIVE_INFINITY;
+					}
+					
 					double transitionRate = q_ij;
 					
 					// TODO: include lambda still?
@@ -143,7 +147,45 @@ public class EmatLikelihood extends TreeLikelihood {
 				}
 			}
 		}
+		
+		// indicator function to check if sampled history consistent with mutation history
+		boolean doesMutationHistoryWork = checkIfMutationHistoryWorks();
+		if (!doesMutationHistoryWork) {
+			return Double.NEGATIVE_INFINITY;
+		}
+		
 		return logP;
+	}
+	
+	private boolean checkIfMutationHistoryWorks() {
+		// access the tree
+		final TreeInterface tree = treeInput.get();
+		int nSites = dataInput.get().getSiteCount();
+		
+		// walk through tip nodes in tree
+		for (Node tip : tree.getExternalNodes()) {
+			int taxonIndex = dataInput.get().getTaxonIndex(tip.getID());
+			
+			// check every site for this tip
+			for (int site = 0; site < nSites; site++) {
+				// get reconstructed state from MutationStore at the end of the tip's branch
+				byte reconstructedState = mutationStoreInput.get().getStateAtTime(tip.getNr(), site, tip.getLength());
+				
+				// get observed states from data
+				int patternIndex = dataInput.get().getPatternIndex(site);
+				int[] patternStates = dataInput.get().getPattern(patternIndex);
+				int observedState = patternStates[taxonIndex];
+				
+				// Ignore ambiguous/gap characters if your alignment uses them (> 3 or code for '?')
+	            if (observedState >= 0 && observedState < 4) {
+	                if (reconstructedState != observedState) {
+	                    // Mismatch detected -> P(Data | M) = 0.0
+	                    return false;
+	                }
+	            }
+			}
+		}
+		return true; // observed states match mutation history
 	}
 	
 	// get the mutation count that's already been assigned
