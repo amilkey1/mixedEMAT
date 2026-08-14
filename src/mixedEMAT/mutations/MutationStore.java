@@ -99,15 +99,15 @@ public class MutationStore extends StateNode {
 		
 		// initialize mutations on tip branches
 		// start by mapping taxon indices to nodes
+		
 		Node[] taxonNodes = new Node[taxonCount];
-		for (int taxon = 0; taxon < taxonCount; taxon++) {
-			String taxonNameString = alignment.getTaxaNames().get(taxon);
-			int taxonNameInt = alignment.getTaxonIndex(taxonNameString);			
-			taxonNodes[taxon] = tree.getNode(taxonNameInt);
-			if (taxonNodes[taxon] == null) {
-				// if node names aren't mapped
-				taxonNodes[taxon] = tree.getNode(taxon);
-			}
+		for (Node leaf : tree.getExternalNodes()) {
+			// map by name
+		    int taxon = alignment.getTaxonIndex(leaf.getID());
+		    if (taxon < 0) {
+		        throw new IllegalArgumentException("Tree tip \"" + leaf.getID() + "\" not found in alignment taxa");
+		    }
+		    taxonNodes[taxon] = leaf;
 		}
 		
 		for (int site = 0; site < siteCount; site++) {
@@ -353,9 +353,9 @@ public class MutationStore extends StateNode {
 	            mutationTimes[i] = new double[storedMutationTimes[i].length];
 	        }
 	        System.arraycopy(storedSiteIndices[i], 0, siteIndices[i], 0, siteIndices[i].length);
-	        System.arraycopy(storedFromStates[i], 0, storedFromStates[i], 0, storedFromStates[i].length);
-	        System.arraycopy(storedToStates[i], 0, storedToStates[i], 0, toStates[i].length);
-	        System.arraycopy(storedMutationTimes[i], 0, storedMutationTimes[i], 0, mutationTimes[i].length);
+	        System.arraycopy(storedFromStates[i], 0, fromStates[i], 0, fromStates[i].length);
+	        System.arraycopy(storedToStates[i], 0, toStates[i], 0, toStates[i].length);
+	        System.arraycopy(storedMutationTimes[i], 0, mutationTimes[i], 0, mutationTimes[i].length);
 	    }
 	}
 	
@@ -435,12 +435,13 @@ public class MutationStore extends StateNode {
 		double[] branchTimes = mutationTimes[nodeId];
 		
 		// go through mutations chronologically from parent to child
+		// only the last mutation on the branch matters
+		double bestTime = -1.0;
 		for (int i = 0; i < count; i++) {
-			if (branchSites[i] == site) {
-				// update currentState if there was a mutation
-				if (branchTimes[i] <= mutationTime) {
-					currentState = branchToStates[i];
-				}
+			if (branchSites[i] == site && branchTimes[i] <= mutationTime && branchTimes[i] >= bestTime) {
+				// update current state if there was a mutation
+				currentState = branchToStates[i];
+				bestTime = branchTimes[i];
 			}
 		}
 		
@@ -468,12 +469,14 @@ public class MutationStore extends StateNode {
 			int nId = pathNode.getNr();
 			int count = mutationCounts[nId];
 			
-			// apply any exisitng mutations
-			for (int i = 0; i < count; i++) {
-				if (siteIndices[nId][i] == site) {
-					state = toStates[nId][i]; // read existing downstream target state
-				}
-			}
+		    // apply the last mutation at this site on the branch
+		    double bestTime = -1.0;
+		    for (int i = 0; i < count; i++) {
+		        if (siteIndices[nId][i] == site && mutationTimes[nId][i] >= bestTime) {
+		            state = toStates[nId][i];
+		            bestTime = mutationTimes[nId][i];
+		        }
+		    }
 		}
 		return state;
 	}

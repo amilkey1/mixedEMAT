@@ -2,7 +2,6 @@ package mixedEMAT.operators;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.ThreadLocalRandom;
 
 import beast.base.core.Description;
 import beast.base.core.Input;
@@ -90,21 +89,15 @@ public class MutationBranchOperator extends Operator {
 		double branchLength = selectedNode.getLength();
 		
 		// pick a mutation time along the branch
-		double newTime = ThreadLocalRandom.current().nextDouble(0.0, branchLength);
+		double newTime = Randomizer.nextDouble() * branchLength;
 		
 		// get a random site and toState
 		int site = Randomizer.nextInt(nSites);
-		byte toState = (byte) Randomizer.nextInt(4);
 		byte fromState = mutationStore.getStateAtTime(nodeId, site, newTime);
-		// toState cannot equal fromState
-		if (toState == fromState) {
-			if (toState == stateCount - 1) {
-				toState--;
-			}
-			else {
-				toState++;
-			}
-		}
+		int draw = Randomizer.nextInt(stateCount - 1); // uniform draw
+		
+		// toState cannot equal fromState, so only choose from states other than fromState
+		byte toState = (byte) (draw < fromState ? draw : draw + 1);
 		
 		// add the mutation
 		mutationStore.addMutationToNode(nodeId, site, fromState, toState, newTime);

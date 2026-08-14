@@ -212,29 +212,11 @@ public class EmatLikelihood extends TreeLikelihood {
 		return mutationStoreInput.get().getMutationTimes(nodeId, index);
 	}
 	
-	// calculate log(n!)
-	// TODO: probably a faster way to do this
-	private static double logFactorial(int n) {
-	    double sum = 0;
-	    for(int i=1;i<=n;i++) {
-	        sum+=Math.log(n);
-	    }
-	    return sum;
-	}
-	
 	@Override
 	public boolean requiresRecalculation() {
 		// check if MutationStore changed
 		MutationStore mutationStore = mutationStoreInput.get();
-		if (super.requiresRecalculation()) { // check default things for changes
-			return true;
-		}
-		
-//		System.out.println("Checking Store ID: " + System.identityHashCode(mutationStore) + " | isDirty: " + mutationStore.isDirtyCalculation());
-		
-		// check MutationStore for changes
-		if (mutationStore.isDirtyCalculation() || mutationStore.somethingIsDirty()) {
-//		if (mutationStore != null && mutationStore.isDirtyCalculation()) {
+		if (super.requiresRecalculation() || mutationStore.somethingIsDirty()) { // check default things for changes
 			return true;
 		}
 		

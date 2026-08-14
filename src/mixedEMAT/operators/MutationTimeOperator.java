@@ -2,7 +2,6 @@ package mixedEMAT.operators;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.ThreadLocalRandom;
 
 import beast.base.core.Input;
 import beast.base.core.Input.Validate;
@@ -95,7 +94,7 @@ public class MutationTimeOperator extends Operator {
 		}
 		
 		// propose a new time uniformly within the bounds
-		double newTime = ThreadLocalRandom.current().nextDouble(tMin, tMax);
+		double newTime = tMin + Randomizer.nextDouble() * (tMax - tMin);
 		
 		// update the mutation state
 		mutationStore.startEditing(this); // save previous state in case proposal is rejected
