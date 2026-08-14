@@ -5,12 +5,14 @@
 
       <service type="beast.base.core.BEASTInterface">
 
-        <provider classname="mixedEMAT.likelihood.EmatLikelihood"/>
-
-        <provider classname="mixedEMAT.operators.MutationTimeOperator"/>
-        <provider classname="mixedEMAT.operators.MutationBranchOperator"/>
+        <provider classname="mixedemat.alignment.ParsimonyFilteredAlignment"/>
         
-        <provider classname="mixedEMAT.mutations.MutationStore"/>
+        <provider classname="mixedemat.likelihood.EmatLikelihood"/>
+
+        <provider classname="mixedemat.operators.MutationTimeOperator"/>
+        <provider classname="mixedemat.operators.MutationBranchOperator"/>
+        
+        <provider classname="mixedemat.mutations.MutationStore"/>
     </service>
 
   <!-- Add other dependencies as necessary. -->
