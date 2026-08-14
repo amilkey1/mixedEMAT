@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+
+<beast version="2.7"
+       namespace="beast.pkgmaker
+                 :beast.base.inference
+                 :beast.base.evolution.alignment
+                 :beast.base.evolution.tree
+                 :beast.base.evolution.tree.coalescent
+                 :beast.base.evolution.sitemodel
+                 :beast.base.evolution.substitutionmodel
+                 :beast.base.evolution.likelihood
+                 :beast.base.evolution.operator
+                 :beast.base.inference.parameter
+                 :mixedEMAT.operatorschedule
+                 :mixedEMAT.alignment">
+
+    <!-- Simulated Alignment -->
+    <data id="alignment" dataType="nucleotide">
+        <sequence id="seq_Taxon1" taxon="Taxon1" totalcount="4">AT</sequence>
+        <sequence id="seq_Taxon2" taxon="Taxon2" totalcount="4">AA</sequence>
+        <sequence id="seq_Taxon3" taxon="Taxon3" totalcount="4">TT</sequence>
+        <sequence id="seq_Taxon4" taxon="Taxon4" totalcount="4">TT</sequence>
+
+    </data>
+    
+    <!-- Parsimony Informative Alignment -->
+	<distribution id="informativeLikelihood" spec="TreeLikelihood" tree="@tree" siteModel="@siteModel">
+
+		<data id="informativeSites" 
+			spec="mixedEMAT.alignment.ParsimonyFilteredAlignment" 
+			alignment="@alignment" 
+			keepInformative="true"/>
+	</distribution>
+
+    <!-- Parsimony Uninformative Alignment -->
+	<distribution id="uninformativeLikelihood" spec="TreeLikelihood" tree="@tree" siteModel="@siteModel">
+
+		<data id="uninformativeSites" 
+			spec="mixedEMAT.alignment.ParsimonyFilteredAlignment" 
+			alignment="@alignment" 
+			keepInformative="false"/>
+	</distribution>
+	
+    <!-- Simple JC69 Site Model -->
+    <siteModel id="siteModel" spec="SiteModel">
+        <substModel id="jc69" spec="JukesCantor"/>
+    </siteModel>
+
+    <!-- Random Starting Tree -->
+    <tree id="tree" spec="RandomTree">
+        <taxonset id="taxa" spec="TaxonSet" alignment="@alignment"/>
+        <populationModel id="popModel" spec="ConstantPopulation">
+            <parameter id="popSize" spec="RealParameter" name="popSize" value="1.0"/>
+        </populationModel>
+    </tree>
+    
+	<!-- Standard Tree Operators -->
+	<operator id="WilsonBalding" spec="WilsonBalding" tree="@tree" weight="1.0"/>
+	<operator id="SubtreeSlide" spec="SubtreeSlide" tree="@tree" weight="1.0"/>
+
+
+    <!-- MCMC settings -->
+    <run id="mcmc" spec="MCMC" chainLength="1000">
+    
+        
+		<!-- targeted operator -->
+		<operatorschedule id="targetedSchedule" spec="TargetedOperatorSchedule"/>
+	
+		<state id="state" storeEvery="100">
+			<stateNode idref="tree"/>
+			</state>
+	
+	    <distribution id="posterior" spec="CompoundDistribution">
+		<!-- Likelihood -->
+		<distribution id="likelihood" spec="CompoundDistribution">
+			<distribution idref="informativeLikelihood"/>
+			<distribution idref="uninformativeLikelihood"/>
+		</distribution>
+		
+		</distribution>
+	
+			<!-- Screen Output -->
+			<logger id="screenlog" logEvery="100">
+				<log idref="likelihood"/>
+				<log idref="informativeLikelihood"/>
+				<log idref="uninformativeLikelihood"/>
+			</logger>
+			
+			<!-- Tree file output-->
+			<logger id="treelog" spec="Logger" fileName="sample.trees" logEvery="100" mode="tree">
+				<log idref="tree"/>
+			</logger>
+			
+			<!-- Log file output-->
+	<!--		<logger id="tracelog" spec="Logger" fileName="sample.log" logEvery="1000" model="@posterior"> -->
+	<!--            <log idref="likelihood"/> -->
+	<!--            <log idref="prior"/> -->
+	<!--        </logger> -->
+        
+    </run>
+</beast>

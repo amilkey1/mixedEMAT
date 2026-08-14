@@ -1,0 +1,23 @@
+#NEXUS
+
+BEGIN TAXA;
+  DIMENSIONS NTAX=4;
+  TAXLABELS
+	taxon1
+	taxon2
+	taxon3
+	taxon4
+  ;
+END;
+
+BEGIN CHARACTERS;
+  DIMENSIONS NCHAR=2;
+  FORMAT DATATYPE=DNA MISSING=? GAP=-;
+  MATRIX
+	taxon1 AC
+	taxon2 AC
+	taxon3 TT
+	taxon4 TA
+  ;
+END;
+
