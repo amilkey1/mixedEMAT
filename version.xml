@@ -1,4 +1,4 @@
-<package name='mixedEMAT' version='0.0.1'>
+<package name='mixedemat' version='0.0.1'>
   <depends on='BEAST.base' atleast='2.7.2'/>
   <depends on='BEAST.app' atleast='2.7.2'/>
 
@@ -6,45 +6,45 @@
       <service type="beast.base.core.BEASTInterface">
 
 
-        <provider classname="mixedEMAT.edgeweights.EdgeWeights"/>
-        <provider classname="mixedEMAT.edgeweights.ConsensusWeights"/>
-        <provider classname="mixedEMAT.edgeweights.ParsimonyWeights"/>
-        <provider classname="mixedEMAT.edgeweights.ParsimonyWeights2"/>
-        <provider classname="mixedEMAT.edgeweights.PCAWeights"/>
-        <provider classname="mixedEMAT.edgeweights.FelsensteinWeights"/>
-        <provider classname="mixedEMAT.edgeweights.CombinedEdgeWeights"/>
+        <provider classname="mixedemat.edgeweights.EdgeWeights"/>
+        <provider classname="mixedemat.edgeweights.ConsensusWeights"/>
+        <provider classname="mixedemat.edgeweights.ParsimonyWeights"/>
+        <provider classname="mixedemat.edgeweights.ParsimonyWeights2"/>
+        <provider classname="mixedemat.edgeweights.PCAWeights"/>
+        <provider classname="mixedemat.edgeweights.FelsensteinWeights"/>
+        <provider classname="mixedemat.edgeweights.CombinedEdgeWeights"/>
         
-        <provider classname="mixedEMAT.init.ensureNoZeroEdgeLength"/>
+        <provider classname="mixedemat.init.ensureNoZeroEdgeLength"/>
 
-        <provider classname="mixedEMAT.likelihood.EmatLikelihood"/>
-        <provider classname="mixedEMAT.likelihood.SlowTreeLikelihood"/>
-        <provider classname="mixedEMAT.likelihood.SlowBeerLikelihoodCore"/>
-        <provider classname="mixedEMAT.likelihood.SlowBeerLikelihoodCore4"/>
-        <provider classname="mixedEMAT.likelihood.RapidTreeLikelihood"/>
-        <provider classname="mixedEMAT.logger.CladeLogger"/>
+        <provider classname="mixedemat.likelihood.EmatLikelihood"/>
+        <provider classname="mixedemat.likelihood.SlowTreeLikelihood"/>
+        <provider classname="mixedemat.likelihood.SlowBeerLikelihoodCore"/>
+        <provider classname="mixedemat.likelihood.SlowBeerLikelihoodCore4"/>
+        <provider classname="mixedemat.likelihood.RapidTreeLikelihood"/>
+        <provider classname="mixedemat.logger.CladeLogger"/>
 
-        <provider classname="mixedEMAT.alignment.ConsensusAlignment"/>
-        <provider classname="mixedEMAT.alignment.ParsimonyFilteredAlignment"/>
-        <provider classname="mixedEMAT.alignment.RapidAlignment"/>
+        <provider classname="mixedemat.alignment.ConsensusAlignment"/>
+        <provider classname="mixedemat.alignment.ParsimonyFilteredAlignment"/>
+        <provider classname="mixedemat.alignment.RapidAlignment"/>
 
-        <provider classname="mixedEMAT.coalescent.RapidTreeIntervals"/>
+        <provider classname="mixedemat.coalescent.RapidTreeIntervals"/>
 
-        <provider classname="mixedEMAT.operators.AdaptableOperatorSampler"/>
-        <provider classname="mixedEMAT.operators.IntervalScaleOperator"/>
-        <provider classname="mixedEMAT.operators.BactrianIntervalScaleOperator"/>
-        <provider classname="mixedEMAT.operators.HeightBasedNodeRandomizer"/>
-        <provider classname="mixedEMAT.operators.WeightBasedNodeRandomizer"/>
-        <provider classname="mixedEMAT.operators.RangeSlide"/>
-        <provider classname="mixedEMAT.operators.TargetedWilsonBalding"/>
-        <provider classname="mixedEMAT.operators.TargetedWilsonBaldingFixedHeight"/>
-        <provider classname="mixedEMAT.operators.WeightedWideOperator"/>
-        <provider classname="mixedEMAT.operators.NodeRandomizer"/>
-        <provider classname="mixedEMAT.operators.MutationTimeOperator"/>
-        <provider classname="mixedEMAT.operators.MutationBranchOperator"/>
+        <provider classname="mixedemat.operators.AdaptableOperatorSampler"/>
+        <provider classname="mixedemat.operators.IntervalScaleOperator"/>
+        <provider classname="mixedemat.operators.BactrianIntervalScaleOperator"/>
+        <provider classname="mixedemat.operators.HeightBasedNodeRandomizer"/>
+        <provider classname="mixedemat.operators.WeightBasedNodeRandomizer"/>
+        <provider classname="mixedemat.operators.RangeSlide"/>
+        <provider classname="mixedemat.operators.TargetedWilsonBalding"/>
+        <provider classname="mixedemat.operators.TargetedWilsonBaldingFixedHeight"/>
+        <provider classname="mixedemat.operators.WeightedWideOperator"/>
+        <provider classname="mixedemat.operators.NodeRandomizer"/>
+        <provider classname="mixedemat.operators.MutationTimeOperator"/>
+        <provider classname="mixedemat.operators.MutationBranchOperator"/>
 
-        <provider classname="mixedEMAT.operatorschedule.TargetedOperatorSchedule"/>
+        <provider classname="mixedemat.operatorschedule.TargetedOperatorSchedule"/>
         
-        <provider classname="mixedEMAT.mutations.MutationStore"/>
+        <provider classname="mixedemat.mutations.MutationStore"/>
     </service>
 
   <!-- Add other dependencies as necessary. -->
