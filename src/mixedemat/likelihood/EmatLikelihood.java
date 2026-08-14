@@ -6,9 +6,11 @@ import beast.base.core.Input;
 import beast.base.evolution.likelihood.TreeLikelihood;
 import beast.base.evolution.tree.Node;
 import beast.base.evolution.tree.TreeInterface;
-import beast.base.evolution.sitemodel.SiteModel;
 import beast.base.evolution.substitutionmodel.SubstitutionModel;
 import beast.base.evolution.substitutionmodel.EigenDecomposition;
+import beast.base.inference.parameter.RealParameter;
+import java.util.*;
+
 // new class imports
 import mixedemat.mutations.*;
 
@@ -49,114 +51,159 @@ public class EmatLikelihood extends TreeLikelihood {
 	
 	private double computeEMATLogP() {
 		SubstitutionModel substModel = substModelInput.get();
-		double logP = 0.0;
-		
-        int nSites = dataInput.get().getSiteCount();
-        double lambda = 1.0; // TODO: update this eventually
+		MutationStore mutationStore = mutationStoreInput.get();
 		
 		// access the tree
 		final TreeInterface tree = treeInput.get();
+		Node root = tree.getRoot();
 		
-		// iterate through the tree
-		for (Node node : tree.getNodesAsArray() ) {
-			// skip the root
-			if (node.isRoot()) {
-				continue;
-			}
-			
-			// get some information
-			double branchLength = node.getLength();
-			int nMutations = getBranchMutationCount(node);
-			
-			assert (nMutations == 0); // TODO: should be 0 for now
-			
-			// TODO: testing
-//			nSites = 100;
-//			branchLength = 0.5;
-			
-			if (nMutations == 0) {
-				// probability of no mutation where branch length is waiting time
-				// log(e^-{\lambda * t} = -\lambda * t
-				// TODO: check if need to multiply by nsites
-				logP += -lambda * branchLength * nSites;
-			}
-			else {
-				// probability of n mutations where branch length is waiting time	
-				// generalize to GTR type models
-				// eigen decomposition for Q matrix
-				
-				// TODO: double check nsites for non-JC models
-				EigenDecomposition eigen = substModel.getEigenDecomposition(null);
-				
-				// eigenvalues and eigenvectors take base frequencies into account already
-				double[] E = eigen.getEigenValues();  // real parts of eigenvalues
-				double[] V = eigen.getEigenVectors(); // right eigenvectors
-				double[] Vinv = eigen.getInverseEigenVectors(); // left eigenvectors
-				
-				// calculate Q_ij = sum_k (V_ik & E_k * Vinv_kj)
-				double[][] Q = new double[4][4];
-				for (int i = 0; i < 4; i++) {
-					for (int j = 0; j < 4; j++) {
-						double sum = 0.0;
-						for (int k = 0; k < 4; k++) {
-							sum += V[i * 4 + k] * E[k] * Vinv[k * 4 + j];
-						}
-						Q[i][j] = sum;
-					}
+        int nSites = dataInput.get().getSiteCount();
+		
+		EigenDecomposition eigen = substModel.getEigenDecomposition(null);
+		
+		// eigenvalues and eigenvectors take base frequencies into account already
+		double[] E = eigen.getEigenValues();  // real parts of eigenvalues
+		double[] V = eigen.getEigenVectors(); // right eigenvectors
+		double[] Vinv = eigen.getInverseEigenVectors(); // left eigenvectors
+		
+		// calculate Q_ij = sum_k (V_ik & E_k * Vinv_kj)
+		double[][] Q = new double[4][4];
+		for (int i = 0; i < 4; i++) {
+			for (int j = 0; j < 4; j++) {
+				double sum = 0.0;
+				for (int k = 0; k < 4; k++) {
+					sum += V[i * 4 + k] * E[k] * Vinv[k * 4 + j];
 				}
-				
-				// get mutation time
-				double lastMutationTime = 0.0;
-//				double jcRate = lambda / 3.0; // TODO: update for other models
-				
-				for (int index = 0; index < nMutations; index++) {
-					double mutationTime = getBranchSiteMutationTime(node, index);
-					int currentState = getCurrentState(node, index);
-					int nextState = getNextState(node, index);
-					
-					double delta = mutationTime - lastMutationTime;
-					
-					assert (delta >= 0.0);
-					
-					// TODO: for JC model, this simplifies to
-					// logP += -1.0 * lambda * delta * nSites + nMutations * Math.log(jcRate);
-					// TODO: when updating for more complex models, can make this simplification to save time
-					double q_ij = Q[currentState][nextState];
-					
-					if (q_ij <= 0.0) {
-						return Double.NEGATIVE_INFINITY;
-					}
-					
-					double transitionRate = q_ij;
-					
-					// TODO: include lambda still?
-					logP += -1.0 * lambda * delta * nSites + Math.log(transitionRate);
-					
-					
-					lastMutationTime = mutationTime;
-				}
-				
-				// account for last segment of branch with no mutations
-				double finalDelta = branchLength - lastMutationTime;
-				assert (finalDelta >= 0.0);
-				logP += -1.0 * lambda * finalDelta * nSites;
-				
-				// if t = 0, return negative infinity
-				if (branchLength <= 0.0) {
-					return Double.NEGATIVE_INFINITY;
-				}
+				Q[i][j] = sum;
 			}
 		}
 		
-		// indicator function to check if sampled history consistent with mutation history
+		// exit rate for state s = total rate of leaving s = -Q[s][s]
+		double[] exitRate = new double[4];
+		for (int s = 0; s < 4; s++) {
+			exitRate[s] = -1 * Q[s][s];
+		}	
+		
+		// get per site rate
+		byte[] currentState = new byte[nSites];
+		int[] stateCounts = new int[4];
+		for (int site = 0; site < nSites; site++) {
+			byte s = mutationStore.getStateAtTime(root.getNr(), site, 0.0); // get state at root
+			currentState[site] = s;
+			stateCounts[s]++;
+		}
+		
+		double[] logPHolder = {0.0};
+		for (Node child : root.getChildren()) {
+			if (!visitBranch(child, currentState, stateCounts, mutationStore, Q, exitRate, logPHolder)) {
+				return Double.NEGATIVE_INFINITY;
+			}
+		}
+		
 		boolean doesMutationHistoryWork = checkIfMutationHistoryWorks();
 		if (!doesMutationHistoryWork) {
 			return Double.NEGATIVE_INFINITY;
 		}
 		
-		return logP;
+		return logPHolder[0];
 	}
 	
+	// walks through one branch into children, updates currentState / stateCounts
+	// siblings see the entering state
+	private boolean visitBranch(Node node, byte[] currentState, int[] stateCounts,
+            MutationStore mutationStore, double[][] Q, double[] exitRate,
+		            double[] logPHolder) {
+		int nodeId = node.getNr();
+		double branchLength = node.getLength();
+		if (branchLength <= 0.0) {
+			return false;
+		}
+		
+		int nMutationsOnBranch = mutationStore.getMutationCount(nodeId);
+		
+		// group this branch's mutations by site, sorted by time
+		Map<Integer, List<Integer>> bySite = new HashMap<>();
+		for (int index = 0; index < nMutationsOnBranch; index++) {
+			int site = mutationStore.getSiteIndex(nodeId, index);
+			bySite.computeIfAbsent(site, k -> new ArrayList<>()).add(index); // look up value, add it if needed, do nothing if there already
+		}
+		for (List<Integer> indices : bySite.values()) {
+			indices.sort(Comparator.comparingDouble(idx -> mutationStore.getMutationTimes(nodeId, idx)));
+		}
+		
+		Map<Integer, Byte> originalState = new HashMap<>();
+		for (int site : bySite.keySet()) {
+			originalState.put(site, currentState[site]);
+		}
+		
+		// probability of no mutation
+		// every site on this branch did not mutate
+		int[] mutatedCountByState = new int[4];
+		for (int site : bySite.keySet()) {
+			mutatedCountByState[originalState.get(site)]++;
+		}
+		
+		// logP += -lambda * branchLength * nSites;
+		// take out the mutated sites since they will get accounted for next
+		
+		// TODO: will also need to account for global clock rate, gamma rates, etc
+		for (int s = 0; s < 4; s++) {
+			logPHolder[0] += -exitRate[s] * branchLength * (stateCounts[s] - mutatedCountByState[s]);
+		}
+		
+		// next deal with the mutated states
+		for (Map.Entry<Integer, List<Integer>> e : bySite.entrySet()) {
+			int site = e.getKey(); // get the site
+			byte state = originalState.get(site); // get the state at the site
+			stateCounts[state]--;
+			
+			double lastTime = 0.0;
+			for (int index : e.getValue()) { // go through all the mutations at the site
+			     double mutationTime = mutationStore.getMutationTimes(nodeId, index);
+			     byte fromState = mutationStore.getFromState(nodeId, index);
+			     byte toState = mutationStore.getToState(nodeId, index);
+			
+			     double delta = mutationTime - lastTime;
+			     assert (delta >= 0.0);
+			     
+			     double q_ij = Q[fromState][toState];
+			     if (q_ij <= 0.0) {
+			             return false; // negative infinity
+			     }
+			
+			  // logP += -1.0 * lambda * delta * nSites + nMutations * Math.log(rate x-->y state);
+			     logPHolder[0] += -exitRate[state] * delta + Math.log(q_ij);
+			
+			     state = toState;
+			     lastTime = mutationTime;
+			}
+				double finalDelta = branchLength - lastTime;
+				assert (finalDelta >= 0.0);
+				
+				// account for prob of no event on the remainder of the branch after the mutation (time flows parent --> tip)
+				logPHolder[0] += -exitRate[state] * finalDelta;
+				
+				currentState[site] = state;
+				stateCounts[state]++;
+			}
+		
+			for (Node child : node.getChildren()) {
+				if (!visitBranch(child, currentState, stateCounts, mutationStore, Q, exitRate, logPHolder)) {
+				     return false;
+				}
+		}
+		
+		// backtrack: restore currentState/stateCounts so siblings see the correct entering state
+		for (int site : bySite.keySet()) {
+			stateCounts[currentState[site]]--;
+			byte original = originalState.get(site);
+			currentState[site] = original;
+			stateCounts[original]++;
+		}
+		
+		return true;
+	}
+
 	private boolean checkIfMutationHistoryWorks() {
 		// access the tree
 		final TreeInterface tree = treeInput.get();

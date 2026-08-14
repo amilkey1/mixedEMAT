@@ -14,9 +14,9 @@
 src/beast/mascot/operators/BitFlipBSSVSOperator.java
 /beast-source/
 /beastfx-source/
-my-tests/doesntwork.xml
-my-tests/simulation*
-my-tests/test.nex
+/my-tests/doesntwork.xml
+/my-tests/simulation*
+/my-tests/test.nex
 
 *.class
 *.jar

@@ -25,23 +25,30 @@
 
     </data>
     
+    <!-- substitution model -->
+    <substModel id="substModel" spec="HKY">
+    	<kappa id="kappa" spec="parameter.RealParameter" value="2.0"/>
+    	<frequencies id="freqs" spec="Frequencies">
+    		<frequencies id="freqParameter" spec="parameter.RealParameter"
+    		value="0.25 0.25 0.25 0.25" dimension="4" lower="0.0" upper="1.0" estimate="true"/>
+    	</frequencies>
+    </substModel>
+    
 	<!-- Site Model -->
-    <siteModel id="siteModel" spec="SiteModel">
-        <substModel id="f81" spec="JukesCantor"/>
-    </siteModel>
+    <siteModel id="siteModel" spec="SiteModel" substModel="@substModel"/>
     
     <!-- Parsimony Informative Alignment -->
 	<distribution id="informativeLikelihood" spec="TreeLikelihood" tree="@tree" siteModel="@siteModel">
 		<data id="informativeSites" 
-			spec="mixedEMAT.alignment.ParsimonyFilteredAlignment" 
+			spec="mixedemat.alignment.ParsimonyFilteredAlignment" 
 			alignment="@alignment" 
 			keepInformative="true"/>
 	</distribution>
 
     <!-- Parsimony Uninformative Alignment -->
-	<distribution id="uninformativeLikelihood" spec="mixedEMAT.likelihood.EmatLikelihood" tree="@tree" siteModel="@siteModel" mutationStore="@mutationStore">
+	<distribution id="uninformativeLikelihood" spec="mixedemat.likelihood.EmatLikelihood" tree="@tree" siteModel="@siteModel" substitutionModel="@substModel" mutationStore="@mutationStore">
 		<data id="uninformativeSites" 
-			spec="mixedEMAT.alignment.ParsimonyFilteredAlignment" 
+			spec="mixedemat.alignment.ParsimonyFilteredAlignment" 
 			alignment="@alignment" 
 			keepInformative="false"/>
 	</distribution>
@@ -55,14 +62,16 @@
     </tree>
 
     <!-- MCMC settings -->
-    <run id="mcmc" spec="MCMC" chainLength="1000000">
+    <run id="mcmc" spec="MCMC" chainLength="100000">
     
     	<state id="state" storeEvery="100">
     		<stateNode idref="tree"/>
+    		<stateNode idref="kappa"/>
+    		<stateNode idref="freqParameter"/>
             
             <!-- call MutationStore -->
             <stateNode id="mutationStore"
-            	spec="mixedEMAT.mutations.MutationStore" 
+            	spec="mixedemat.mutations.MutationStore" 
             	tree="@tree"
             	data="@uninformativeSites"/>
         </state>
@@ -70,7 +79,12 @@
 		<!-- Posterior -->
         <distribution id="posterior" spec="CompoundDistribution">
         	<!-- Prior -->
-			<distribution id="prior" spec="CompoundDistribution">
+				<distribution id="prior" spec="CompoundDistribution">
+					<!-- LogNormal prior for kappa -->
+    				<distribution id="KappaPrior" spec="beast.base.inference.distribution.Prior" x="@kappa">
+        				<distr spec="beast.base.inference.distribution.LogNormalDistributionModel" M="1.0" S="1.25"/>
+    				</distribution>
+    
 				<distribution id="YuleModel" spec="beast.base.evolution.speciation.YuleModel" tree="@tree">
                     <birthDiffRate spec="parameter.RealParameter" id="birthRate" value="1.0"/>
                     </distribution>
@@ -78,25 +92,35 @@
         	
         	<!-- Likelihood -->
         	<distribution id="likelihood" spec="CompoundDistribution">
-				<!-- <distribution idref="informativeLikelihood"/> --> 
+				<!-- <distribution idref="informativeLikelihood"/> -->
             	<distribution idref="uninformativeLikelihood"/>
         	</distribution>
         	
         </distribution>
         
-        <!-- Custom Operator Schedule -->
-        <!-- <operatorschedule id="targetedSchedule" spec="TargetedOperatorSchedule"/> -->
-        
         <!-- custom operators -->
-		<operator id="MutationOperator" 
-              spec="mixedEMAT.operators.MutationOperator" 
+		<operator id="MutationTimeOperator" 
+              spec="mixedemat.operators.MutationTimeOperator" 
               tree="@tree"
               mutationStore="@mutationStore"
               weight="1.0"/>
               
+		<operator id="MutationBranchOperator" 
+              spec="mixedemat.operators.MutationBranchOperator" 
+              tree="@tree"
+              mutationStore="@mutationStore"
+              alignment="@uninformativeSites"
+              weight="1.0"/>
+              
        <!-- Standard Tree Operators -->
-        <operator id="WilsonBalding" spec="WilsonBalding" tree="@tree" weight="1.0"/>
-        <operator id="SubtreeSlide" spec="SubtreeSlide" tree="@tree" weight="1.0"/>
+        <operator id="WilsonBalding" spec="WilsonBalding" tree="@tree" weight="2.0"/>
+        <operator id="SubtreeSlide" spec="SubtreeSlide" tree="@tree" weight="2.0"/>
+        
+        <!-- scale kappa operator -->
+        <operator id="KappaScaler" spec="ScaleOperator" parameter="@kappa" scaleFactor="0.75" weight="1.0"/>
+        
+		<!-- state frequency parameter operator -->
+        <operator id="FrequenciesExchanger" spec="beast.base.inference.operator.DeltaExchangeOperator" parameter="@freqParameter" delta="0.01" weight="1.0"/>
 
         <!-- Screen Output -->
         <logger id="screenlog" logEvery="100">
@@ -104,14 +128,8 @@
             <log idref="informativeLikelihood"/>
             <log idref="uninformativeLikelihood"/>
             <log idref="likelihood"/>
-        </logger>
-        
-		<!-- Log File Output -->
-        <logger id="tracelog" spec="Logger" fileName="sim.log" logEvery="100">
-        	<log idref="posterior"/>
-            <log idref="informativeLikelihood"/>
-            <log idref="uninformativeLikelihood"/>
-            <log idref="likelihood"/>
+    		<log idref="kappa"/>
+    		<log idref="freqParameter"/>
         </logger>
         
 		<!-- Tree file output-->

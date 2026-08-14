@@ -2,6 +2,8 @@ package mixedemat.operators;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.HashMap;
+import java.util.Map;
 
 import beast.base.core.Description;
 import beast.base.core.Input;
@@ -58,10 +60,15 @@ public class MutationBranchOperator extends Operator {
 			}
 		}
 		
+		// find pairs of adjacent mutations at same site on same branch that reverse each other (ex. a-->c then c-->a)
+		// can only remove a pair without changing the tip state
+		List<int[]> mutationPairs = findMutationPairs(mutationStore, tree);
+		int totalPairs = mutationPairs.size();
+		
 		boolean add = false;
 		
-		if (totalMutations == 0) {
-			// if 0 mutations, must add
+		if (totalMutations == 0 || totalPairs == 0) {
+			// if 0 mutations or 0 pairs of mutations, must add
 			add = true;
 		} else {
 			double rand = Randomizer.nextDouble();
@@ -69,15 +76,15 @@ public class MutationBranchOperator extends Operator {
 		}
 		
 		if (add) {
-			return proposeAddMutation(totalMutations, totalTreeLength, pAdd);
+			return proposeAddMutation(totalMutations, totalTreeLength, pAdd, totalPairs);
 		}
 		else {
-			return proposeRemoveMutation(totalMutations, totalTreeLength, pAdd);
+			return proposeRemoveMutation(totalMutations, totalTreeLength, pAdd, mutationPairs);
 		}
 	}
 
-	// add new mutation to random branch and return log-Hastings ratio (prob move / prob reverse move)
-	private double proposeAddMutation(int totalMutations, double totalTreeLength, double pAdd) {
+	// add new pair of mutations to random branch and return log-Hastings ratio (prob move / prob reverse move)
+	private double proposeAddMutation(int totalMutations, double totalTreeLength, double pAdd, int totalPairs) {
 		int stateCount = 4; // TODO: hard coding for now
 		TreeInterface tree = treeInput.get();
 		MutationStore mutationStore = mutationStoreInput.get();
@@ -88,79 +95,106 @@ public class MutationBranchOperator extends Operator {
 		int nodeId = selectedNode.getNr();
 		double branchLength = selectedNode.getLength();
 		
-		// pick a mutation time along the branch
-		double newTime = Randomizer.nextDouble() * branchLength;
+        // get a random site
+        int site = Randomizer.nextInt(nSites);
 		
-		// get a random site and toState
-		int site = Randomizer.nextInt(nSites);
-		byte fromState = mutationStore.getStateAtTime(nodeId, site, newTime);
-		int draw = Randomizer.nextInt(stateCount - 1); // uniform draw
+		// pick a mutation time
+		double distanceBetweenMutations = Randomizer.nextDouble() * branchLength;
+		double[] gap = findGapBounds(mutationStore, nodeId, site, distanceBetweenMutations, branchLength);
+		double gapStart = gap[0];
+		double gapEnd = gap[1];
+		double gapLength = gapEnd - gapStart;
 		
-		// toState cannot equal fromState, so only choose from states other than fromState
-		byte toState = (byte) (draw < fromState ? draw : draw + 1);
+		assert (gapLength != 0.0);
 		
-		// add the mutation
-		mutationStore.addMutationToNode(nodeId, site, fromState, toState, newTime);
+		// pick two times within the gap and sort them
+		double a = gapStart + Randomizer.nextDouble() * gapLength;
+		double b = gapStart + Randomizer.nextDouble() * gapLength;
+		double t1 = Math.min(a, b);
+		double t2 = Math.max(a, b);
 		
-		// calculate log Hastings ratio to account for dimension change
-		// log hastings ratio is log(q(reverse aka delete proposal)) - log(q(forward aka add proposal))
+		// find state that is in effect through the whole gap time
+		byte baseState = mutationStore.getStateAtTime(nodeId, site, gapStart);
+		
+		// pick an intermediate state that is different from baseState
+		int draw = Randomizer.nextInt(stateCount - 1);
+		byte intermediateState = (byte) (draw < baseState ? draw : draw + 1);
+		
+		// insert the new pair
+		// baseState --> intermediateState --> baseState
+		mutationStore.addMutationToNode(nodeId, site, baseState, intermediateState, t1);
+		mutationStore.addMutationToNode(nodeId, site, intermediateState, baseState, t2);
+		
+		// log Hastings ratio log(q(reverse / delete proposal)) - log(q(forward / add proposal))
+		double pAddForward = (totalPairs == 0) ? 1.0 : pAdd;
 		double pDeleteReverse = 1 - pAdd;
-        double pAddForward = (totalMutations == 0) ? 1.0 : pAdd; // if 0 mutations, must add, can't delete
-
-        // account for prob choosing this branch and site and toState
-        double logQAdd = Math.log(pAddForward) - Math.log(totalTreeLength) 
-                       - Math.log(nSites) - Math.log(stateCount - 1);
-        
-        // account for selecting that specific mutation if you were going to delete
-        double logQDelete = Math.log(pDeleteReverse) - Math.log(totalMutations + 1);
+		List<int[]> mutationPairs = findMutationPairs(mutationStore, tree);
+		int totalPairsAfter = mutationPairs.size();
+		
+		// TODO: I am really not sure about this, leave this for now but go back to this
+		// prob of choosing this branch, site, gap interval (t1, t2), intermediate state
+		// branchLength cancels out of P(branch) * P(gap | anchor uniform on branch)
+		// subtraction accounts for log(1/term)
+		double logQAdd = Math.log(pAddForward) - Math.log(totalTreeLength) - Math.log(nSites)
+				+ Math.log(2.0) - Math.log(gapLength) - Math.log(stateCount - 1);
+		
+        // account for selecting this specific pair if you were going to delete
+        double logQDelete = Math.log(pDeleteReverse) - Math.log(totalPairsAfter);
 
         return logQDelete - logQAdd;
 	}
 	
 	// add new mutation to random branch and return log-Hastings ratio (prob move / prob reverse move)
-	private double proposeRemoveMutation(int totalMutations, double totalTreeLength, double pAdd) {
+	private double proposeRemoveMutation(int totalMutations, double totalTreeLength, double pAdd, List<int[]> mutationPairs) {
 		int stateCount = 4; // TODO: hard coding for now
 		TreeInterface tree = treeInput.get();
 		MutationStore mutationStore = mutationStoreInput.get();
 		int nSites = dataInput.get().getSiteCount();
 		
-		// pick an existing mutation to remove
-		int targetIndex = Randomizer.nextInt(totalMutations);
+		int totalPairs = mutationPairs.size();
+		assert (totalPairs > 0);
 		
-		int accumulated = 0;
-		int targetNodeId = -1;
-		int targetMutationIndex = -1;
+		// pick an existing pair to remove
+		int chosen = Randomizer.nextInt(totalPairs);
+		int[] pair = mutationPairs.get(chosen);
+		int nodeId = pair[0];
+		int firstIndex = pair[1];
+		int secondIndex = pair[2];
 		
-		for (int i = 0; i < tree.getNodeCount(); i++) {
-			int count = mutationStore.getMutationCount(i);
-			if (accumulated + count > targetIndex) {
-				targetNodeId = i;
-				targetMutationIndex = targetIndex - accumulated;
-				break;
-			}
-			accumulated += count;
-		}
+		int site = mutationStore.getSiteIndex(nodeId, firstIndex);
+		double timeFirst = mutationStore.getMutationTimes(nodeId, firstIndex);
+		double timeSecond = mutationStore.getMutationTimes(nodeId, secondIndex);
+		double branchLength = tree.getNode(nodeId).getLength();
 		
-		// choose a branch
-		Node selectedNode = tree.getNode(targetNodeId);
+		// find that gap that reappears once the mutation pair is removed
+		double gapTime = (timeFirst + timeSecond) / 2.0;
+		double[] gapAfterRemoval = findGapBoundsExcluding(
+				mutationStore, nodeId, site, gapTime, branchLength, firstIndex, secondIndex);
+		double gapLengthAfterRemoval = gapAfterRemoval[1] - gapAfterRemoval[0];
 		
-		// remove the mutation
-		mutationStore.removeMutation(targetNodeId, targetMutationIndex);
+		// remove the higher index first so removing it doesn't shift the lower index
+		int hi = Math.max(firstIndex, secondIndex);
+		int lo = Math.min(firstIndex, secondIndex);
+		mutationStore.removeMutation(nodeId, hi);
+		mutationStore.removeMutation(nodeId, lo);
 		
-		// calculate log Hastings ratio: log(q(reverse proposal)) - log(q(forward proposal))
-		// where reverse proposal is adding and forward proposal is deleting
+		// log Hastings ratio: log(q(reverse proposal)) - log(q(forward proposal))
+		// reverse proposal is adding a pair back; forward proposal is deleting the pair
 		
-		double forwardPDelete = 1.0 - pAdd; // delete proposals only happen if nmutations > 0
-		double reversePAdd = (totalMutations - 1 == 0) ? 1.0 : pAdd;
-
-        double logQDelete = Math.log(forwardPDelete) - Math.log(totalMutations); // scale probability by total number of mutations
-        
-        double logQAdd = Math.log(reversePAdd) - Math.log(totalTreeLength) 
-                       - Math.log(nSites) - Math.log(stateCount - 1); // state counts include prob of picking new states
-        // totalTreeLength accounts for prob of picking exact branch and time and state if reversing move
-        // siteCount includes picking exact site
-
-        return logQAdd - logQDelete;
+		// TODO: unsure about hastings ratio
+		
+		double forwardPDelete = 1.0 - pAdd; // delete proposals
+		mutationPairs = findMutationPairs(mutationStore, tree);
+		int totalPairsAfter = mutationPairs.size();
+		
+		double reversePAdd = (totalPairsAfter == 0) ? 1.0 : pAdd;
+		
+		double logQDelete = Math.log(forwardPDelete) - Math.log(totalPairs); // scale by number of pairs
+		
+		double logQAdd = Math.log(reversePAdd) - Math.log(totalTreeLength) - Math.log(nSites)
+                + Math.log(2.0) - Math.log(gapLengthAfterRemoval) - Math.log(stateCount - 1);
+		
+		return logQAdd - logQDelete;
 	}
 	
 	private Node sampleBranchByLength(double totalTreeLength) {
@@ -192,4 +226,86 @@ public class MutationBranchOperator extends Operator {
 		}
 		return stateNodes;
 	}
+	
+	private List<int[]> findMutationPairs(MutationStore mutationStore, TreeInterface tree) {
+		List<int[]> pairs = new ArrayList<>();
+		int nodeCount = tree.getNodeCount();
+		
+		for (int nd = 0; nd < nodeCount; nd++) {
+			Node node = tree.getNode(nd);
+			int nodeId = nd;
+			
+			if (node.isRoot()) {
+				continue;
+			}
+			
+			int count = mutationStore.getMutationCount(nodeId);
+			if (count < 2) {
+				continue;
+			}
+			
+			// group branch's mutation indices by site
+			Map<Integer, List<Integer>> mutationIndicesBySite = new HashMap<>();
+			for (int i = 0; i < count; i++) {
+				int site = mutationStore.getSiteIndex(nodeId, i);
+				mutationIndicesBySite.computeIfAbsent(site,  k -> new ArrayList<>()).add(i);
+			}
+			
+			for (List<Integer> indices : mutationIndicesBySite.values()) {
+				if (indices.size() < 2) {
+					continue;
+				}
+				
+				indices.sort((x, y) -> Double.compare(
+						mutationStore.getMutationTimes(nodeId, x),
+						mutationStore.getMutationTimes(nodeId, y)));
+				
+				for (int k = 0; k < indices.size() - 1; k++) {
+					int first = indices.get(k);
+					int second = indices.get(k+1);
+					
+					byte from1 = mutationStore.getFromState(nodeId, first);
+					byte to1 = mutationStore.getToState(nodeId, first);
+					byte from2 = mutationStore.getFromState(nodeId, second);
+					byte to2 = mutationStore.getToState(nodeId, second);
+					
+					if (to1 == from2 && from1 == to2) {
+						pairs.add(new int[] {nodeId, first, second});
+					}
+				}
+			}
+		}
+		return pairs;
+	}
+	
+    // bounds of the interval around anchorTime that contains no other mutation
+    // at this site on this branch - a new pair confined here can't disturb any
+    // existing mutation's recorded fromState
+    private double[] findGapBounds(MutationStore mutationStore, int nodeId, int site,
+                    double anchorTime, double branchLength) {
+            return findGapBoundsExcluding(mutationStore, nodeId, site, anchorTime, branchLength, -1, -1);
+    }
+    
+    private double[] findGapBoundsExcluding(MutationStore mutationStore, int nodeId, int site,
+            double anchorTime, double branchLength, int excludeIndex1, int excludeIndex2) {
+    double gapStart = 0.0;
+    double gapEnd = branchLength;
+    int count = mutationStore.getMutationCount(nodeId);
+
+    for (int i = 0; i < count; i++) {
+            if (i == excludeIndex1 || i == excludeIndex2) {
+                    continue;
+            }
+            if (mutationStore.getSiteIndex(nodeId, i) != site) {
+                    continue;
+            }
+            double t = mutationStore.getMutationTimes(nodeId, i);
+            if (t <= anchorTime && t > gapStart) {
+                    gapStart = t;
+            } else if (t > anchorTime && t < gapEnd) {
+                    gapEnd = t;
+            }
+    }
+    return new double[] {gapStart, gapEnd};
+}
 }

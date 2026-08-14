@@ -26,7 +26,7 @@
     	<kappa id="kappa" spec="parameter.RealParameter" value="2.0"/>
     	<frequencies id="freqs" spec="Frequencies">
     		<frequencies id="freqParameter" spec="parameter.RealParameter"
-    		value="0.25 0.25 0.25 0.25" dimension="4" lower="0.0" upper="1.0" estimate="true"/>
+    		value="0.1 0.2 0.3 0.4" dimension="4" lower="0.0" upper="1.0" estimate="true"/>
     	</frequencies>
     </substModel>
     
@@ -99,14 +99,14 @@
               spec="mixedemat.operators.MutationTimeOperator" 
               tree="@tree"
               mutationStore="@mutationStore"
-              weight="0.0"/>
+              weight="1.0"/>
               
 		<operator id="MutationBranchOperator" 
               spec="mixedemat.operators.MutationBranchOperator" 
               tree="@tree"
               mutationStore="@mutationStore"
               alignment="@uninformativeSites"
-              weight="1.0"/>
+              weight="0.0"/>
               
        <!-- Standard Tree Operators -->
         <operator id="WilsonBalding" spec="WilsonBalding" tree="@tree" weight="0.0"/>
@@ -126,7 +126,7 @@
         </logger>
         
 		<!-- Tree file output-->
-		<logger id="treelog" spec="Logger" fileName="sample.trees" logEvery="100" mode="tree">
+		<logger id="treelog" spec="Logger" fileName="sample.trees" logEvery="1" mode="tree">
 			<log idref="tree"/>
 		</logger>
     </run>
