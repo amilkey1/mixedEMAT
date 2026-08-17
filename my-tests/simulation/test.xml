@@ -64,16 +64,28 @@
 			keepConstant="true"/>
 	</distribution>
 
-    <!-- Random Starting Tree -->
+	<!-- start with neighbor joining tree -->
+		<tree id="tree" spec="beast.base.evolution.tree.ClusterTree"
+		  clusterType="neighborjoining"
+		  taxa="@alignment"/>
+      
+    <!-- Random Starting Tree
     <tree id="tree" spec="RandomTree">
         <taxonset id="taxa" spec="TaxonSet" alignment="@alignment"/>
         <populationModel id="popModel" spec="ConstantPopulation">
             <parameter id="popSize" spec="RealParameter" name="popSize" value="1.0"/>
         </populationModel>
     </tree>
+    -->
+    
+    <!-- 
+    <tree id="tree" spec="beast.base.evolution.tree.TreeParser"
+      newick="(Taxon1:100.0,Taxon2:100.0,((Taxon3:100.0,Taxon4:100.0):100.0,(Taxon5:100.0,Taxon6:100.0):100.0):100.0);"
+      taxa="@alignment" IsLabelledNewick="true" adjustTipHeights="false"/>
+-->
 
     <!-- MCMC settings -->
-    <run id="mcmc" spec="MCMC" chainLength="100000">
+    <run id="mcmc" spec="MCMC" chainLength="10000">
     
     	<state id="state" storeEvery="100">
     		<stateNode idref="tree"/>
@@ -125,8 +137,8 @@
               weight="1.0"/>
               
        <!-- Standard Tree Operators -->
-        <operator id="WilsonBalding" spec="WilsonBalding" tree="@tree" weight="2.0"/>
-        <operator id="SubtreeSlide" spec="SubtreeSlide" tree="@tree" weight="2.0"/>
+        <operator id="WilsonBalding" spec="WilsonBalding" tree="@tree" weight="5.0"/>
+        <operator id="SubtreeSlide" spec="SubtreeSlide" tree="@tree" weight="5.0"/>
         
         <!-- scale kappa operator -->
         <operator id="KappaScaler" spec="ScaleOperator" parameter="@kappa" scaleFactor="0.75" weight="1.0"/>
@@ -148,6 +160,17 @@
 		<!-- Tree file output-->
 		<logger id="treelog" spec="Logger" fileName="sample.trees" logEvery="100" mode="tree">
 			<log idref="tree"/>
+		</logger>
+		
+		<!-- Log file output-->
+		<logger id="logger" spec="Logger" fileName="sim.log" logEvery="100">
+			<log idref="posterior"/>
+            <log idref="informativeLikelihood"/>
+            <log idref="uninformativeLikelihood"/>
+            <log idref="constantLikelihood"/>
+            <log idref="likelihood"/>
+    		<log idref="kappa"/>
+    		<log idref="freqParameter"/>
 		</logger>
     </run>
 </beast>

@@ -30,14 +30,10 @@ public class EmatLikelihood extends TreeLikelihood {
 			"constantSites",
 			"if true, no mutations, and likelihood can be calculated from branch lengths only",
 			false);
-		
-//    public SubstitutionModel getSubstitutionModel() {return substitutionModel;}
 
 	@Override
     public void initAndValidate() {
-//		MutationStore mutationStore = mutationStoreInput.get();
         super.initAndValidate();
-        // TODO: Additional EMAT initialization goes here
     }
 	
 	@Override
@@ -46,7 +42,7 @@ public class EmatLikelihood extends TreeLikelihood {
         if (dataInput.get() == null || 
             dataInput.get().getPatternCount() == 0 || 
             dataInput.get().getPatternWeight(0) == 0) {
-            return 0.0;
+            return logP;
         }
 
         // otherwise, calculate EMAT likelihood
@@ -85,10 +81,7 @@ public class EmatLikelihood extends TreeLikelihood {
 		}
 		
 		// exit rate for state s = total rate of leaving s = -Q[s][s]
-		double[] exitRate = new double[4];
-		for (int s = 0; s < 4; s++) {
-			exitRate[s] = -1 * Q[s][s];
-		}	
+		double[] exitRate = computeExitRates(substModel);
 		
 		// get per site rate
 		byte[] currentState = new byte[nSites];
@@ -121,9 +114,11 @@ public class EmatLikelihood extends TreeLikelihood {
 		            double[] logPHolder) {
 		int nodeId = node.getNr();
 		double branchLength = node.getLength();
-		if (branchLength <= 0.0) {
-			return false;
-		}
+//		if (branchLength <= 0.0) {
+//		    System.err.println("visitBranch FAILED: nodeId=" + nodeId
+//		            + " branchLength=" + branchLength);
+//			return false;
+//		}
 		
 		int nMutationsOnBranch = mutationStore.getMutationCount(nodeId);
 		
@@ -166,14 +161,20 @@ public class EmatLikelihood extends TreeLikelihood {
 			double lastTime = 0.0;
 			for (int index : e.getValue()) { // go through all the mutations at the site
 			     double mutationTime = mutationStore.getMutationTimes(nodeId, index);
-			     byte fromState = mutationStore.getFromState(nodeId, index);
+//			     byte fromState = mutationStore.getFromState(nodeId, index);
+			     // don't trust fromState depending on what happened in the deletion mutation operator
+			     // look it up explicitly
+			     
 			     byte toState = mutationStore.getToState(nodeId, index);
 			
 			     double delta = mutationTime - lastTime;
 			     assert (delta >= 0.0);
 			     
-			     double q_ij = Q[fromState][toState];
+//			     double q_ij = Q[fromState][toState];
+			     double q_ij = Q[state][toState];
 			     if (q_ij <= 0.0) {
+//			    	    System.err.println("visitBranch FAILED: nodeId=" + nodeId + " site=" + site
+//			    	            + " fromState=" + state + " toState=" + toState + " q_ij=" + q_ij);
 			             return false; // negative infinity
 			     }
 			
@@ -252,6 +253,9 @@ public class EmatLikelihood extends TreeLikelihood {
 	            if (observedState >= 0 && observedState < 4) {
 	                if (reconstructedState != observedState) {
 	                    // Mismatch detected -> P(Data | M) = 0.0
+//	                    System.err.println("checkIfMutationHistoryWorks FAILED: tip=" + tip.getID()
+//	                    + " site=" + site + " observed=" + observedState
+//	                    + " reconstructed=" + reconstructedState);
 	                    return false;
 	                }
 	            }
@@ -272,6 +276,10 @@ public class EmatLikelihood extends TreeLikelihood {
 			if (!node.isRoot()) {
 				totalBranchLength += node.getLength();
 			}
+		}
+		
+		if (totalBranchLength <= 0.0) {
+			logP = Double.NEGATIVE_INFINITY;
 		}
 		
 		// count how many sites are constant at each state

@@ -47,15 +47,27 @@ public class MutationStore extends StateNode {
     private double[][] storedMutationTimes;
     private byte[] storedRootStates;
     
-    private boolean isStoreDirty = false;
+    // make a mutation object to hold information about a single mutation event
+    public record Mutation(int nodeId, int site, byte fromState, byte toState, double time) {}
+    
+    public Mutation getMutation(int nodeId, int index) {
+    	return new Mutation(nodeId, siteIndices[nodeId][index], fromStates[nodeId][index],
+    			toStates[nodeId][index], mutationTimes[nodeId][index]);
+    }
+    
+    public List <Mutation> getMutationOnBranch(int nodeId) {
+    	int count = mutationCounts[nodeId];
+    	List<Mutation> mutations = new ArrayList<>(count);
+    	for (int index = 0; index < count; index++) {
+    		mutations.add(getMutation(nodeId, index));
+    	}
+    	return mutations;
+    }
 	
 	private final int initialCapacityPerBranch = 16; // 16 may be a safe start since most branches won't have near 16 mutations
 	
-//	public static MutationStore getInstance() {
-//		return INSTANCE;
-//	}
-	
 	public MutationStore() {	
+		
 	}
 	
 	public MutationStore(int maxNodeCount, int initialCapacityPerBranch) {
@@ -118,7 +130,7 @@ public class MutationStore extends StateNode {
 			for (int taxon = 0; taxon < taxonCount; taxon++) {
 				byte state = (byte) alignment.getPattern(patternIndex)[taxon];
 				if (state >= 0&& state < 4) {
-					// don't use unknown state
+					// TODO: don't use unknown state for now
 					stateCounts[state]++;
 				}
 			}
@@ -222,12 +234,8 @@ public class MutationStore extends StateNode {
 		startEditing(null);
 		
 		mutationTimes[nodeId][mutationIndex] = newTime;
-		isStoreDirty = true;
 		
 		setEverythingDirty(true); // mark as dirty for likelihood calculations
-		
-//		System.out.println("Mutating Store ID: " + System.identityHashCode(this));
-//		setSomethingDirty(true);
 	}
 
 	@Override
@@ -300,16 +308,6 @@ public class MutationStore extends StateNode {
 		// TODO Auto-generated method stub
 		return 0;
 	}
-
-//	@Override
-//	protected void store() {
-//		// save state
-//		System.arraycopy(mutationCounts, 0, storedMutationCounts, 0, mutationCounts.length);
-//		System.arraycopy(siteIndices, 0, storedSiteIndices, 0, siteIndices.length);
-//		System.arraycopy(mutationTimes, 0, storedMutationTimes, 0, mutationTimes.length);
-//		System.arraycopy(fromStates, 0, storedFromStates, 0, fromStates.length);
-//		System.arraycopy(toStates, 0, storedToStates, 0, toStates.length);
-//	}
 	
 	@Override
 	protected void store() {
@@ -329,16 +327,6 @@ public class MutationStore extends StateNode {
 	        System.arraycopy(mutationTimes[i], 0, storedMutationTimes[i], 0, mutationTimes[i].length);
 	    }
 	}
-
-//	@Override
-//	public void restore() {
-//		// reject the move
-//		System.arraycopy(storedMutationCounts, 0, mutationCounts, 0, mutationCounts.length);
-//		System.arraycopy(storedSiteIndices, 0, siteIndices, 0, siteIndices.length);
-//		System.arraycopy(storedMutationTimes, 0, mutationTimes, 0, mutationTimes.length);
-//		System.arraycopy(storedFromStates, 0, fromStates, 0, fromStates.length);
-//		System.arraycopy(storedToStates, 0, toStates, 0, toStates.length);
-//	}
 	
 	@Override
 	public void restore() {
@@ -479,6 +467,13 @@ public class MutationStore extends StateNode {
 		    }
 		}
 		return state;
+	}
+	
+	public void setFromState(int nodeId, int index, byte newFromState) {
+		// set from state if needed based on what happened in mutation deletion operator
+		startEditing(null);
+		fromStates[nodeId][index] = newFromState;
+		setEverythingDirty(true);
 	}
 	
 	private byte getAncestralRootState(int site) {
