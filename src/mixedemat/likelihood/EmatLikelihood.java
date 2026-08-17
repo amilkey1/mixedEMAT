@@ -25,6 +25,11 @@ public class EmatLikelihood extends TreeLikelihood {
 			"substitutionModel",
 			"substitution model used for likelihood calculations",
 			Input.Validate.REQUIRED);
+	
+	public final Input<Boolean> constantSitesInput = new Input<>(
+			"constantSites",
+			"if true, no mutations, and likelihood can be calculated from branch lengths only",
+			false);
 		
 //    public SubstitutionModel getSubstitutionModel() {return substitutionModel;}
 
@@ -45,7 +50,8 @@ public class EmatLikelihood extends TreeLikelihood {
         }
 
         // otherwise, calculate EMAT likelihood
-        logP = computeEMATLogP();
+        // separate calculations for constant sites (no mutations)
+        logP = constantSitesInput.get() ? computeConstantLogP() : computeEMATLogP();
         return logP;
     }
 	
@@ -204,6 +210,25 @@ public class EmatLikelihood extends TreeLikelihood {
 		return true;
 	}
 
+	private double[] computeExitRates(SubstitutionModel substModel) {
+		EigenDecomposition eigen = substModel.getEigenDecomposition(null);
+		
+		// eigenvalues and eigenvectors take base frequencies into account already
+		double[] E = eigen.getEigenValues();  // real parts of eigenvalues
+		double[] V = eigen.getEigenVectors(); // right eigenvectors
+		double[] Vinv = eigen.getInverseEigenVectors(); // left eigenvectors
+		
+		double[] exitRate = new double[4];
+		for (int s = 0; s < 4; s++) {
+			double sum = 0.0;
+			for (int k = 0; k < 4; k++) {
+				sum += V[s * 4 + k] * E[k] * Vinv[k * 4 + s];
+			}
+			exitRate[s] = -1 * sum;
+		}
+		return exitRate;
+	}
+	
 	private boolean checkIfMutationHistoryWorks() {
 		// access the tree
 		final TreeInterface tree = treeInput.get();
@@ -233,6 +258,41 @@ public class EmatLikelihood extends TreeLikelihood {
 			}
 		}
 		return true; // observed states match mutation history
+	}
+	
+	private double computeConstantLogP() {
+		// no mutations so log likelihood = log(-\lambda) * tree length * nsites (with state s)
+		// where lambda = exit rate of moving from current state to any other state
+		SubstitutionModel substModel = substModelInput.get();
+		double[] exitRate = computeExitRates(substModel);
+		
+		final TreeInterface tree = treeInput.get();
+		double totalBranchLength = 0.0;
+		for (Node node : tree.getNodesAsArray()) {
+			if (!node.isRoot()) {
+				totalBranchLength += node.getLength();
+			}
+		}
+		
+		// count how many sites are constant at each state
+		int[] siteCountByState = new int[4];
+		int nPatterns = dataInput.get().getPatternCount();
+		for (int pattern = 0; pattern < nPatterns; pattern++) {
+			int[] patternStates = dataInput.get().getPattern(pattern);
+			int state = -1;
+			for (int s : patternStates) {
+				if (s >= 0 && s <  4) {state =s; break;}
+			}
+			if (state == -1) continue; // all gaps = no information
+			siteCountByState[state] += dataInput.get().getPatternWeight(pattern);
+		}
+		
+		double logP = 0.0;
+		for (int s = 0; s < 4; s++) {
+			logP += -1 * exitRate[s] * totalBranchLength * siteCountByState[s];
+		}
+		
+		return logP;
 	}
 	
 	// get the mutation count that's already been assigned

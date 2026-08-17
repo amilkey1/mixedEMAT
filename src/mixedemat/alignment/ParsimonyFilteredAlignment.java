@@ -20,6 +20,13 @@ public class ParsimonyFilteredAlignment extends Alignment {
             "keepInformative", 
             "If true, retains only parsimony-informative sites. If false, retains uninformative sites.", 
             true);
+    
+    public final Input<Boolean> keepConstantInput = new Input<>(
+            "keepConstant", 
+            "If true, retains only constant sites. If false, retains variable sites (can be parsimony informative or uninformative).", 
+            true);
+    
+    public record BooleanPair(boolean first, boolean second) {}
 
     @Override
     public void initAndValidate() {
@@ -40,6 +47,7 @@ public class ParsimonyFilteredAlignment extends Alignment {
 
         // populate stateCounts from the source alignment (DataType)
         boolean keepInformative = keepInformativeInput.get();
+        boolean keepConstant = keepConstantInput.get();
         
         this.taxaNames = rawAlignment.getTaxaNames();
         this.m_dataType = rawAlignment.getDataType();
@@ -57,10 +65,22 @@ public class ParsimonyFilteredAlignment extends Alignment {
         List<Integer> selectedSiteIndices = new ArrayList<>();
 
         for (int site = 0; site < siteCount; site++) {
-            boolean isInformative = isSiteInformative(rawAlignment, site, taxonCount, dataType);
-            if (keepInformative == isInformative) {
-                selectedSiteIndices.add(site);
-            }
+        	BooleanPair siteInformation = isSiteInformative(rawAlignment, site, taxonCount, dataType);
+        	boolean isInformative = siteInformation.first();
+        	boolean isConstant = siteInformation.second();
+        	
+        	// if keepConstant and site is constant, add without checking anything else
+        	if (keepConstant) {
+        		if (keepConstant == isConstant) {
+        			selectedSiteIndices.add(site);
+        		}
+        	}
+        	// otherwise, check for uninformative vs informative
+        	else {
+        		if ((keepInformative == isInformative) && (keepConstant == isConstant)) {
+        			selectedSiteIndices.add(site);
+        		}
+        	}
         }
         
         // account for possibility of 0 sites in either group
@@ -102,7 +122,7 @@ public class ParsimonyFilteredAlignment extends Alignment {
         return (patternWeight == null || patternWeight.length == 0) ? 0 : super.getPatternCount();
     }
 
-    private boolean isSiteInformative(Alignment alignment, int siteIndex, int taxonCount, DataType dataType) {
+    private BooleanPair isSiteInformative(Alignment alignment, int siteIndex, int taxonCount, DataType dataType) {
         // Count frequencies of observed states at this site, ignoring ambiguous/gap codes
         int maxStateCode = dataType.getStateCount();
         int[] stateCounts = new int[maxStateCode];
@@ -115,14 +135,23 @@ public class ParsimonyFilteredAlignment extends Alignment {
         }
 
         // Check parsimony informative rule: >= 2 states each appearing >= 2 times
-        int statesWithCountTwoOrMore = 0;
+        int statesWithCountTwoOrMore = 0; // track parsimony informative sites
+        int uniqueStatesObserved = 0; // track constant sites
+        
         for (int count : stateCounts) {
+        	if (count > 0) {
+        		uniqueStatesObserved++;
+        	}
             if (count >= 2) {
                 statesWithCountTwoOrMore++;
             }
         }
+        
+        boolean isConstant = uniqueStatesObserved <= 1; // if a site has only one state, it's constant
+        boolean isInformative = statesWithCountTwoOrMore >= 2; // if a site has 2 or more state counts, it's informative
 
-        return statesWithCountTwoOrMore >= 2;
+        
+        return new BooleanPair(isInformative, isConstant);
     }
 
     private void filterSites(Alignment source, List<Integer> siteIndices) {

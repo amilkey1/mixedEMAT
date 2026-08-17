@@ -42,7 +42,8 @@
 		<data id="informativeSites" 
 			spec="mixedemat.alignment.ParsimonyFilteredAlignment" 
 			alignment="@alignment" 
-			keepInformative="true"/>
+			keepInformative="true"
+			keepConstant="false"/>
 	</distribution>
 
     <!-- Parsimony Uninformative Alignment -->
@@ -50,7 +51,17 @@
 		<data id="uninformativeSites" 
 			spec="mixedemat.alignment.ParsimonyFilteredAlignment" 
 			alignment="@alignment" 
-			keepInformative="false"/>
+			keepInformative="false"
+			keepConstant="false"/>
+	</distribution>
+	
+	<!-- Constant Site Alignment -->
+	<distribution id="constantLikelihood" spec="mixedemat.likelihood.EmatLikelihood" tree="@tree" siteModel="@siteModel" substitutionModel="@substModel" mutationStore="@mutationStore" constantSites="true">
+		<data id="constantSites" 
+			spec="mixedemat.alignment.ParsimonyFilteredAlignment" 
+			alignment="@alignment" 
+			keepInformative="false"
+			keepConstant="true"/>
 	</distribution>
 
     <!-- Random Starting Tree -->
@@ -92,8 +103,9 @@
         	
         	<!-- Likelihood -->
         	<distribution id="likelihood" spec="CompoundDistribution">
-				<!-- <distribution idref="informativeLikelihood"/> -->
+				<distribution idref="informativeLikelihood"/>
             	<distribution idref="uninformativeLikelihood"/>
+            	<distribution idref="constantLikelihood"/>
         	</distribution>
         	
         </distribution>
@@ -127,6 +139,7 @@
         	<log idref="posterior"/>
             <log idref="informativeLikelihood"/>
             <log idref="uninformativeLikelihood"/>
+            <log idref="constantLikelihood"/>
             <log idref="likelihood"/>
     		<log idref="kappa"/>
     		<log idref="freqParameter"/>

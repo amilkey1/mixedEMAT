@@ -14,10 +14,10 @@
 
     <!-- Alignment -->
     <data id="alignment" dataType="nucleotide">
-        <sequence id="seq_Taxon1" taxon="Taxon1" totalcount="4">AT</sequence>
-        <sequence id="seq_Taxon2" taxon="Taxon2" totalcount="4">AC</sequence>
-        <sequence id="seq_Taxon3" taxon="Taxon3" totalcount="4">TC</sequence>
-        <sequence id="seq_Taxon4" taxon="Taxon4" totalcount="4">TC</sequence>
+        <sequence id="seq_Taxon1" taxon="Taxon1" totalcount="4">ATGGC</sequence>
+        <sequence id="seq_Taxon2" taxon="Taxon2" totalcount="4">ACGGC</sequence>
+        <sequence id="seq_Taxon3" taxon="Taxon3" totalcount="4">TCGGC</sequence>
+        <sequence id="seq_Taxon4" taxon="Taxon4" totalcount="4">TCGGC</sequence>
 
     </data>
     
@@ -38,7 +38,8 @@
 		<data id="informativeSites" 
 			spec="mixedemat.alignment.ParsimonyFilteredAlignment" 
 			alignment="@alignment" 
-			keepInformative="true"/>
+			keepInformative="true"
+			keepConstant="false"/>
 	</distribution>
 
     <!-- Parsimony Uninformative Alignment -->
@@ -46,7 +47,16 @@
 		<data id="uninformativeSites" 
 			spec="mixedemat.alignment.ParsimonyFilteredAlignment" 
 			alignment="@alignment" 
-			keepInformative="false"/>
+			keepInformative="false"
+			keepConstant="false"/>
+	</distribution>
+	
+	<!-- Constant Site Alignment -->
+	<distribution id="constantLikelihood" spec="mixedemat.likelihood.EmatLikelihood" tree="@tree" siteModel="@siteModel" substitutionModel="@substModel" mutationStore="@mutationStore" constantSites="true">
+		<data id="constantSites" 
+			spec="mixedemat.alignment.ParsimonyFilteredAlignment" 
+			alignment="@alignment" 
+			keepConstant="true"/>
 	</distribution>
 
     <!-- Random Starting Tree -->
@@ -90,6 +100,7 @@
         	<distribution id="likelihood" spec="CompoundDistribution">
 				<distribution idref="informativeLikelihood"/>
             	<distribution idref="uninformativeLikelihood"/>
+            	<distribution idref="constantLikelihood"/>
         	</distribution>
         	
         </distribution>
@@ -120,6 +131,7 @@
         	<log idref="posterior"/>
             <log idref="informativeLikelihood"/>
             <log idref="uninformativeLikelihood"/>
+            <log idref="constantLikelihood"/>
             <log idref="likelihood"/>
     		<log idref="kappa"/>
     		<log idref="freqParameter"/>
