@@ -99,10 +99,10 @@ public class EmatLikelihood extends TreeLikelihood {
 			}
 		}
 		
-		boolean doesMutationHistoryWork = checkIfMutationHistoryWorks();
-		if (!doesMutationHistoryWork) {
-			return Double.NEGATIVE_INFINITY;
-		}
+//		boolean doesMutationHistoryWork = checkIfMutationHistoryWorks();
+//		if (!doesMutationHistoryWork) {
+//			return Double.NEGATIVE_INFINITY;
+//		}
 		
 		return logPHolder[0];
 	}
@@ -168,7 +168,9 @@ public class EmatLikelihood extends TreeLikelihood {
 			     byte toState = mutationStore.getToState(nodeId, index);
 			
 			     double delta = mutationTime - lastTime;
-			     assert (delta >= 0.0);
+			     if (delta < 0.0) {
+			    	 return false; // means mutation times are out of order on this branch
+			     }
 			     
 //			     double q_ij = Q[fromState][toState];
 			     double q_ij = Q[state][toState];
@@ -185,13 +187,19 @@ public class EmatLikelihood extends TreeLikelihood {
 			     lastTime = mutationTime;
 			}
 				double finalDelta = branchLength - lastTime;
-				assert (finalDelta >= 0.0);
+				if (finalDelta < 0.0) {
+					return false; // last mutation time is longer than branch length
+				}
 				
 				// account for prob of no event on the remainder of the branch after the mutation (time flows parent --> tip)
 				logPHolder[0] += -exitRate[state] * finalDelta;
 				
 				currentState[site] = state;
 				stateCounts[state]++;
+			}
+		
+			if (node.isLeaf() && !checkTipConsistency(node, currentState)) {
+				return false;
 			}
 		
 			for (Node child : node.getChildren()) {
@@ -209,6 +217,20 @@ public class EmatLikelihood extends TreeLikelihood {
 		}
 		
 		return true;
+	}
+	
+	private boolean checkTipConsistency(Node tip, byte[] currentState) {
+	    int taxonIndex = dataInput.get().getTaxonIndex(tip.getID());
+	    int nSites = dataInput.get().getSiteCount();
+	    for (int site = 0; site < nSites; site++) {
+	        int patternIndex = dataInput.get().getPatternIndex(site);
+	        int[] patternStates = dataInput.get().getPattern(patternIndex);
+	        int observedState = patternStates[taxonIndex];
+	        if (observedState >= 0 && observedState < 4 && observedState != currentState[site]) {
+	            return false;
+	        }
+	    }
+	    return true;
 	}
 
 	private double[] computeExitRates(SubstitutionModel substModel) {

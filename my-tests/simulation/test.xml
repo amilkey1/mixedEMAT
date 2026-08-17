@@ -116,8 +116,8 @@
         	<!-- Likelihood -->
         	<distribution id="likelihood" spec="CompoundDistribution">
 				<distribution idref="informativeLikelihood"/>
-            	<distribution idref="uninformativeLikelihood"/>
-            	<distribution idref="constantLikelihood"/>
+            	<!-- <distribution idref="uninformativeLikelihood"/> -->
+            	<!-- <distribution idref="constantLikelihood"/> -->
         	</distribution>
         	
         </distribution>
