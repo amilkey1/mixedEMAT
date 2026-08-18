@@ -115,8 +115,8 @@
         	
         	<!-- Likelihood -->
         	<distribution id="likelihood" spec="CompoundDistribution">
-				<distribution idref="informativeLikelihood"/>
-            	<!-- <distribution idref="uninformativeLikelihood"/> -->
+				<!-- <distribution idref="informativeLikelihood"/> -->
+            	<distribution idref="uninformativeLikelihood"/>
             	<!-- <distribution idref="constantLikelihood"/> -->
         	</distribution>
         	
@@ -134,11 +134,11 @@
               tree="@tree"
               mutationStore="@mutationStore"
               alignment="@uninformativeSites"
-              weight="1.0"/>
+              weight="10.0"/>
               
        <!-- Standard Tree Operators -->
-        <operator id="WilsonBalding" spec="WilsonBalding" tree="@tree" weight="5.0"/>
-        <operator id="SubtreeSlide" spec="SubtreeSlide" tree="@tree" weight="5.0"/>
+        <operator id="WilsonBalding" spec="WilsonBalding" tree="@tree" weight="10.0"/>
+        <operator id="SubtreeSlide" spec="SubtreeSlide" tree="@tree" weight="10.0"/>
         
         <!-- scale kappa operator -->
         <operator id="KappaScaler" spec="ScaleOperator" parameter="@kappa" scaleFactor="0.75" weight="1.0"/>

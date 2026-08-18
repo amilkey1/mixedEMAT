@@ -482,4 +482,9 @@ public class MutationStore extends StateNode {
 		int patternIndex = dataInput.get().getPatternIndex(site);
 		return (byte) dataInput.get().getPattern(0, patternIndex);
 	}
+	
+	// if we already know the node is a root, just look up the state directly
+	public byte getRootState(int site) {
+	    return rootStates[site];
+	}
 }

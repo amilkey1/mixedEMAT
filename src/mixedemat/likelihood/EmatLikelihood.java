@@ -30,10 +30,18 @@ public class EmatLikelihood extends TreeLikelihood {
 			"constantSites",
 			"if true, no mutations, and likelihood can be calculated from branch lengths only",
 			false);
+	
+	private int[] taxonIndexByNodeNr; // map tip taxon indices to node number
 
 	@Override
     public void initAndValidate() {
         super.initAndValidate();
+        TreeInterface tree = treeInput.get();
+        taxonIndexByNodeNr = new int[tree.getNodeCount()];
+        // store tip nodes and numbers
+        for (Node tip : tree.getExternalNodes()) {
+        	taxonIndexByNodeNr[tip.getNr()] = dataInput.get().getTaxonIndex(tip.getID());
+        }
     }
 	
 	@Override
@@ -81,13 +89,16 @@ public class EmatLikelihood extends TreeLikelihood {
 		}
 		
 		// exit rate for state s = total rate of leaving s = -Q[s][s]
-		double[] exitRate = computeExitRates(substModel);
+		double[] exitRate = new double[4];
+		for (int s = 0; s < 4; s++) {
+			exitRate[s] = -Q[s][s];
+		}
 		
 		// get per site rate
 		byte[] currentState = new byte[nSites];
 		int[] stateCounts = new int[4];
 		for (int site = 0; site < nSites; site++) {
-			byte s = mutationStore.getStateAtTime(root.getNr(), site, 0.0); // get state at root
+			byte s = mutationStore.getRootState(site); // get state at root
 			currentState[site] = s;
 			stateCounts[s]++;
 		}
@@ -98,11 +109,6 @@ public class EmatLikelihood extends TreeLikelihood {
 				return Double.NEGATIVE_INFINITY;
 			}
 		}
-		
-//		boolean doesMutationHistoryWork = checkIfMutationHistoryWorks();
-//		if (!doesMutationHistoryWork) {
-//			return Double.NEGATIVE_INFINITY;
-//		}
 		
 		return logPHolder[0];
 	}
@@ -220,7 +226,7 @@ public class EmatLikelihood extends TreeLikelihood {
 	}
 	
 	private boolean checkTipConsistency(Node tip, byte[] currentState) {
-	    int taxonIndex = dataInput.get().getTaxonIndex(tip.getID());
+	    int taxonIndex = taxonIndexByNodeNr[tip.getNr()];
 	    int nSites = dataInput.get().getSiteCount();
 	    for (int site = 0; site < nSites; site++) {
 	        int patternIndex = dataInput.get().getPatternIndex(site);
@@ -317,7 +323,7 @@ public class EmatLikelihood extends TreeLikelihood {
 			siteCountByState[state] += dataInput.get().getPatternWeight(pattern);
 		}
 		
-		double logP = 0.0;
+		logP = 0.0;
 		for (int s = 0; s < 4; s++) {
 			logP += -1 * exitRate[s] * totalBranchLength * siteCountByState[s];
 		}
