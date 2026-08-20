@@ -1,0 +1,126 @@
+package mixedemat.likelihood;
+
+import java.util.Arrays;
+import java.util.List;
+
+import beast.base.evolution.likelihood.LikelihoodCore;
+
+/**
+ * standard likelihood core, uses no caching *
+ */
+public class ConstantLikelihoodCore {
+	protected int nrOfPatterns;
+	protected int nrOfNodes;
+
+	protected boolean integrateCategories;
+
+	protected boolean[][][] isUnknown;
+	protected int[][][] sumUnknownPerState;
+	
+	protected int[] stateOfPattern;
+	
+
+
+	protected int[] currentPartialsIndex;
+	protected int[] storedPartialsIndex;
+
+
+	protected void updateNode(boolean[] unknownParent, 
+			boolean[] unknownChild1, 
+			boolean[] unknownChild2,
+			int[] sumUnknownPerStateParent) {
+		sumUnknownPerStateParent = new int[4];
+		// calculate the product of the two intermediate matrices to get the partials at the parent node
+		for (int m = 0; m < nrOfPatterns; m++) {
+			unknownParent[m] = unknownChild1[m] | unknownChild2[m];
+			if (unknownParent[m]) {
+				sumUnknownPerStateParent[stateOfPattern[m]]++;
+			}
+		}	
+	}
+	
+
+	public void initialize(int nodeCount, int patternCount, int[] stateOfPattern) {
+
+		this.nrOfNodes = nodeCount;
+		this.nrOfPatterns = patternCount;
+
+		isUnknown = new boolean[2][nodeCount][];
+		sumUnknownPerState = new int[2][nodeCount][4];
+
+		currentPartialsIndex = new int[nodeCount];
+		storedPartialsIndex = new int[nodeCount];
+		
+		stateOfPattern = new int[stateOfPattern.length];
+		System.arraycopy(stateOfPattern, 0, this.stateOfPattern, 0, stateOfPattern.length);
+		
+
+		for (int i = 0; i < nodeCount; i++) {
+			isUnknown[0][i] = null;
+			isUnknown[1][i] = null;
+		}
+	}
+
+	public void createNodeUnknowns(int nodeIndex) {
+
+		this.isUnknown[0][nodeIndex] = new boolean[nrOfPatterns];
+		this.isUnknown[1][nodeIndex] = new boolean[nrOfPatterns];
+	}
+	
+
+	public void getNodeUnknowns(int nodeIndex, boolean[] unknownOut) {
+		System.arraycopy(isUnknown[currentPartialsIndex[nodeIndex]][nodeIndex], 0, unknownOut, 0, unknownOut.length);
+	}
+
+
+	public void setNodePartialsForUpdate(int nodeIndex) {
+		currentPartialsIndex[nodeIndex] = 1 - currentPartialsIndex[nodeIndex];
+	}
+	
+	public void setLeafNodeUnknown(int nodeIndex, boolean[] unknown) {
+		System.arraycopy(unknown, 0, isUnknown[currentPartialsIndex[nodeIndex]][nodeIndex], 0, unknown.length);
+		sumUnknownPerState[currentPartialsIndex[nodeIndex]][nodeIndex] = new int[4];
+		for (int i = 0; i < unknown.length; i++) {
+			if (unknown[i]) {
+				sumUnknownPerState[currentPartialsIndex[nodeIndex]][nodeIndex][stateOfPattern[i]]++;
+			}
+		}
+	}
+	
+	public void setNodeNodeUnknown(int nodeIndex, boolean[] unknown) {
+		System.arraycopy(unknown, 0, isUnknown[currentPartialsIndex[nodeIndex]][nodeIndex], 0, unknown.length);
+	}
+
+
+
+
+	public void calculatePartials(int nodeIndex1, int nodeIndex2, int nodeIndex3) {
+		
+		updateNode(isUnknown[currentPartialsIndex[nodeIndex1]][nodeIndex1], 
+				isUnknown[currentPartialsIndex[nodeIndex2]][nodeIndex2],
+				isUnknown[currentPartialsIndex[nodeIndex3]][nodeIndex3],
+				sumUnknownPerState[currentPartialsIndex[nodeIndex1]][nodeIndex1]);				
+	}
+
+	/**
+	 * Store current state
+	 */
+	public void restore() {
+		// Rather than copying the stored stuff back, just swap the pointers...
+		int[] tmp2 = currentPartialsIndex;
+		currentPartialsIndex = storedPartialsIndex;
+		storedPartialsIndex = tmp2;
+	}
+
+	public void unstore() {
+		System.arraycopy(storedPartialsIndex, 0, currentPartialsIndex, 0, nrOfNodes);
+	}
+
+	/**
+	 * Restore the stored state
+	 */
+	public void store() {
+		System.arraycopy(currentPartialsIndex, 0, storedPartialsIndex, 0, nrOfNodes);
+	}
+
+} // class BeerLikelihoodCore

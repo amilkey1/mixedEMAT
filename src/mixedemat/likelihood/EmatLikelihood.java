@@ -3,12 +3,13 @@ package mixedemat.likelihood;
 //BEAST2 base class import
 import beast.base.core.Description;
 import beast.base.core.Input;
+import beast.base.evolution.alignment.Alignment;
 import beast.base.evolution.likelihood.TreeLikelihood;
 import beast.base.evolution.tree.Node;
+import beast.base.evolution.tree.Tree;
 import beast.base.evolution.tree.TreeInterface;
 import beast.base.evolution.substitutionmodel.SubstitutionModel;
 import beast.base.evolution.substitutionmodel.EigenDecomposition;
-import beast.base.inference.parameter.RealParameter;
 import java.util.*;
 
 // new class imports
@@ -32,6 +33,10 @@ public class EmatLikelihood extends TreeLikelihood {
 			false);
 	
 	private int[] taxonIndexByNodeNr; // map tip taxon indices to node number
+	
+	
+	protected ConstantLikelihoodCore constantCore; // core to compute the time spent as gaps or N
+	
 
 	@Override
     public void initAndValidate() {
@@ -43,6 +48,66 @@ public class EmatLikelihood extends TreeLikelihood {
         	taxonIndexByNodeNr[tip.getNr()] = dataInput.get().getTaxonIndex(tip.getID());
         }
     }
+	
+	protected void initCore() {
+		final int nodeCount = treeInput.get().getNodeCount();
+		
+		int[] stateOfPattern = new int[dataInput.get().getPatternCount()];
+		// get the non gap/N state of each pattern
+		for (int i = 0; i < dataInput.get().getPatternCount(); i++) {
+			int code = dataInput.get().getPattern(i, 0);
+			if (code >= dataInput.get().getDataType().getStateCount())
+				stateOfPattern[i] = -1;
+			else
+				stateOfPattern[i] = code;
+		}
+		
+		// TODO make sure this is for the constant sites only
+		constantCore.initialize(nodeCount, dataInput.get().getPatternCount(), stateOfPattern);
+		
+		setStates(treeInput.get().getRoot(), dataInput.get().getPatternCount());
+		
+		hasDirt = Tree.IS_FILTHY;
+		for (int i = 0; i < treeInput.get().getNodeCount(); i++) {
+            boolean[] isUnknown = new boolean[dataInput.get().getPatternCount()];
+			constantCore.setNodeNodeUnknown(i, isUnknown);
+		}
+	}
+	
+	@Override
+    protected void setStates(Node node, int patternCount) {
+        if (node.isLeaf()) {
+            int i;
+            boolean[] isUnknown = new boolean[patternCount];
+            int taxonIndex = this.getTaxonIndex(node.getID(), alignment);
+            for (i = 0; i < patternCount; i++) {
+                int code = alignment.getPattern(taxonIndex, i);
+                if (code >= alignment.getDataType().getStateCount())
+                	isUnknown[i] = true;
+            }
+            constantCore.setLeafNodeUnknown(node.getNr(), isUnknown);
+
+        } else {
+            setStates(node.getLeft(), patternCount);
+            setStates(node.getRight(), patternCount);
+        }
+    }
+	
+    private int getTaxonIndex(String taxon, Alignment data) {
+        int taxonIndex = data.getTaxonIndex(taxon);
+        if (taxonIndex == -1) {
+        	if (taxon.startsWith("'") || taxon.startsWith("\"")) {
+                taxonIndex = data.getTaxonIndex(taxon.substring(1, taxon.length() - 1));
+            }
+            if (taxonIndex == -1) {
+            	throw new RuntimeException("Could not find sequence " + taxon + " in the alignment");
+            }
+        }
+        return taxonIndex;
+	}
+
+
+
 	
 	@Override
     public double calculateLogP() {
@@ -290,6 +355,12 @@ public class EmatLikelihood extends TreeLikelihood {
 	}
 	
 	private double computeConstantLogP() {
+		
+		// do tree traversal to update which sites are known on each branch, uses caching to avoid recomputing things
+		traverseUnknown(treeInput.get().getRoot());
+		
+		
+		
 		// no mutations so log likelihood = log(-\lambda) * tree length * nsites (with state s)
 		// where lambda = exit rate of moving from current state to any other state
 		SubstitutionModel substModel = substModelInput.get();
@@ -327,6 +398,50 @@ public class EmatLikelihood extends TreeLikelihood {
 		
 		return logP;
 	}
+	
+	
+	protected int traverseUnknown(final Node node) {
+
+		int update = (node.isDirty() | hasDirt);
+
+		int nodeIndex = node.getNr();
+
+		// First update the transition probability matrix(ices) for this branch
+		// if (!node.isRoot() && (update != Tree.IS_CLEAN || branchTime !=
+		// m_StoredBranchLengths[nodeIndex])) {
+		if (!node.isRoot() && (update != Tree.IS_CLEAN )) {
+			final Node parent = node.getParent();
+			update |= Tree.IS_DIRTY;
+		}
+
+		// If the node is internal, update the partial likelihoods.
+		if (!node.isLeaf()) {
+
+			// Traverse down the two child nodes
+			Node child1 = node.getLeft(); // Two children
+			int update1 = traverseUnknown(child1);
+
+			Node child2 = node.getRight();
+			int update2 = traverseUnknown(child2);
+
+			// If either child node was updated then update this node too
+			if (update1 != Tree.IS_CLEAN || update2 != Tree.IS_CLEAN) {
+
+				final int childNum1 = child1.getNr();
+				final int childNum2 = child2.getNr();
+
+				constantCore.setNodePartialsForUpdate(nodeIndex);
+				update |= (update1 | update2);
+				if (update >= Tree.IS_FILTHY) {
+					constantCore.setNodePartialsForUpdate(nodeIndex);
+				}				
+		
+				constantCore.calculatePartials(nodeIndex, childNum1, childNum2);
+			}
+		}
+		return update;
+	}
+	
 	
 	// get the mutation count that's already been assigned
 	private int getBranchMutationCount(Node node) {
