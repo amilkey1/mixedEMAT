@@ -76,7 +76,7 @@ public class MutationMoveController {
 		return new double[] {gapStart, gapEnd};
 	}
 	
-	static List<int[]> findMutationPairsAtSite(MutationStore mutationStore, int nodeId, int site) {
+	public static List<int[]> findMutationPairsAtSite(MutationStore mutationStore, int nodeId, int site) {
 		List<int[]> pairs = new ArrayList<>();
 		int count = mutationStore.getMutationCount(nodeId);
 		List<Integer> indices = new ArrayList<>();

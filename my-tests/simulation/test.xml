@@ -137,7 +137,7 @@
               spec="mixedemat.operators.MutationTimeOperator" 
               tree="@tree"
               mutationStore="@mutationStore"
-              weight="1.0"/>
+              weight="10.0"/>
               
 		<operator id="MutationBranchOperator" 
               spec="mixedemat.operators.MutationBranchOperator" 

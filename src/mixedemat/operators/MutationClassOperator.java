@@ -64,7 +64,6 @@ public class MutationClassOperator extends Operator {
 		int nLow = lowSites.size();
 		int site = lowSites.get(Randomizer.nextInt(nLow));
 		
-		// TODO: I'm not sure this correctly accounts for only being able to add where there is an existing mutation
 		double totalTreeLength = MutationMoveController.totalTreeLength(tree);
 		Node selectedNode = MutationMoveController.sampleBranchByLength(tree, totalTreeLength);
 		int nodeId = selectedNode.getNr();

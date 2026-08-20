@@ -22,12 +22,12 @@
     </data>
     
     <!-- substitution model -->
-    <substModel id="substModel" spec="HKY">
-    	<kappa id="kappa" spec="parameter.RealParameter" value="2.0"/>
+    <substModel id="substModel" spec="JukesCantor">
+    	<!-- <kappa id="kappa" spec="parameter.RealParameter" value="2.0"/>
     	<frequencies id="freqs" spec="Frequencies">
     		<frequencies id="freqParameter" spec="parameter.RealParameter"
-    		value="0.1 0.2 0.3 0.4" dimension="4" lower="0.0" upper="1.0" estimate="true"/>
-    	</frequencies>
+    		value="0.1 0.2 0.3 0.4" dimension="4" lower="0.0" upper="1.0" estimate="true"/> 
+    	</frequencies> -->
     </substModel>
     
 	<!-- Site Model -->
@@ -159,7 +159,7 @@
       		tree="@tree"
       		mutationStore="@mutationStore"
       		alignment="@uninformativeSites"
-      		weight="0.0"/>
+      		weight="1.0"/>
               
        <!-- Standard Tree Operators -->
         <operator id="WilsonBalding" spec="WilsonBalding" tree="@tree" weight="0.0"/>
