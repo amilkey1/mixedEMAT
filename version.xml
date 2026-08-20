@@ -11,8 +11,12 @@
 
         <provider classname="mixedemat.operators.MutationTimeOperator"/>
         <provider classname="mixedemat.operators.MutationBranchOperator"/>
+        <provider classname="mixedemat.operators.MutationClassOperator"/>
+         <provider classname="mixedemat.operators.MutationMoveController"/>
         
         <provider classname="mixedemat.mutations.MutationStore"/>
+        
+        <provider classname="mixedemat.prior.MutationPrior"/>
     </service>
 
   <!-- Add other dependencies as necessary. -->

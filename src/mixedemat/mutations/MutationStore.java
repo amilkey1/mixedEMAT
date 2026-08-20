@@ -1,11 +1,12 @@
 package mixedemat.mutations;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashSet;
+import java.util.Deque;
+import java.util.HashMap;
 import java.util.List;
-import java.util.Random;
-import java.util.Set;
+import java.util.Map;
 import java.io.PrintStream;
 
 import beast.base.core.Description;
@@ -20,8 +21,6 @@ import beast.base.inference.StateNode;
 @Description("This class stores information about mutations")
 
 public class MutationStore extends StateNode {
-	
-	private static final MutationStore INSTANCE = new MutationStore();
 	
 	// Inputs for XML parsing
     public final Input<Tree> treeInput = new Input<>(
@@ -38,7 +37,7 @@ public class MutationStore extends StateNode {
 	private int[] mutationCounts; // number of mutations per branch
 	private double[][] mutationTimes; // timing of mutations
 	private byte[] rootStates; // ancestral states for sites
-	
+
 	// Backup state arrays for MCMC store/restore operations
     private int[][] storedSiteIndices;
     private byte[][] storedFromStates;
@@ -46,6 +45,10 @@ public class MutationStore extends StateNode {
     private int[] storedMutationCounts;
     private double[][] storedMutationTimes;
     private byte[] storedRootStates;
+    
+    // keep track of which mutations were added together as back and forth pairs
+    private int[][] pairPartner;
+    private int[][] storedPairPartner;
     
     // make a mutation object to hold information about a single mutation event
     public record Mutation(int nodeId, int site, byte fromState, byte toState, double time) {}
@@ -71,11 +74,12 @@ public class MutationStore extends StateNode {
 	}
 	
 	public MutationStore(int maxNodeCount, int initialCapacityPerBranch) {
-		this.siteIndices = new int[maxNodeCount][initialCapacityPerBranch];
-		this.fromStates = new byte[maxNodeCount][initialCapacityPerBranch];
-		this.toStates = new byte[maxNodeCount][initialCapacityPerBranch];
-		this.mutationCounts = new int[maxNodeCount];
-		this.mutationTimes = new double[maxNodeCount][initialCapacityPerBranch];
+//		this.siteIndices = new int[maxNodeCount][initialCapacityPerBranch];
+//		this.fromStates = new byte[maxNodeCount][initialCapacityPerBranch];
+//		this.toStates = new byte[maxNodeCount][initialCapacityPerBranch];
+//		this.mutationCounts = new int[maxNodeCount];
+//		this.mutationTimes = new double[maxNodeCount][];
+//		this.pairPartner = new int[maxNodeCount][dataInput.get().getSiteCount()];
 	}
 
 	@Override
@@ -164,7 +168,7 @@ public class MutationStore extends StateNode {
 	
 	public void addMutationToNode(int nodeId, int site, byte fromState, byte toState) {
 		int count = mutationCounts[nodeId];
-		
+
 		// expand if > 16 mutations
 		if (count >= siteIndices[nodeId].length) {
 			int newCapacity = siteIndices[nodeId].length * 2;
@@ -174,6 +178,10 @@ public class MutationStore extends StateNode {
 			mutationTimes[nodeId] = Arrays.copyOf(mutationTimes[nodeId], newCapacity);
 		}
 		
+		if (count >= pairPartner[nodeId].length) {
+			pairPartner[nodeId] = growPairPartner(pairPartner[nodeId], pairPartner[nodeId].length * 2);
+		}
+
 		// update arrays containing mutation information
 		siteIndices[nodeId][count] = site;
 		fromStates[nodeId][count] = fromState;
@@ -188,7 +196,9 @@ public class MutationStore extends StateNode {
         toStates = new byte[maxNodes][initialCapacityPerBranch];
         mutationCounts = new int[maxNodes];
         mutationTimes = new double[maxNodes][initialCapacityPerBranch];
-        
+        pairPartner = new int[maxNodes][dataInput.get().getSiteCount()];
+        for (int[] row : pairPartner) Arrays.fill(row, -1); // TODO: probably dont need to do this but should become irrelevant when we get to optimization and not reserving arrays like this
+
         int siteCount = dataInput.get().getSiteCount();
         rootStates = new byte[siteCount];
         storedRootStates = new byte[siteCount];
@@ -198,6 +208,8 @@ public class MutationStore extends StateNode {
         storedToStates = new byte[maxNodes][initialCapacityPerBranch];
         storedMutationCounts = new int[maxNodes];
         storedMutationTimes = new double[maxNodes][initialCapacityPerBranch];
+        storedPairPartner = new int[maxNodes][dataInput.get().getSiteCount()];
+        for (int[] row : storedPairPartner) Arrays.fill(row, -1); // TODO: probably dont need to do this but should become irrelevant when we get to optimization and not reserving arrays like this
 	}
 	
 	// accessors
@@ -321,18 +333,22 @@ public class MutationStore extends StateNode {
 	            storedToStates[i] = new byte[toStates[i].length];
 	            storedMutationTimes[i] = new double[mutationTimes[i].length];
 	        }
+	        if (pairPartner[i].length != storedPairPartner[i].length) {
+	        	storedPairPartner[i] = new int[pairPartner[i].length];
+	        }
 	        System.arraycopy(siteIndices[i], 0, storedSiteIndices[i], 0, siteIndices[i].length);
 	        System.arraycopy(fromStates[i], 0, storedFromStates[i], 0, fromStates[i].length);
 	        System.arraycopy(toStates[i], 0, storedToStates[i], 0, toStates[i].length);
 	        System.arraycopy(mutationTimes[i], 0, storedMutationTimes[i], 0, mutationTimes[i].length);
+	        System.arraycopy(pairPartner[i], 0, storedPairPartner[i], 0, pairPartner[i].length);
 	    }
 	}
-	
+
 	@Override
 	public void restore() {
 	    System.arraycopy(storedMutationCounts, 0, mutationCounts, 0, mutationCounts.length);
 	    System.arraycopy(storedRootStates, 0, rootStates, 0, rootStates.length);
-	    
+
 	    for (int i = 0; i < mutationCounts.length; i++) {
 	        if (siteIndices[i].length != storedSiteIndices[i].length) {
 	            siteIndices[i] = new int[storedSiteIndices[i].length];
@@ -340,10 +356,14 @@ public class MutationStore extends StateNode {
 	            toStates[i] = new byte[storedToStates[i].length];
 	            mutationTimes[i] = new double[storedMutationTimes[i].length];
 	        }
+	        if (pairPartner[i].length != storedPairPartner[i].length) {
+	        	pairPartner[i] = new int[storedPairPartner[i].length];
+	        }
 	        System.arraycopy(storedSiteIndices[i], 0, siteIndices[i], 0, siteIndices[i].length);
 	        System.arraycopy(storedFromStates[i], 0, fromStates[i], 0, fromStates[i].length);
 	        System.arraycopy(storedToStates[i], 0, toStates[i], 0, toStates[i].length);
 	        System.arraycopy(storedMutationTimes[i], 0, mutationTimes[i], 0, mutationTimes[i].length);
+	        System.arraycopy(storedPairPartner[i], 0, pairPartner[i], 0, pairPartner[i].length);
 	    }
 	}
 	
@@ -360,7 +380,7 @@ public class MutationStore extends StateNode {
 		if (index < 0 || index >= count) {
 			throw new IndexOutOfBoundsException("invalid mutation index: " + index);
 		}
-		
+
 		// shift elements left to overwrite removed mutation
 		int numMoved = count - index - 1;
 		if (numMoved > 0) {
@@ -368,9 +388,22 @@ public class MutationStore extends StateNode {
 	        System.arraycopy(fromStates[nodeId], index + 1, fromStates[nodeId], index, numMoved);
 	        System.arraycopy(toStates[nodeId], index + 1, toStates[nodeId], index, numMoved);
 	        System.arraycopy(mutationTimes[nodeId], index + 1, mutationTimes[nodeId], index, numMoved);
+	        System.arraycopy(pairPartner[nodeId], index + 1, pairPartner[nodeId], index, numMoved);
+		}
+
+		mutationCounts[nodeId]--;
+		
+		// move partner indices over to reflect the removed mutation
+		// TODO: may be slow
+		for (int i = 0; i < mutationCounts[nodeId]; i++) {
+			int partner = pairPartner[nodeId][i];
+			if (partner == index) { // partner corresponds to mutation that was just removed
+				pairPartner[nodeId][i] = -1;
+			} else if (partner > index) {
+				pairPartner[nodeId][i] = partner - 1;
+			}
 		}
 		
-		mutationCounts[nodeId]--;
 		setEverythingDirty(true);
 	}
 	
@@ -378,7 +411,7 @@ public class MutationStore extends StateNode {
 	public void addMutationToNode(int nodeId, int site, byte fromState, byte toState, double time) {
 	    startEditing(null);
 	    int count = mutationCounts[nodeId];
-	    
+
 	    if (count >= siteIndices[nodeId].length) {
 	        int newCapacity = siteIndices[nodeId].length * 2;
 	        siteIndices[nodeId] = Arrays.copyOf(siteIndices[nodeId], newCapacity);
@@ -387,12 +420,16 @@ public class MutationStore extends StateNode {
 	        mutationTimes[nodeId] = Arrays.copyOf(mutationTimes[nodeId], newCapacity);
 	    }
 	    
+		if (count >= pairPartner[nodeId].length) {
+			pairPartner[nodeId] = growPairPartner(pairPartner[nodeId], pairPartner[nodeId].length * 2);
+		}
+
 	    siteIndices[nodeId][count] = site;
 	    fromStates[nodeId][count] = fromState;
 	    toStates[nodeId][count] = toState;
 	    mutationTimes[nodeId][count] = time;
 	    mutationCounts[nodeId] = count + 1;
-	    
+
 	    setEverythingDirty(true);
 	}
 	
@@ -487,4 +524,137 @@ public class MutationStore extends StateNode {
 	public byte getRootState(int site) {
 	    return rootStates[site];
 	}
+	
+	public List<int[]> getMutationPairs() {
+		List<int[]> pairs = new ArrayList<>();
+		int nodeCount = treeInput.get().getNodeCount();
+		
+		for (int nd = 0; nd < nodeCount; nd++) {
+			Node node = treeInput.get().getNode(nd);
+			int nodeId = nd;
+			
+			if (node.isRoot()) {
+				continue;
+			}
+			
+			int count = getMutationCount(nodeId);
+			if (count < 2) {
+				continue;
+			}
+			
+			// group branch's mutation indices by site
+			Map<Integer, List<Integer>> mutationIndicesBySite = new HashMap<>();
+			for (int i = 0; i < count; i++) {
+				int site = getSiteIndex(nodeId, i);
+				mutationIndicesBySite.computeIfAbsent(site,  k -> new ArrayList<>()).add(i);
+			}
+			
+			for (List<Integer> indices : mutationIndicesBySite.values()) {
+				if (indices.size() < 2) {
+					continue;
+				}
+
+				// [claude] was an inline adjacent-window scan here (same over-counting bug as
+				// the identical code in MutationBranchOperator); replaced with the call below
+				addNonOverlappingPairs(nodeId, indices, pairs);
+			}
+		}
+		return pairs;
+	}
+
+	// [claude] new method, added to fix a pair-miscounting bug (see below)
+	// decomposes a site's chronologically-sorted mutation events on one branch into a maximal,
+	// non-overlapping set of immediately-self-cancelling round-trip pairs (state X -> Y -> X),
+	// matching exactly the set of histories MutationBranchOperator's add/delete moves can produce.
+	// A naive adjacent-index scan over-counts: e.g. events X->Y->X->Y->X contain 3 adjacent
+	// windows that each individually look like a round trip, but only 2 are non-overlapping.
+	private void addNonOverlappingPairs(int nodeId, List<Integer> indices, List<int[]> pairs) {
+		indices.sort((x, y) -> Double.compare(
+				getMutationTimes(nodeId, x),
+				getMutationTimes(nodeId, y)));
+
+		// stack of {state, eventIndex}; eventIndex == -1 marks the base state (no event to pair with)
+		Deque<int[]> stack = new ArrayDeque<>();
+		stack.push(new int[] {getFromState(nodeId, indices.get(0)), -1});
+
+		for (int idx : indices) {
+			byte to = getToState(nodeId, idx);
+			int[] top = stack.peek();
+			java.util.Iterator<int[]> it = stack.iterator();
+			it.next(); // skip 'top'
+			if (it.hasNext() && it.next()[0] == to) {
+				stack.pop(); // 'top' is cancelled by this event
+				if (top[1] != -1) {
+					pairs.add(new int[] {nodeId, top[1], idx});
+				}
+			} else {
+				stack.push(new int[] {to, idx});
+			}
+		}
+	}
+	
+	public int[] getMutationCountsPerSite() {
+		int siteCount = dataInput.get().getSiteCount();
+		int[] counts = new int[siteCount];
+		TreeInterface tree = treeInput.get();
+		
+		for (int nd=0; nd < tree.getNodeCount(); nd++) {
+			if (tree.getNode(nd).isRoot()) continue;
+			int c = mutationCounts[nd];
+			for (int i = 0; i < c; i++) {
+				counts[siteIndices[nd][i]]++;
+			}
+		}
+		return counts;
+	}
+	
+	private static int[] growPairPartner(int[] row, int newCapacity) {
+	    int oldLength = row.length;
+	    int[] grown = Arrays.copyOf(row, newCapacity);
+	    Arrays.fill(grown, oldLength, newCapacity, -1);
+	    return grown;
+	}
+	
+	public void addMutationPair(int nodeId, int site, byte baseState, byte midState, double t1, double t2) {
+	    int firstIndex = mutationCounts[nodeId];
+	    addMutationToNode(nodeId, site, baseState, midState, t1);
+	    int secondIndex = mutationCounts[nodeId];
+	    addMutationToNode(nodeId, site, midState, baseState, t2);
+	    pairPartner[nodeId][firstIndex] = secondIndex;
+	    pairPartner[nodeId][secondIndex] = firstIndex;
+	}
+	
+	public boolean isAddedPair(int nodeId, int index1, int index2) {
+	    return pairPartner[nodeId][index1] == index2 && pairPartner[nodeId][index2] == index1;
+	}
+	
+	// remove a mutation pair was added together as a pair (through addMutationPair)
+	public void removeMutationPair(int nodeId, int index1, int index2) {
+	    if (!isAddedPair(nodeId, index1, index2)) {
+	        throw new IllegalArgumentException("mutations " + index1 + " and " + index2
+	                + " on node " + nodeId + " were not added together as a pair");
+	    }
+	    int hi = Math.max(index1, index2);
+	    int lo = Math.min(index1, index2);
+	    removeMutation(nodeId, hi);
+	    removeMutation(nodeId, lo);
+	}
+	
+	// find all the current pairs that were added together as back and forth mutations
+	public List<int[]> getAddedMutationPairs() {
+		List<int[]> pairs = new ArrayList<>();
+		int nodeCount = treeInput.get().getNodeCount();
+		for (int nodeId = 0; nodeId < nodeCount; nodeId++) {
+			if (treeInput.get().getNode(nodeId).isRoot()) continue;
+			int count = mutationCounts[nodeId];
+			for (int i = 0; i < count; i++) {
+				int partner = pairPartner[nodeId][i];
+				if (partner > i) {
+					pairs.add(new int[] {nodeId, i, partner});
+				}
+			}
+		}
+		return pairs;
+	}
+	
 }
