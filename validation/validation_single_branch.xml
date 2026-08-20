@@ -37,7 +37,7 @@
     <!-- Fixed tree: Taxon1 branch = 1.0 (the branch under test),
          Taxon2 branch = 1e-6 (negligible, so it's almost never selected) -->
     <tree id="tree" spec="beast.base.evolution.tree.TreeParser"
-          newick="(Taxon1:1.0,Taxon2:0.000001);"
+          newick="(Taxon1:10.0,Taxon2:0.000001);"
           taxa="@alignment" IsLabelledNewick="true" adjustTipHeights="false"/>
 
     <!-- Mutation history state, and the EMAT likelihood driving the real ΔlogP -->

@@ -26,6 +26,13 @@ public class ParsimonyFilteredAlignment extends Alignment {
             "If true, retains only constant sites. If false, retains variable sites (can be parsimony informative or uninformative).", 
             true);
     
+    public final Input<Boolean> includeConstantInput = new Input<>(
+    		"includeConstantSites",
+    		"only valid when keepInformative=false and keepConstant = false."
+    		+ "If true, adds constant sites into the parsimony uninformative set of sites",
+    		false);
+    		
+    
     public record BooleanPair(boolean first, boolean second) {}
 
     @Override
@@ -63,23 +70,30 @@ public class ParsimonyFilteredAlignment extends Alignment {
         }
         
         List<Integer> selectedSiteIndices = new ArrayList<>();
+        boolean includeConstantSites = includeConstantInput.get();
+        
+        if (includeConstantSites && (keepInformative || keepConstant)) {
+            throw new IllegalArgumentException(
+                "can only have includeConstantSites with keepInformative or keepConstant, not keepUninformative");
+        }
 
         for (int site = 0; site < siteCount; site++) {
         	BooleanPair siteInformation = isSiteInformative(rawAlignment, site, taxonCount, dataType);
         	boolean isInformative = siteInformation.first();
         	boolean isConstant = siteInformation.second();
         	
-        	// if keepConstant and site is constant, add without checking anything else
+        	boolean selected;
+        	// if keepConstant and site is constant, add the site
+        	// check if sites are informative or uninformative
         	if (keepConstant) {
-        		if (keepConstant == isConstant) {
-        			selectedSiteIndices.add(site);
-        		}
+        		selected = isConstant;
+        	} else {
+        		boolean matchesUninformativeVariable = (keepInformative == isInformative) &&
+        				!isConstant;
+        		selected = matchesUninformativeVariable || (includeConstantSites && isConstant);
         	}
-        	// otherwise, check for uninformative vs informative
-        	else {
-        		if ((keepInformative == isInformative) && (keepConstant == isConstant)) {
-        			selectedSiteIndices.add(site);
-        		}
+        	if (selected) {
+        		selectedSiteIndices.add(site);
         	}
         }
         

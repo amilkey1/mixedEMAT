@@ -4,6 +4,7 @@ package mixedemat.likelihood;
 import beast.base.core.Description;
 import beast.base.core.Input;
 import beast.base.evolution.alignment.Alignment;
+import beast.base.evolution.branchratemodel.StrictClockModel;
 import beast.base.evolution.likelihood.TreeLikelihood;
 import beast.base.evolution.tree.Node;
 import beast.base.evolution.tree.Tree;
@@ -41,6 +42,11 @@ public class EmatLikelihood extends TreeLikelihood {
 	@Override
     public void initAndValidate() {
         super.initAndValidate();
+        // super.initAndValidate() leaves branchRateModel unset when it finds a usable
+        // Beagle instance and returns early, but EmatLikelihood always needs it directly.
+        if (branchRateModel == null) {
+            branchRateModel = branchRateModelInput.get() != null ? branchRateModelInput.get() : new StrictClockModel();
+        }
         TreeInterface tree = treeInput.get();
         taxonIndexByNodeNr = new int[tree.getNodeCount()];
         // store tip nodes and numbers
@@ -52,7 +58,12 @@ public class EmatLikelihood extends TreeLikelihood {
 	protected void initCore() {
 		final int nodeCount = treeInput.get().getNodeCount();
 		
-		int[] stateOfPattern = new int[dataInput.get().getPatternCount()];
+		// TODO: added this line to get code to build / run for now with no N sites
+		  likelihoodCore.initialize(nodeCount, dataInput.get().getPatternCount(),
+		             m_siteModel.getCategoryCount(), true, m_useAmbiguities.get());
+		  
+			int[] stateOfPattern = new int[dataInput.get().getPatternCount()];
+		  
 		// get the non gap/N state of each pattern
 		for (int i = 0; i < dataInput.get().getPatternCount(); i++) {
 			int code = dataInput.get().getPattern(i, 0);
@@ -62,9 +73,15 @@ public class EmatLikelihood extends TreeLikelihood {
 				stateOfPattern[i] = code;
 		}
 		
-		// TODO make sure this is for the constant sites only
+		// TODO: added to get code to build for now to run with no N sites
+		constantCore = new ConstantLikelihoodCore();
 		constantCore.initialize(nodeCount, dataInput.get().getPatternCount(), stateOfPattern);
+		for (int i = 0; i < nodeCount; i++) {
+			constantCore.createNodeUnknowns(i);
+		}
 		
+		// TODO make sure this is for the constant sites only
+//		constantCore.initialize(nodeCount, dataInput.get().getPatternCount(), stateOfPattern);
 		setStates(treeInput.get().getRoot(), dataInput.get().getPatternCount());
 		
 		hasDirt = Tree.IS_FILTHY;
@@ -106,8 +123,6 @@ public class EmatLikelihood extends TreeLikelihood {
         return taxonIndex;
 	}
 
-
-
 	
 	@Override
     public double calculateLogP() {
@@ -120,7 +135,8 @@ public class EmatLikelihood extends TreeLikelihood {
 
         // otherwise, calculate EMAT likelihood
         // separate calculations for constant sites (no mutations)
-        logP = constantSitesInput.get() ? computeConstantLogP() : computeEMATLogP();
+//        logP = constantSitesInput.get() ? computeConstantLogP() : computeEMATLogP();
+        logP = computeEMATLogP();
         return logP;
     }
 	
@@ -133,6 +149,20 @@ public class EmatLikelihood extends TreeLikelihood {
 		Node root = tree.getRoot();
 		
         int nSites = dataInput.get().getSiteCount();
+        int[] mutationCountsPerSite = mutationStore.getMutationCountsPerSite();
+        
+        // figure out which sites have 0 mutations
+        // because this can change as sites move between classes
+        
+        List<Integer> zeroMutationSites = new ArrayList<>();
+        List<Integer> activeSites = new ArrayList<>();
+        for (int site = 0; site < nSites; site++) {
+        	if (mutationCountsPerSite[site] == 0) {
+        		zeroMutationSites.add(site);}
+        	else {
+        		activeSites.add(site);
+        	}
+        }
 		
 		EigenDecomposition eigen = substModel.getEigenDecomposition(null);
 		
@@ -159,30 +189,44 @@ public class EmatLikelihood extends TreeLikelihood {
 			exitRate[s] = -Q[s][s];
 		}
 		
-		// get per site rate
-		byte[] currentState = new byte[nSites];
-		int[] stateCounts = new int[4];
-		for (int site = 0; site < nSites; site++) {
-			byte s = mutationStore.getRootState(site); // get state at root
-			currentState[site] = s;
-			stateCounts[s]++;
-		}
+		// fast likelihood for constant sites (constant = currently have 0 mutations)
+		double logP = computeConstantLogP(exitRate, zeroMutationSites);
 		
-		double[] logPHolder = {0.0};
-		for (Node child : root.getChildren()) {
-			if (!traverse(child, currentState, stateCounts, mutationStore, Q, exitRate, logPHolder)) {
+		// slow likelihood for sites with active mutations
+		if (!activeSites.isEmpty()) {
+			double activeLogP = computeLogPForMutations(Q, exitRate, activeSites);
+			if (activeLogP == Double.NEGATIVE_INFINITY) {
 				return Double.NEGATIVE_INFINITY;
 			}
+			logP += activeLogP;
 		}
-		
-		return logPHolder[0];
+		return logP;
 	}
+		
+//		// get per site rate
+//		byte[] currentState = new byte[nSites];
+//		int[] stateCounts = new int[4];
+//		for (int site = 0; site < nSites; site++) {
+//			byte s = mutationStore.getRootState(site); // get state at root
+//			currentState[site] = s;
+//			stateCounts[s]++;
+//		}
+//		
+//		double[] logPHolder = {0.0};
+//		for (Node child : root.getChildren()) {
+//			if (!(child, currentState, stateCounts, mutationStore, Q, exitRate, logPHolder)) {
+//				return Double.NEGATIVE_INFINITY;
+//			}
+//		}
+//		
+//		return logPHolder[0];
+//	}
 	
 	// walks through one branch into children, updates currentState / stateCounts
 	// siblings see the entering state
 	private boolean traverse(Node node, byte[] currentState, int[] stateCounts,
             MutationStore mutationStore, double[][] Q, double[] exitRate,
-		            double[] logPHolder) {
+		            double[] logPHolder, List<Integer> activeSites) {
 		int nodeId = node.getNr();
 		
 		double branchRate = branchRateModel.getRateForBranch(node);		
@@ -215,7 +259,6 @@ public class EmatLikelihood extends TreeLikelihood {
 		// logP += -lambda * branchLength * nSites;
 		// take out the mutated sites since they will get accounted for next
 		
-		// TODO: will also need to account for global clock rate, gamma rates, etc
 		for (int s = 0; s < 4; s++) {
 			logPHolder[0] += -exitRate[s] * branchTime * (stateCounts[s] - mutatedCountByState[s]);
 		}
@@ -266,12 +309,12 @@ public class EmatLikelihood extends TreeLikelihood {
 				stateCounts[state]++;
 			}
 		
-			if (node.isLeaf() && !checkTipConsistency(node, currentState)) {
+			if (node.isLeaf() && !checkTipConsistency(node, currentState, activeSites)) {
 				return false;
 			}
 		
 			for (Node child : node.getChildren()) {
-				if (!traverse(child, currentState, stateCounts, mutationStore, Q, exitRate, logPHolder)) {
+				if (!traverse(child, currentState, stateCounts, mutationStore, Q, exitRate, logPHolder, activeSites)) {
 				     return false;
 				}
 		}
@@ -287,10 +330,9 @@ public class EmatLikelihood extends TreeLikelihood {
 		return true;
 	}
 	
-	private boolean checkTipConsistency(Node tip, byte[] currentState) {
+	private boolean checkTipConsistency(Node tip, byte[] currentState, List<Integer> activeSites) {
 	    int taxonIndex = taxonIndexByNodeNr[tip.getNr()];
-	    int nSites = dataInput.get().getSiteCount();
-	    for (int site = 0; site < nSites; site++) {
+	    for (int site : activeSites) {
 	        int patternIndex = dataInput.get().getPatternIndex(site);
 	        int[] patternStates = dataInput.get().getPattern(patternIndex);
 	        int observedState = patternStates[taxonIndex];
@@ -299,6 +341,33 @@ public class EmatLikelihood extends TreeLikelihood {
 	        }
 	    }
 	    return true;
+	}
+	
+	// this function calculates logP for a site with at least one mutation
+	private double computeLogPForMutations(double[][] Q, double[] exitRate, List<Integer> activeSites) {
+		MutationStore mutationStore = mutationStoreInput.get();
+		final TreeInterface tree = treeInput.get();
+		Node root = tree.getRoot();
+		
+		int nSites = dataInput.get().getSiteCount();
+		byte[] currentState = new byte[nSites]; // only use non constant sites
+		int[] stateCounts = new int[4];
+		
+		for (int site : activeSites) {
+			byte s = mutationStore.getRootState(site);
+			currentState[site] = s;
+			stateCounts[s]++;
+		}
+		
+		double[] logPHolder = {0.0};
+		for (Node child : root.getChildren()) {
+			if (!traverse(child, currentState, stateCounts, mutationStore, Q, exitRate,
+					logPHolder, activeSites)) {
+				return Double.NEGATIVE_INFINITY;
+			}
+		}
+		
+		return logPHolder[0];
 	}
 
 	private double[] computeExitRates(SubstitutionModel substModel) {
@@ -354,17 +423,18 @@ public class EmatLikelihood extends TreeLikelihood {
 		return true; // observed states match mutation history
 	}
 	
-	private double computeConstantLogP() {
-		
-		// do tree traversal to update which sites are known on each branch, uses caching to avoid recomputing things
-		traverseUnknown(treeInput.get().getRoot());
-		
-		
-		
+
+	private double computeConstantLogP(double[] exitRate, List<Integer> nConstantSites) {
+		boolean unknowns = false;
+		if (unknowns) {
+			// do tree traversal to update which sites are known on each branch, uses caching to avoid recomputing things
+			traverseUnknown(treeInput.get().getRoot());
+		}
+			     
 		// no mutations so log likelihood = log(-\lambda) * tree length * nsites (with state s)
 		// where lambda = exit rate of moving from current state to any other state
 		SubstitutionModel substModel = substModelInput.get();
-		double[] exitRate = computeExitRates(substModel);
+		MutationStore mutationStore = mutationStoreInput.get();
 		
 		final TreeInterface tree = treeInput.get();
 		double totalBranchLength = 0.0;
@@ -378,24 +448,29 @@ public class EmatLikelihood extends TreeLikelihood {
 			logP = Double.NEGATIVE_INFINITY;
 		}
 		
-		// count how many sites are constant at each state
-		int[] siteCountByState = new int[4];
-		int nPatterns = dataInput.get().getPatternCount();
-		for (int pattern = 0; pattern < nPatterns; pattern++) {
-			int[] patternStates = dataInput.get().getPattern(pattern);
-			int state = -1;
-			for (int s : patternStates) {
-				if (s >= 0 && s <  4) {state =s; break;}
-			}
-			if (state == -1) continue; // all gaps = no information
-			siteCountByState[state] += dataInput.get().getPatternWeight(pattern);
+		int[] countAtState = new int[4];
+		for (int site : nConstantSites) {
+			countAtState[mutationStore.getRootState(site)]++;
 		}
 		
-		logP = 0.0;
+		double logP = 0.0;
 		for (int s = 0; s < 4; s++) {
-			logP += -1 * exitRate[s] * totalBranchLength * siteCountByState[s];
+			logP += -exitRate[s] * totalBranchLength * countAtState[s];
 		}
 		
+//		// count how many sites are constant at each state
+//		int[] siteCountByState = new int[4];
+//		int nPatterns = dataInput.get().getPatternCount();
+//		for (int pattern = 0; pattern < nPatterns; pattern++) {
+//			int[] patternStates = dataInput.get().getPattern(pattern);
+//			int state = -1;
+//			for (int s : patternStates) {
+//				if (s >= 0 && s <  4) {state =s; break;}
+//			}
+//			if (state == -1) continue; // all gaps = no information
+//			siteCountByState[state] += dataInput.get().getPatternWeight(pattern);
+//		}
+//		
 		return logP;
 	}
 	

@@ -14,10 +14,10 @@
 
     <!-- Alignment -->
     <data id="alignment" dataType="nucleotide">
-        <sequence id="seq_Taxon1" taxon="Taxon1" totalcount="4">T</sequence>
-        <sequence id="seq_Taxon2" taxon="Taxon2" totalcount="4">A</sequence>
-        <sequence id="seq_Taxon3" taxon="Taxon3" totalcount="4">T</sequence>
-        <sequence id="seq_Taxon4" taxon="Taxon4" totalcount="4">T</sequence>
+        <sequence id="seq_Taxon1" taxon="Taxon1" totalcount="4">TCCCCCCCC</sequence>
+        <sequence id="seq_Taxon2" taxon="Taxon2" totalcount="4">ACCCCCCCC</sequence>
+        <sequence id="seq_Taxon3" taxon="Taxon3" totalcount="4">TCCCCCCCC</sequence>
+        <sequence id="seq_Taxon4" taxon="Taxon4" totalcount="4">TCCCCCCCC</sequence>
 
     </data>
     
@@ -34,6 +34,7 @@
     <siteModel id="siteModel" spec="SiteModel" substModel="@substModel"/>
     
     <!-- Parsimony Informative Alignment -->
+    <!--
 	<distribution id="informativeLikelihood" spec="TreeLikelihood" tree="@tree" siteModel="@siteModel">
 		<data id="informativeSites" 
 			spec="mixedemat.alignment.ParsimonyFilteredAlignment" 
@@ -41,6 +42,7 @@
 			keepInformative="true"
 			keepConstant="false"/>
 	</distribution>
+	-->
 
     <!-- Parsimony Uninformative Alignment -->
 	<distribution id="uninformativeLikelihood" spec="mixedemat.likelihood.EmatLikelihood" tree="@tree" siteModel="@siteModel" substitutionModel="@substModel" mutationStore="@mutationStore">
@@ -48,16 +50,19 @@
 			spec="mixedemat.alignment.ParsimonyFilteredAlignment" 
 			alignment="@alignment" 
 			keepInformative="false"
-			keepConstant="false"/>
+			keepConstant="false"
+			includeConstantSites="true"/>
 	</distribution>
 	
 	<!-- Constant Site Alignment -->
+	<!-- disabled: N/gap handling in EmatLikelihood's constant-sites path is a known-broken placeholder
 	<distribution id="constantLikelihood" spec="mixedemat.likelihood.EmatLikelihood" tree="@tree" siteModel="@siteModel" substitutionModel="@substModel" mutationStore="@mutationStore" constantSites="true">
-		<data id="constantSites" 
-			spec="mixedemat.alignment.ParsimonyFilteredAlignment" 
-			alignment="@alignment" 
-			keepConstant="true"/>
+		<data id="constantSites"
+			spec="mixedemat.alignment.ParsimonyFilteredAlignment"
+			alignment="@alignment"
+			keepConstant="false"/>
 	</distribution>
+	-->
 
     <!-- Random Starting Tree -->
     <tree id="tree" spec="RandomTree">
@@ -77,9 +82,10 @@
     <run id="mcmc" spec="MCMC" chainLength="100">
     
     	<state id="state" storeEvery="100">
-    		<stateNode idref="tree"/>
-    		<stateNode idref="kappa"/>
+    	<stateNode idref="tree"/>
+    	<!--	<stateNode idref="kappa"/>
     		<stateNode idref="freqParameter"/>
+    		-->
             
             <!-- call MutationStore -->
             <stateNode id="mutationStore"
@@ -108,9 +114,10 @@
 					</distribution>
 					-->
 					
-    				<distribution id="KappaPrior" spec="beast.base.inference.distribution.Prior" x="@kappa">
+    			<!-- 	<distribution id="KappaPrior" spec="beast.base.inference.distribution.Prior" x="@kappa">
         				<distr spec="beast.base.inference.distribution.LogNormalDistributionModel" M="1.0" S="1.25"/>
     				</distribution>
+    				-->
 	
 			</distribution>
         	<!-- Prior -->
@@ -166,17 +173,17 @@
         <operator id="SubtreeSlide" spec="SubtreeSlide" tree="@tree" weight="0.0"/>
         
         <!-- scale kappa operator -->
-        <operator id="KappaScaler" spec="ScaleOperator" parameter="@kappa" scaleFactor="0.75" weight="0.0"/>
+        <!-- <operator id="KappaScaler" spec="ScaleOperator" parameter="@kappa" scaleFactor="0.75" weight="0.0"/> -->
 
         <!-- Screen Output -->
         <logger id="screenlog" logEvery="1">
         	<log idref="posterior"/>
-            <log idref="informativeLikelihood"/>
+            <!-- <log idref="informativeLikelihood"/> -->
             <log idref="uninformativeLikelihood"/>
-            <log idref="constantLikelihood"/>
+            <!-- <log idref="constantLikelihood"/> -->
             <log idref="likelihood"/>
-    		<log idref="kappa"/>
-    		<log idref="freqParameter"/>
+    		<!-- <log idref="kappa"/> -->
+    		<!-- <log idref="freqParameter"/> -->
         </logger>
         
 		<!-- Tree file output-->

@@ -1,4 +1,4 @@
-seq-gen -mHKY -l4000 -n1 -p1 -on -s 0.05 -z123 < tree.txt > simdata.nex
+seq-gen -mHKY -l4000 -n1 -p1 -on -s 0.01 -z123 < tree.txt > simdata.nex
 
 # -mHKY                       use the HKY substitution model
 #                             (HKY, F84, GTR, JTT, WAG, PAM, BLOSUM, MTREV, CPREV or GENERAL)

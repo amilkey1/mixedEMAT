@@ -51,7 +51,10 @@ public class ConstantLikelihoodCore {
 		currentPartialsIndex = new int[nodeCount];
 		storedPartialsIndex = new int[nodeCount];
 		
-		stateOfPattern = new int[stateOfPattern.length];
+		// TODO: some changes just to get program running with no N sites
+//		stateOfPattern = new int[stateOfPattern.length];
+//		System.arraycopy(stateOfPattern, 0, this.stateOfPattern, 0, stateOfPattern.length);
+		this.stateOfPattern = new int[stateOfPattern.length];
 		System.arraycopy(stateOfPattern, 0, this.stateOfPattern, 0, stateOfPattern.length);
 		
 
