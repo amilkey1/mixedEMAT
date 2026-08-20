@@ -1,0 +1,336 @@
+package mixedemat.likelihood;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotEquals;
+
+import java.util.Collections;
+import java.util.Set;
+
+import org.junit.Test;
+
+import beast.base.evolution.alignment.Alignment;
+import beast.base.evolution.alignment.Sequence;
+import beast.base.evolution.branchratemodel.StrictClockModel;
+import beast.base.evolution.sitemodel.SiteModel;
+import beast.base.evolution.substitutionmodel.EigenDecomposition;
+import beast.base.evolution.substitutionmodel.Frequencies;
+import beast.base.evolution.substitutionmodel.GTR;
+import beast.base.evolution.substitutionmodel.HKY;
+import beast.base.evolution.substitutionmodel.SubstitutionModel;
+import beast.base.evolution.substitutionmodel.TN93;
+import beast.base.evolution.tree.Node;
+import beast.base.evolution.tree.TreeParser;
+import beast.base.inference.parameter.RealParameter;
+import mixedemat.mutations.MutationStore;
+
+/**
+ * Tests {@link EmatLikelihood} in constant-sites mode ({@code constantSites=true},
+ * i.e. {@code computeConstantLogP}), where every site is constant and the log
+ * likelihood is a pure branch-length calculation.
+ *
+ * <p>For a single constant site in state {@code s} the contribution of a branch of
+ * length {@code L} under a strict clock of rate {@code c} is {@code -exitRate[s] * c * L}
+ * (the log probability of no event over that branch, where {@code exitRate[s] = -Q[s][s]}
+ * of the normalised rate matrix). Each test uses a different strict clock rate.
+ * An {@code N}/{@code -} tip is unobserved, so its pendant branch carries no
+ * information and must drop out of the sum; and if <em>every</em> tip under an
+ * internal node is ambiguous, that node's state is unobserved too, so its parent
+ * edge must drop out as well. The expected value here is computed independently of
+ * {@link EmatLikelihood} by pruning those wholly-ambiguous subtrees from the tree
+ * length (see {@link #effectiveTreeLength}).
+ *
+ * <p>Fixed topology {@code ((t1,t2),(t3,t4))} with distinct branch lengths so that
+ * both adjacent (same cherry) and non-adjacent ambiguous tips can be exercised:
+ * <pre>
+ *   t1:0.1  t2:0.2  (parent edge P12:0.3)
+ *   t3:0.4  t4:0.5  (parent edge P34:0.6)
+ *   total tree length = 2.1
+ * </pre>
+ *
+ * <p>A different substitution model is used per test (HKY, TN93, GTR), all with
+ * unequal base frequencies so the per-state exit rate is non-trivial (not JC).
+ */
+public class EmatLikelihoodTest {
+
+    private static final String NEWICK = "((t1:0.1,t2:0.2):0.3,(t3:0.4,t4:0.5):0.6):0.0";
+    private static final double DELTA = 1e-9;
+
+    /** All four tips observed and constant -> the whole tree length is used. */
+    @Test
+    public void allConstantNoAmbiguity() {
+        HKY hky = new HKY();
+        hky.initByName("kappa", new RealParameter("3.0"),
+                "frequencies", frequencies("0.3 0.2 0.25 0.25"));
+        // constant state C; expected effective length = 2.1 (nothing excluded)
+        checkConstantSite(hky, 0.5, "C", "C", "C", "C", Collections.emptySet());
+    }
+
+    /** One N tip (t1): its pendant branch (0.1) drops out -> effective length 2.0. */
+    @Test
+    public void singleAmbiguousTipExcludesItsBranch() {
+        TN93 tn93 = new TN93();
+        tn93.initByName("kappa1", new RealParameter("3.0"), "kappa2", new RealParameter("1.5"),
+                "frequencies", frequencies("0.25 0.3 0.25 0.2"));
+        // constant state G
+        checkConstantSite(tn93, 1.5, "N", "G", "G", "G", Set.of("t1"));
+    }
+
+    /**
+     * N on t1 and gap on t3 -- non-adjacent tips in different cherries. Both pendant
+     * branches drop out (0.1 + 0.4) but neither parent edge does, since each cherry
+     * still has one observed tip -> effective length 1.6.
+     */
+    @Test
+    public void twoAmbiguousTipsNonAdjacentExcludeOnlyPendantBranches() {
+        GTR gtr = new GTR();
+        gtr.initByName(
+                "rateAC", new RealParameter("1.0"),
+                "rateAG", new RealParameter("3.0"),
+                "rateAT", new RealParameter("1.0"),
+                "rateCG", new RealParameter("1.0"),
+                "rateCT", new RealParameter("3.0"),
+                "rateGT", new RealParameter("1.0"),
+                "frequencies", frequencies("0.3 0.25 0.25 0.2"));
+        // constant state T
+        checkConstantSite(gtr, 2.0, "N", "T", "-", "T", Set.of("t1", "t3"));
+    }
+
+    /**
+     * N on t1 and gap on t2 -- adjacent tips forming one cherry. Both pendant branches
+     * (0.1 + 0.2) drop out AND the parent edge P12 (0.3) drops out, because the whole
+     * (t1,t2) subtree is unobserved -> effective length 1.5.
+     */
+    @Test
+    public void twoAmbiguousTipsAdjacentAlsoExcludeParentBranch() {
+        HKY hky = new HKY();
+        hky.initByName("kappa", new RealParameter("2.0"),
+                "frequencies", frequencies("0.2 0.3 0.3 0.2"));
+        // constant state A
+        checkConstantSite(hky, 0.75, "N", "-", "A", "A", Set.of("t1", "t2"));
+    }
+
+    /**
+     * Substitutions are directional: a mutation from state X to state Y must contribute
+     * {@code log(Q[X][Y])}, not {@code log(Q[Y][X])}. Under a GTR model with unequal base
+     * frequencies the rate matrix is asymmetric ({@code Q[i][j] = exchangeability * pi_j}),
+     * so the two directions give different values and a swapped index would be caught.
+     *
+     * <p>BEAST's eigen-reconstructed {@code Q} is taken as the ground truth for which
+     * direction is which. This runs the general (mutation-bearing) path with clock rate 1.0
+     * so it isolates directionality from the separate "clock not applied" gap, and should
+     * pass against the current code (which indexes {@code Q[from][to]}).
+     */
+    @Test
+    public void substitutionDirectionalityUsesFromToRate() {
+        GTR gtr = new GTR();
+        gtr.initByName(
+                "rateAC", new RealParameter("1.4"),
+                "rateAG", new RealParameter("3.0"),
+                "rateAT", new RealParameter("0.8"),
+                "rateCG", new RealParameter("1.1"),
+                "rateCT", new RealParameter("2.6"),
+                "rateGT", new RealParameter("1.0"),
+                "frequencies", frequencies("0.4 0.15 0.3 0.15"));
+
+        // t1=A (== root state A, no mutation); t2=C (derived) -> MutationStore auto-adds a
+        // single A->C mutation at the top of t2's branch (time 0).
+        Alignment data = alignment("A", "C");
+        TreeParser tree = tree(data, "(t1:1.3,t2:0.7):0.0");
+
+        SiteModel siteModel = new SiteModel();
+        siteModel.initByName("substModel", gtr);
+
+        StrictClockModel clock = new StrictClockModel();
+        clock.initByName("clock.rate", new RealParameter("1.0"));
+
+        MutationStore mutationStore = new MutationStore();
+        mutationStore.initByName("tree", tree, "data", data);
+
+        EmatLikelihood likelihood = new EmatLikelihood();
+        likelihood.initByName(
+                "data", data,
+                "tree", tree,
+                "siteModel", siteModel,
+                "branchRateModel", clock,
+                "mutationStore", mutationStore,
+                "substitutionModel", gtr,
+                "constantSites", false);
+
+        double[][] Q = rateMatrix(gtr);
+        int a = 0, c = 1;
+        // guard: the test only distinguishes direction if the matrix is asymmetric here
+        assertNotEquals(Q[a][c], Q[c][a], 1e-6);
+
+        // root state A; t1 stays A over length 1.3; t2 does A->C at time 0 then sits in C over 0.7.
+        double exitA = -Q[a][a];
+        double exitC = -Q[c][c];
+        double expected = -exitA * 1.3                       // t1: no event in state A
+                + Math.log(Q[a][c]) - exitC * 0.7;           // t2: A->C, then no event in C
+        assertEquals(expected, likelihood.calculateLogP(), DELTA);
+    }
+
+    // ---- helpers -------------------------------------------------------------
+
+    /**
+     * Builds the whole model, runs {@link EmatLikelihood} in constant-sites mode on a
+     * single constant site (base state A), and compares against an independently
+     * computed expected value: {@code -exitRate[A] * effectiveTreeLength}.
+     */
+    private void checkConstantSite(SubstitutionModel model, double clockRate,
+                                   String s1, String s2, String s3, String s4,
+                                   Set<String> ambiguousTips) {
+        Alignment data = alignment(s1, s2, s3, s4);
+        TreeParser tree = tree(data);
+
+        SiteModel siteModel = new SiteModel();
+        siteModel.initByName("substModel", model);
+
+        StrictClockModel clock = new StrictClockModel();
+        clock.initByName("clock.rate", new RealParameter(Double.toString(clockRate)));
+
+        MutationStore mutationStore = new MutationStore();
+        mutationStore.initByName("tree", tree, "data", data);
+
+        EmatLikelihood likelihood = new EmatLikelihood();
+        likelihood.initByName(
+                "data", data,
+                "tree", tree,
+                "siteModel", siteModel,
+                "branchRateModel", clock,
+                "mutationStore", mutationStore,
+                "substitutionModel", model,
+                "constantSites", true);
+
+        // Independent expected value: the strict clock scales every branch by clockRate,
+        // and ambiguous tips and any wholly-ambiguous subtree contribute nothing to the
+        // tree length. The constant base state is read from the alignment (first observed,
+        // non-ambiguous state) so each test can use a different nucleotide.
+        int baseState = constantState(data);
+        double[] exitRate = exitRates(model);
+        double expected = -exitRate[baseState] * clockRate * effectiveTreeLength(tree, ambiguousTips);
+
+        assertEquals(expected, likelihood.calculateLogP(), DELTA);
+    }
+
+    /** The constant state of a single-site alignment: first observed (non-ambiguous) state. */
+    private int constantState(Alignment data) {
+        for (int state : data.getPattern(0)) {
+            if (state >= 0 && state < 4) {
+                return state;
+            }
+        }
+        throw new IllegalArgumentException("site has no observed (non-ambiguous) state");
+    }
+
+    private Alignment alignment(String s1, String s2, String s3, String s4) {
+        Alignment data = new Alignment();
+        data.initByName(
+                "sequence", new Sequence("t1", s1),
+                "sequence", new Sequence("t2", s2),
+                "sequence", new Sequence("t3", s3),
+                "sequence", new Sequence("t4", s4),
+                "dataType", "nucleotide");
+        return data;
+    }
+
+    private Alignment alignment(String s1, String s2) {
+        Alignment data = new Alignment();
+        data.initByName(
+                "sequence", new Sequence("t1", s1),
+                "sequence", new Sequence("t2", s2),
+                "dataType", "nucleotide");
+        return data;
+    }
+
+    private TreeParser tree(Alignment data) {
+        return tree(data, NEWICK);
+    }
+
+    private TreeParser tree(Alignment data, String newick) {
+        TreeParser tree = new TreeParser();
+        tree.initByName(
+                "taxa", data,
+                "newick", newick,
+                "IsLabelledNewick", true,
+                "adjustTipHeights", false);
+        return tree;
+    }
+
+    private Frequencies frequencies(String values) {
+        Frequencies freqs = new Frequencies();
+        freqs.initByName("frequencies", new RealParameter(values));
+        return freqs;
+    }
+
+    /** Per-state exit rate exitRate[s] = -Q[s][s], reconstructed from the model's eigen decomposition. */
+    private double[] exitRates(SubstitutionModel model) {
+        EigenDecomposition eigen = model.getEigenDecomposition(null);
+        double[] E = eigen.getEigenValues();
+        double[] V = eigen.getEigenVectors();
+        double[] Vinv = eigen.getInverseEigenVectors();
+
+        double[] exitRate = new double[4];
+        for (int s = 0; s < 4; s++) {
+            double qss = 0.0;
+            for (int k = 0; k < 4; k++) {
+                qss += V[s * 4 + k] * E[k] * Vinv[k * 4 + s];
+            }
+            exitRate[s] = -qss;
+        }
+        return exitRate;
+    }
+
+    /**
+     * Normalised instantaneous rate matrix Q[i][j] = rate from i to j, from the eigen
+     * decomposition. Needed for the off-diagonal (directional) transition rate; the exit
+     * rates above are only the diagonal -Q[s][s].
+     */
+    private double[][] rateMatrix(SubstitutionModel model) {
+        EigenDecomposition eigen = model.getEigenDecomposition(null);
+        double[] E = eigen.getEigenValues();
+        double[] V = eigen.getEigenVectors();
+        double[] Vinv = eigen.getInverseEigenVectors();
+
+        double[][] Q = new double[4][4];
+        for (int i = 0; i < 4; i++) {
+            for (int j = 0; j < 4; j++) {
+                double sum = 0.0;
+                for (int k = 0; k < 4; k++) {
+                    sum += V[i * 4 + k] * E[k] * Vinv[k * 4 + j];
+                }
+                Q[i][j] = sum;
+            }
+        }
+        return Q;
+    }
+
+    /**
+     * Sum of branch lengths after pruning every subtree whose tips are all ambiguous.
+     * A non-root node's edge is included iff its subtree contains at least one
+     * observed (non-ambiguous) tip.
+     */
+    private double effectiveTreeLength(TreeParser tree, Set<String> ambiguousTips) {
+        double[] total = {0.0};
+        for (Node child : tree.getRoot().getChildren()) {
+            accumulate(child, ambiguousTips, total);
+        }
+        return total[0];
+    }
+
+    private boolean accumulate(Node node, Set<String> ambiguousTips, double[] total) {
+        boolean subtreeHasObservedTip;
+        if (node.isLeaf()) {
+            subtreeHasObservedTip = !ambiguousTips.contains(node.getID());
+        } else {
+            subtreeHasObservedTip = false;
+            for (Node child : node.getChildren()) {
+                // deliberately not short-circuiting: every descendant edge must be visited
+                subtreeHasObservedTip |= accumulate(child, ambiguousTips, total);
+            }
+        }
+        if (subtreeHasObservedTip) {
+            total[0] += node.getLength();
+        }
+        return subtreeHasObservedTip;
+    }
+}

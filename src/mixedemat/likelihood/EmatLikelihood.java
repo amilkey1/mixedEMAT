@@ -105,7 +105,7 @@ public class EmatLikelihood extends TreeLikelihood {
 		
 		double[] logPHolder = {0.0};
 		for (Node child : root.getChildren()) {
-			if (!visitBranch(child, currentState, stateCounts, mutationStore, Q, exitRate, logPHolder)) {
+			if (!traverse(child, currentState, stateCounts, mutationStore, Q, exitRate, logPHolder)) {
 				return Double.NEGATIVE_INFINITY;
 			}
 		}
@@ -115,16 +115,13 @@ public class EmatLikelihood extends TreeLikelihood {
 	
 	// walks through one branch into children, updates currentState / stateCounts
 	// siblings see the entering state
-	private boolean visitBranch(Node node, byte[] currentState, int[] stateCounts,
+	private boolean traverse(Node node, byte[] currentState, int[] stateCounts,
             MutationStore mutationStore, double[][] Q, double[] exitRate,
 		            double[] logPHolder) {
 		int nodeId = node.getNr();
-		double branchLength = node.getLength();
-//		if (branchLength <= 0.0) {
-//		    System.err.println("visitBranch FAILED: nodeId=" + nodeId
-//		            + " branchLength=" + branchLength);
-//			return false;
-//		}
+		
+		double branchRate = branchRateModel.getRateForBranch(node);		
+		double branchTime = node.getLength() * branchRate;
 		
 		int nMutationsOnBranch = mutationStore.getMutationCount(nodeId);
 		
@@ -155,7 +152,7 @@ public class EmatLikelihood extends TreeLikelihood {
 		
 		// TODO: will also need to account for global clock rate, gamma rates, etc
 		for (int s = 0; s < 4; s++) {
-			logPHolder[0] += -exitRate[s] * branchLength * (stateCounts[s] - mutatedCountByState[s]);
+			logPHolder[0] += -exitRate[s] * branchTime * (stateCounts[s] - mutatedCountByState[s]);
 		}
 		
 		// next deal with the mutated states
@@ -192,7 +189,7 @@ public class EmatLikelihood extends TreeLikelihood {
 			     state = toState;
 			     lastTime = mutationTime;
 			}
-				double finalDelta = branchLength - lastTime;
+				double finalDelta = branchTime - lastTime;
 				if (finalDelta < 0.0) {
 					return false; // last mutation time is longer than branch length
 				}
@@ -209,7 +206,7 @@ public class EmatLikelihood extends TreeLikelihood {
 			}
 		
 			for (Node child : node.getChildren()) {
-				if (!visitBranch(child, currentState, stateCounts, mutationStore, Q, exitRate, logPHolder)) {
+				if (!traverse(child, currentState, stateCounts, mutationStore, Q, exitRate, logPHolder)) {
 				     return false;
 				}
 		}
@@ -302,7 +299,7 @@ public class EmatLikelihood extends TreeLikelihood {
 		double totalBranchLength = 0.0;
 		for (Node node : tree.getNodesAsArray()) {
 			if (!node.isRoot()) {
-				totalBranchLength += node.getLength();
+				totalBranchLength += node.getLength()*branchRateModel.getRateForBranch(node);
 			}
 		}
 		
