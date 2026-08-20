@@ -169,6 +169,61 @@ public class EmatLikelihoodTest {
         assertEquals(expected, likelihood.calculateLogP(), DELTA);
     }
 
+    /**
+     * Several constant sites with no ambiguity, some sharing the same column pattern so it
+     * is stored once with weight &gt; 1. Every taxon has the same sequence {@code "AACGA"},
+     * so the columns are {@code AAAA (x3), CCCC, GGGG}: 5 sites but only 3 distinct patterns.
+     * This exercises {@code computeConstantLogP}'s per-pattern weighting; the expected value
+     * sums {@code exitRate[state]} over all 5 sites, scaled by the strict clock rate and the
+     * full tree length (nothing ambiguous to exclude).
+     */
+    @Test
+    public void multipleConstantSitesWithRepeatedPatterns() {
+        HKY hky = new HKY();
+        hky.initByName("kappa", new RealParameter("2.5"),
+                "frequencies", frequencies("0.35 0.15 0.3 0.2"));
+        double clockRate = 1.25;
+
+        String seq = "AACGA"; // identical across taxa -> every column is constant
+        Alignment data = alignment(seq, seq, seq, seq);
+        TreeParser tree = tree(data);
+
+        // the repeated column AAAA collapses: 5 sites -> 3 patterns
+        assertEquals(5, data.getSiteCount());
+        assertEquals(3, data.getPatternCount());
+
+        SiteModel siteModel = new SiteModel();
+        siteModel.initByName("substModel", hky);
+
+        StrictClockModel clock = new StrictClockModel();
+        clock.initByName("clock.rate", new RealParameter(Double.toString(clockRate)));
+
+        MutationStore mutationStore = new MutationStore();
+        mutationStore.initByName("tree", tree, "data", data);
+
+        EmatLikelihood likelihood = new EmatLikelihood();
+        likelihood.initByName(
+                "data", data,
+                "tree", tree,
+                "siteModel", siteModel,
+                "branchRateModel", clock,
+                "mutationStore", mutationStore,
+                "substitutionModel", hky,
+                "constantSites", true);
+
+        // Independent expected value: each site contributes -exitRate[state]*clockRate*length;
+        // no ambiguity, so every site sees the full tree length.
+        double[] exitRate = exitRates(hky);
+        double fullLength = effectiveTreeLength(tree, Collections.emptySet());
+        double perSiteExitSum = 0.0;
+        for (char base : seq.toCharArray()) {
+            perSiteExitSum += exitRate["ACGT".indexOf(base)];
+        }
+        double expected = -clockRate * fullLength * perSiteExitSum;
+
+        assertEquals(expected, likelihood.calculateLogP(), DELTA);
+    }
+
     // ---- helpers -------------------------------------------------------------
 
     /**
