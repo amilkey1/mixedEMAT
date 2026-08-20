@@ -1,0 +1,180 @@
+package mixedemat.operators;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import beast.base.core.Description;
+import beast.base.core.Input;
+import beast.base.core.Input.Validate;
+import beast.base.inference.Operator;
+import beast.base.inference.StateNode;
+import beast.base.util.Randomizer;
+import beast.base.evolution.tree.Tree;
+import beast.base.evolution.tree.TreeInterface;
+import beast.base.evolution.tree.Node;
+import beast.base.evolution.alignment.Alignment;
+import mixedemat.mutations.MutationStore;
+
+// proposes moves that cross mutation-count classes
+// class 0 = constant (0 mutations)
+// class 1 = tip singleton (1 mutation)
+// class 2 = other (2+ mutations)
+// MutationBranchOperator handles the within-class add / delete pairs
+// mutation classes are organized according to site
+
+
+@Description("Proposes moves that cross mutation-count classes (0/1 <-> 2+) for a site.")
+public class MutationClassOperator extends Operator {
+
+	public final Input<Tree> treeInput = new Input<>(
+			"tree", "tree containing mutations for the operator", Validate.REQUIRED);
+	
+	public final Input<MutationStore> mutationStoreInput = new Input<>(
+			"mutationStore", "store contianing the mutation events", Validate.REQUIRED);
+	
+	public final Input<Alignment> dataInput = new Input<>(
+			"alignment", "uninformative sites only", Validate.REQUIRED); // TODO: need to deal with constant sites to
+	
+	@Override
+	public void initAndValidate() {
+		
+	}
+	
+	@Override
+	public double proposal() {
+		double pUp = 0.5; // TODO: hard coding for now
+		// pUp is prob of moving up a class
+		boolean up = Randomizer.nextDouble() < pUp;
+		return up ? proposeClassUp(pUp) : proposeClassDown(pUp);
+	}
+	
+	// move a site from class 0 or 1 into 2+ by adding a forward / backward (round trip) pair
+	private double proposeClassUp(double pUp) {
+		int stateCount = 4; // TODO: hard coding for now
+		TreeInterface tree = treeInput.get();
+		MutationStore mutationStore = mutationStoreInput.get();
+
+		int[] siteCounts = mutationStore.getMutationCountsPerSite();
+		List<Integer> lowSites = MutationMoveController.sitesInCountRange(siteCounts, 0, 1);
+		
+		if (lowSites.isEmpty()) {
+			return Double.NEGATIVE_INFINITY;
+		}
+		
+		int nLow = lowSites.size();
+		int site = lowSites.get(Randomizer.nextInt(nLow));
+		
+		// TODO: I'm not sure this correctly accounts for only being able to add where there is an existing mutation
+		double totalTreeLength = MutationMoveController.totalTreeLength(tree);
+		Node selectedNode = MutationMoveController.sampleBranchByLength(tree, totalTreeLength);
+		int nodeId = selectedNode.getNr();
+		double branchLength = selectedNode.getLength();
+		
+		double anchorTime = Randomizer.nextDouble() * branchLength;
+		double[] gap = MutationMoveController.findGapBounds(mutationStore, nodeId, site, anchorTime, branchLength);
+		double gapStart = gap[0];
+		double gapEnd = gap[1];
+		double gapLength = gapEnd - gapStart;
+		
+		assert (gapLength != 0.0);
+		
+		double a = gapStart + Randomizer.nextDouble() * gapLength;
+		double b = gapStart + Randomizer.nextDouble() * gapLength;
+		double t1 = Math.min(a, b);
+		double t2 = Math.max(a, b);
+		
+		byte baseState = mutationStore.getStateAtTime(nodeId, site, gapStart);
+		int draw = Randomizer.nextInt(stateCount - 1);
+		byte intermediateState = (byte) (draw < baseState ? draw : draw + 1);
+		
+		mutationStore.addMutationPair(nodeId, site, baseState, intermediateState, t1, t2);
+		
+		// site's total changes now
+		// siteCounts[site] + 2 or + 3
+		// site moves into the 2+ class
+		// reverse move (down) must choose this particular pair from the pool of pairs - account for in the hastings ratio
+		List<int[]> addedPairsAfter = mutationStore.getAddedMutationPairs();
+		int[] siteCountsAfter = mutationStore.getMutationCountsPerSite();
+		
+		List<int[]> boundaryPairsAfter = MutationMoveController.filterPairsBySiteCountRange(addedPairsAfter, mutationStore, siteCountsAfter, 2, 3);
+		double treeLengthWithBoundaryAfter = MutationMoveController.totalTreeLengthForPairs(boundaryPairsAfter, tree);
+		
+		int nLocalBoundaryAfter = 0;
+		for (int[] p : boundaryPairsAfter) {
+			if (p[0] == nodeId && mutationStore.getSiteIndex(p[0],  p[1]) == site) nLocalBoundaryAfter++;
+		}
+		// nLocalBoundaryAfter should be 1 since a low class site (0 or 1) can't have a pair already
+		
+		double logQUp = Math.log(pUp) - Math.log(totalTreeLength) - Math.log(nLow)
+				+ Math.log(2.0) - Math.log(gapLength) - Math.log(stateCount - 1);
+		double logQDown = Math.log(1 - pUp) - Math.log(treeLengthWithBoundaryAfter) - Math.log(nLocalBoundaryAfter)
+				+ Math.log(branchLength);
+		
+		return logQDown - logQUp;
+	}
+	
+	private double proposeClassDown(double pUp) {
+		int stateCount = 4;
+		TreeInterface tree = treeInput.get();
+		MutationStore mutationStore = mutationStoreInput.get();
+		
+		int[] siteCounts = mutationStore.getMutationCountsPerSite();
+		List<int[]> addedPairs = mutationStore.getAddedMutationPairs();
+		List<int[]> boundaryPairs = MutationMoveController.filterPairsBySiteCountRange(addedPairs, mutationStore, siteCounts, 2, 3);
+		
+		if (boundaryPairs.isEmpty()) {
+			return Double.NEGATIVE_INFINITY; // no pairs to remove so must stay in class 0 or 1
+		}
+		
+		int[] pair = MutationMoveController.pickPairWeightedByBranchLength(boundaryPairs, tree);
+		int nodeId = pair[0];
+		int firstIndex = pair[1], secondIndex = pair[2];
+		double branchLength = tree.getNode(nodeId).getLength();
+		int site = mutationStore.getSiteIndex(nodeId, firstIndex);
+		
+		int localBoundaryBeforeCount = 0;
+		for (int[] p : boundaryPairs) {
+			if (p[0] == nodeId && mutationStore.getSiteIndex(p[0], p[1]) == site) localBoundaryBeforeCount++;
+		}
+		
+//		List<int[]> localBoundaryBefore = MutationMoveController.findMutationPairsAtSite(mutationStore, nodeId, site);
+		double treeLengthWithBoundaryBefore = MutationMoveController.totalTreeLengthForPairs(boundaryPairs, tree);
+		
+		double timeFirst = mutationStore.getMutationTimes(nodeId, firstIndex);
+		double timeSecond = mutationStore.getMutationTimes(nodeId, secondIndex);
+		
+		double gapAnchor = (timeFirst + timeSecond) / 2.0;
+		double[] gapAfterRemoval = MutationMoveController.findGapBoundsExcluding(mutationStore,
+				nodeId, site, gapAnchor, branchLength, firstIndex, secondIndex);
+		double gapLengthAfterRemoval = gapAfterRemoval[1] - gapAfterRemoval[0];
+		
+		mutationStore.removeMutationPair(nodeId, firstIndex, secondIndex);
+		
+		// site's total goes back down to 0 or 1 (low site)
+		int[] siteCountsAfter = mutationStore.getMutationCountsPerSite();
+		int nLowAfter = 0;
+		for (int c : siteCountsAfter) {
+			if (c <= 1) nLowAfter++;
+		}
+		
+		double totalTreeLength = MutationMoveController.totalTreeLength(tree);
+		
+		double logQDown = Math.log(1 - pUp) - Math.log(treeLengthWithBoundaryBefore) - Math.log(localBoundaryBeforeCount)
+				+ Math.log(branchLength);
+		double logQUp = Math.log(pUp) - Math.log(totalTreeLength) - Math.log(nLowAfter)
+				+ Math.log(2.0) - Math.log(gapLengthAfterRemoval) - Math.log(stateCount - 1);
+		
+		return logQUp - logQDown;
+	}
+	
+	@Override
+	public List<StateNode> listStateNodes() {
+		// populate state nodes
+		// for MCMC
+		List<StateNode> stateNodes = new ArrayList<>();
+		if (mutationStoreInput.get() != null) {
+			stateNodes.add(mutationStoreInput.get());
+		}
+		return stateNodes;
+	}
+}
