@@ -657,4 +657,8 @@ public class MutationStore extends StateNode {
 		return pairs;
 	}
 	
+	// returns -1 when mutation wasn't added as part of a pair
+	public int getPairPartner(int nodeId, int index) {
+		return pairPartner[nodeId][index];
+	}
 }
