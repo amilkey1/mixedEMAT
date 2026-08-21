@@ -31,21 +31,41 @@ public class MutationClassOperator extends Operator {
 	
 	public final Input<MutationStore> mutationStoreInput = new Input<>(
 			"mutationStore", "store contianing the mutation events", Validate.REQUIRED);
-	
-	public final Input<Alignment> dataInput = new Input<>(
-			"alignment", "uninformative sites only", Validate.REQUIRED); // TODO: need to deal with constant sites to
-	
+
+	private boolean lastMoveWasUp;
+	private boolean debug = true;
+	private int upAttempts = 0, upAccepts = 0, downAttempts = 0, downAccepts = 0;
+
 	@Override
 	public void initAndValidate() {
-		
+
 	}
-	
+
 	@Override
 	public double proposal() {
 		double pUp = 0.5; // TODO: hard coding for now
 		// pUp is prob of moving up a class
 		boolean up = Randomizer.nextDouble() < pUp;
+
+		if (debug) {
+			lastMoveWasUp = up;
+			if (up) upAttempts++; else downAttempts++;
+
+			if ((upAttempts + downAttempts) % 100 == 0) {
+				System.err.println("classUp=" + upAccepts + "/" + upAttempts
+						+ " classDown=" + downAccepts + "/" + downAttempts);
+			}
+		}
+
 		return up ? proposeClassUp(pUp) : proposeClassDown(pUp);
+	}
+
+	@Override
+	public void accept() {
+		super.accept();
+		if (debug) {
+			if (lastMoveWasUp) upAccepts++; else downAccepts++;
+		}
 	}
 	
 	// move a site from class 0 or 1 into 2+ by adding a forward / backward (round trip) pair

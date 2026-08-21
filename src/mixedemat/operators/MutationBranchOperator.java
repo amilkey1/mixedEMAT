@@ -76,7 +76,7 @@ public class MutationBranchOperator extends Operator {
 				}
 			}
 			
-			if (Randomizer.nextDouble() < 0.01) { // sample ~1% of proposals to keep output manageable
+			if (Randomizer.nextDouble() < 0.1) { // sample ~10% of proposals to keep output manageable
 				System.err.println("STATE totalMutations=" + totalMutations + " totalPairs=" + totalPairs);
 			}
 		}

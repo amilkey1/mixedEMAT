@@ -6,6 +6,9 @@ import java.util.Deque;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.Map;
+import java.util.HashMap;
+import java.util.Comparator;
 
 import beast.base.evolution.tree.Node;
 import beast.base.evolution.tree.TreeInterface;
@@ -155,35 +158,6 @@ public class MutationMoveController {
     		return total;
     	}
     
-    // remove a back and forth (round trip) pair
-    // fix up the fromState for whatever mutation comes next
-    // to make sure the mutation stays consistent with the tip state
-//    static void removePairAndPatchFromState(MutationStore mutationStore, int nodeId, int site,
-//    		int firstIndex, int secondIndex, double[] gapAfterRemoval, double branchLength) {
-//    	if (gapAfterRemoval[1] < branchLength) {
-//    		int nextIndex = -1;
-//    		int count = mutationStore.getMutationCount(nodeId);
-//    		for (int i = 0; i < count; i++) {
-//    			if (i == firstIndex || i == secondIndex) continue;
-//    			if (mutationStore.getSiteIndex(nodeId, i) == site
-//    					&& mutationStore.getMutationTimes(nodeId, i) == gapAfterRemoval[1]) {
-//    				nextIndex = i;
-//    				break;
-//    			}
-//    		}
-//    		if (nextIndex != -1) {
-//    			byte correctedFromState = mutationStore.getStateAtTime(nodeId, site, gapAfterRemoval[0]);
-//    			mutationStore.setFromState(nodeId, nextIndex, correctedFromState);
-//    		}
-//    	}
-//    	
-//    	// remove the higher index first so removing it doesn't shift the lower index
-//    	int hi = Math.max(firstIndex, secondIndex);
-//    	int lo = Math.min(firstIndex, secondIndex);
-//    	mutationStore.removeMutation(nodeId, hi);
-//    	mutationStore.removeMutation(nodeId, lo);
-//    }
-    
     static List<Integer> sitesInCountRange(int[] siteCounts, int minCount, int maxCount) {
     	List<Integer> sites = new ArrayList<>();
     	for (int site = 0; site < siteCounts.length; site++) {
@@ -208,5 +182,72 @@ public class MutationMoveController {
     }
 
 
+    // finds every unpaired mutation across the tree
+    // these are eligible for DetourMutationOperator move to split a mutation
+    static List<int[]> findUnpairedMutations(MutationStore mutationStore, TreeInterface tree) {
+    	List<int[]> candidates = new ArrayList<>();
+    	
+    	for (int nodeId = 0; nodeId < tree.getNodeCount(); nodeId++) {
+    		if (tree.getNode(nodeId).isRoot()) {
+    			continue;
+    		}
+    		int count = mutationStore.getMutationCount(nodeId);
+    		
+    		for (int i = 0; i < count; i++) {
+    			if (mutationStore.getPairPartner(nodeId, i) == -1) {
+    				candidates.add(new int[]{nodeId, i});
+    			}
+    		}
+    	}
+    	return candidates;
+    }
+    
+    // finds two mutation chains (ex. A --> I, I --> T on a branch)
+    // that DetourMutationOperator can merge
+    // different from a round trip pair because start and end state are different
+    static List<int[]> findDetourChainCandidates(MutationStore mutationStore, TreeInterface tree) {
+    	List<int[]> candidates = new ArrayList<>();
+    	
+    	for (int nodeId = 0; nodeId < tree.getNodeCount(); nodeId++) {
+    		
+    		Node node = tree.getNode(nodeId);
+    		if (node.isRoot()) continue;
+    		
+    		 final int currentNodeId = nodeId;
+    		
+    		int count = mutationStore.getMutationCount(nodeId);
+    		Map<Integer, List<Integer>> bySite = new HashMap<>();
+    		
+    		for (int i = 0; i < count; i++) {
+    			int site = mutationStore.getSiteIndex(nodeId, i);
+    			bySite.computeIfAbsent(site, k -> new ArrayList<>()).add(i);
+    		}
+    		
+    		for (List<Integer> indices : bySite.values()) {
+    			if (indices.size() < 2) continue;
+    			indices.sort(Comparator.comparingDouble(idx -> mutationStore.getMutationTimes(currentNodeId, idx)));
+    			
+    			for (int k = 0; k + 1 < indices.size(); k++) {
+    				int firstIndex = indices.get(k);
+    				int secondIndex = indices.get(k + 1);
+    				
+    				if (mutationStore.getPairPartner(nodeId, firstIndex) != -1
+    						|| mutationStore.getPairPartner(nodeId, secondIndex) != -1) {
+    					continue; // if pair index does not equal -1, it's part of a round trip pair and we can't touch it here
+    				}
+    				
+    				byte toFirst = mutationStore.getToState(nodeId, firstIndex);
+    				byte fromSecond = mutationStore.getFromState(nodeId, secondIndex);
+    				byte fromFirst = mutationStore.getFromState(nodeId, firstIndex);
+    				byte toSecond = mutationStore.getToState(nodeId, secondIndex);
+    				
+    				if (toFirst == fromSecond && fromFirst != toSecond) {
+    					candidates.add(new int[] {nodeId, firstIndex, secondIndex});
+    				}
+    			}
+    		}
+    	}
+    	return candidates;
+    }
 
 }

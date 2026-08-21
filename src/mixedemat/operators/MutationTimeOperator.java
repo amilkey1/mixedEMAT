@@ -24,12 +24,22 @@ public class MutationTimeOperator extends Operator {
 	public final Input<MutationStore> mutationStoreInput = new Input<> (
 			"mutationStore", "store containing mutation events", Validate.REQUIRED);
 	
+	private boolean debug = true;
+	private int attempts = 0, accepts = 0;
+
 	@Override
 	public void initAndValidate() {
 	}
 
 	@Override
 	public double proposal() {
+		if (debug) {
+			attempts++;
+			if (attempts % 100 == 0) {
+				System.err.println("mutationTime=" + accepts + "/" + attempts);
+			}
+		}
+
 		// function shifts mutation's time along its branch
 		double logHastingsRatio = 0.0;
 		
@@ -106,6 +116,14 @@ public class MutationTimeOperator extends Operator {
 		return logHastingsRatio;
 	}
 	
+	@Override
+	public void accept() {
+		super.accept();
+		if (debug) {
+			accepts++;
+		}
+	}
+
 	@Override
 	public List<StateNode> listStateNodes() {
 		// populate state nodes

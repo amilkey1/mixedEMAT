@@ -30,6 +30,10 @@ public class MutationTriangleOperator extends Operator {
 	 public final Input<Tree> treeInput = new Input<>("tree", "Tree containing mutations for operator", Validate.REQUIRED);
      public final Input<MutationStore> mutationStoreInput = new Input<>("mutationStore", "store containing mutation events", Validate.REQUIRED);
 
+	private boolean lastMoveWasUp;
+	private boolean debug = true;
+	private int upAttempts = 0, upAccepts = 0, downAttempts = 0, downAccepts = 0;
+
 	@Override
 	public void initAndValidate() {
 		// TODO Auto-generated method stub
@@ -41,7 +45,26 @@ public class MutationTriangleOperator extends Operator {
 		double pUp = 0.5; // TODO: hard coding for now
 		// pUp is prob of proposing push mutation up move
 		boolean up = Randomizer.nextDouble() < pUp;
+
+		if (debug) {
+			lastMoveWasUp = up;
+			if (up) upAttempts++; else downAttempts++;
+
+			if ((upAttempts + downAttempts) % 100 == 0) {
+				System.err.println("triangleUp=" + upAccepts + "/" + upAttempts
+						+ " triangleDown=" + downAccepts + "/" + downAttempts);
+			}
+		}
+
 		return up ? pushMutationUp(pUp) : pushMutationDown(pUp);
+	}
+
+	@Override
+	public void accept() {
+		super.accept();
+		if (debug) {
+			if (lastMoveWasUp) upAccepts++; else downAccepts++;
+		}
 	}
 
 	private double pushMutationDown(double pUp) {

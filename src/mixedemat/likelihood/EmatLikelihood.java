@@ -446,6 +446,7 @@ public class EmatLikelihood extends TreeLikelihood {
 		
 		if (totalBranchLength <= 0.0) {
 			logP = Double.NEGATIVE_INFINITY;
+			return logP;
 		}
 		
 		int[] countAtState = new int[4];
@@ -453,7 +454,7 @@ public class EmatLikelihood extends TreeLikelihood {
 			countAtState[mutationStore.getRootState(site)]++;
 		}
 		
-		double logP = 0.0;
+		logP = 0.0;
 		for (int s = 0; s < 4; s++) {
 			logP += -exitRate[s] * totalBranchLength * countAtState[s];
 		}
