@@ -80,7 +80,7 @@ public class RootStateOperator extends Operator {
 	
 	// resample ancestral state for a site and add compensating mutations on root's two children
 	// (timed before whatever already exists there) so every existing tip state still works
-	private double proposeUp(double pUp) {
+	double proposeUp(double pUp) {
 		int stateCount = 4; // TODO: hard coding for now
 		MutationStore mutationStore = mutationStoreInput.get();
 		TreeInterface tree = treeInput.get();
@@ -135,7 +135,7 @@ public class RootStateOperator extends Operator {
 
 	// reverse move: collapse a root flip site back into the original root state assignment
 	// remove the two compensating mutations on root's children
-	private double proposeDown(double pUp) {
+	double proposeDown(double pUp) {
 		int stateCount = 4; // TODO: hard coding for now
         MutationStore mutationStore = mutationStoreInput.get();
         TreeInterface tree = treeInput.get();
