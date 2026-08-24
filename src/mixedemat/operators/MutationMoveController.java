@@ -194,7 +194,8 @@ public class MutationMoveController {
     		int count = mutationStore.getMutationCount(nodeId);
     		
     		for (int i = 0; i < count; i++) {
-    			if (mutationStore.getPairPartner(nodeId, i) == -1) {
+    			if (mutationStore.getPairPartner(nodeId, i) == -1
+    					&& mutationStore.getRootFlipId(nodeId, i) == -1) {
     				candidates.add(new int[]{nodeId, i});
     			}
     		}
@@ -232,8 +233,10 @@ public class MutationMoveController {
     				int secondIndex = indices.get(k + 1);
     				
     				if (mutationStore.getPairPartner(nodeId, firstIndex) != -1
-    						|| mutationStore.getPairPartner(nodeId, secondIndex) != -1) {
-    					continue; // if pair index does not equal -1, it's part of a round trip pair and we can't touch it here
+    						|| mutationStore.getPairPartner(nodeId, secondIndex) != -1
+    						|| mutationStore.getRootFlipId(nodeId, firstIndex) != -1
+    						|| mutationStore.getRootFlipId(nodeId, secondIndex) != -1) {
+    					continue; // round-trip pairs and root-flip compensations can't be touched here
     				}
     				
     				byte toFirst = mutationStore.getToState(nodeId, firstIndex);
@@ -248,6 +251,113 @@ public class MutationMoveController {
     		}
     	}
     	return candidates;
+    }
+    
+    // find the gap between parent node and first mutation on the child branch (time flowing up paret --> child)
+    static double gapBeforeEarliestMutation(MutationStore mutationStore, int nodeId, int site,
+    		double branchLength, int excludeIndex) {
+    	double earliest = branchLength;
+    	int count = mutationStore.getMutationCount(nodeId);
+    	for (int i = 0; i < count; i++) {
+    		if (i == excludeIndex || mutationStore.getSiteIndex(nodeId, i) != site) {
+    			continue;
+    		}
+    		
+    		double t = mutationStore.getMutationTimes(nodeId, i);
+    		if (t < earliest) {
+    			earliest = t;
+    		}
+    	}
+    	return earliest;
+    }
+    
+    // maps site --> index of site's earliest mutation on branch nodeId
+    private static Map<Integer, Integer> earliestMutationIndexBySite(MutationStore mutationStore, int nodeId) {
+    	Map<Integer, Integer> bestIndex = new HashMap<>();
+    	Map<Integer, Double> bestTime = new HashMap<>();
+    	int count = mutationStore.getMutationCount(nodeId);
+    	
+    	for (int i = 0; i < count; i++) {
+    		int site = mutationStore.getSiteIndex(nodeId, i);
+    		double t = mutationStore.getMutationTimes(nodeId, i);
+    		Double current = bestTime.get(site);
+    		
+    		if (current == null || t < current) {
+    			bestTime.put(site,  t);
+    			bestIndex.put(site, i);
+    		}
+    	}
+    	return bestIndex;
+    }
+    
+    // sites eligible for root state operator's flip up move
+    // both of root's child branches must have room (gap > 0) to insert new compensating mutation
+    // before whatever is already there
+    // false if there's an existing mutation at t = 0
+    static List<Integer> findRootFlipUpEligibleSites(MutationStore mutationStore, TreeInterface tree) {
+    	Node root = tree.getRoot();
+    	
+    	Node leftChild = root.getLeft();
+    	Node rightChild = root.getRight();
+    	
+    	int leftId = leftChild.getNr();
+    	int rightId = rightChild.getNr();
+    	
+    	double leftLength = leftChild.getLength();
+    	double rightLength = rightChild.getLength();
+    	
+    	int nSites = mutationStore.getMutationCountsPerSite().length;
+    	List<Integer> sites = new ArrayList<>();
+    	
+    	for (int site = 0; site < nSites; site++) {
+    		if (gapBeforeEarliestMutation(mutationStore, leftId, site, leftLength, -1) <= 0.0) {
+    			continue;
+    		}
+    		
+    		if (gapBeforeEarliestMutation(mutationStore, rightId, site, rightLength, -1) <= 0.0) {
+    			continue;
+    		}
+    		
+    		sites.add(site);
+    	}
+    	return sites;
+    }
+    
+    // sites eligible for root state operator's flip down move: finds tagged compensating
+    // mutation pairs by matching rootFlipId, wherever their branches currently sit in the tree
+    // (not by asking which nodes are the root's CURRENT children - a mutation's branch can
+    // move away from the root via WilsonBalding/SubtreeSlide, but its tag travels with it).
+    // returns {site, nodeIdA, indexA, nodeIdB, indexB}
+    static List<int[]> findRootFlipDownEligibleSites(MutationStore mutationStore, TreeInterface tree) {
+    	Map<Long, int[]> firstSeen = new HashMap<>(); // flipId -> {nodeId, index}
+    	List<int[]> eligible = new ArrayList<>();
+
+    	for (int nodeId = 0; nodeId < tree.getNodeCount(); nodeId++) {
+    		if (tree.getNode(nodeId).isRoot()) {
+    			continue;
+    		}
+    		int count = mutationStore.getMutationCount(nodeId);
+    		for (int i = 0; i < count; i++) {
+    			long flipId = mutationStore.getRootFlipId(nodeId, i);
+    			if (flipId == -1) {
+    				continue;
+    			}
+
+    			int[] partner = firstSeen.get(flipId);
+    			if (partner == null) {
+    				firstSeen.put(flipId, new int[] {nodeId, i});
+    				continue;
+    			}
+
+    			int otherNodeId = partner[0];
+    			int otherIndex = partner[1];
+    			int site = mutationStore.getSiteIndex(nodeId, i);
+    			if (mutationStore.getToState(nodeId, i) == mutationStore.getToState(otherNodeId, otherIndex)) {
+    				eligible.add(new int[] {site, otherNodeId, otherIndex, nodeId, i});
+    			}
+    		}
+    	}
+    	return eligible;
     }
 
 }

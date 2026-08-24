@@ -49,7 +49,15 @@ public class MutationStore extends StateNode {
     // keep track of which mutations were added together as back and forth pairs
     private int[][] pairPartner;
     private int[][] storedPairPartner;
-    
+
+    // tags a mutation as a RootStateOperator compensating mutation; matching tag values
+    // (regardless of which branches they currently sit on) identify a compensating pair.
+    // -1 means "not a compensation". a stable label rather than a positional reference, so
+    // it needs no bookkeeping when tree topology moves a tagged mutation's branch around.
+    private long[][] rootFlipId;
+    private long[][] storedRootFlipId;
+    private long nextRootFlipId = 0;
+
     // make a mutation object to hold information about a single mutation event
     public record Mutation(int nodeId, int site, byte fromState, byte toState, double time) {}
     
@@ -74,12 +82,12 @@ public class MutationStore extends StateNode {
 	}
 	
 	public MutationStore(int maxNodeCount, int initialCapacityPerBranch) {
-//		this.siteIndices = new int[maxNodeCount][initialCapacityPerBranch];
-//		this.fromStates = new byte[maxNodeCount][initialCapacityPerBranch];
-//		this.toStates = new byte[maxNodeCount][initialCapacityPerBranch];
-//		this.mutationCounts = new int[maxNodeCount];
-//		this.mutationTimes = new double[maxNodeCount][];
-//		this.pairPartner = new int[maxNodeCount][dataInput.get().getSiteCount()];
+	}
+	
+	public void setRootState(int site, byte newState) {
+		startEditing(null);
+		rootStates[site] = newState;
+		setEverythingDirty(true);
 	}
 
 	@Override
@@ -177,9 +185,13 @@ public class MutationStore extends StateNode {
 			toStates[nodeId] = Arrays.copyOf(toStates[nodeId], newCapacity);
 			mutationTimes[nodeId] = Arrays.copyOf(mutationTimes[nodeId], newCapacity);
 		}
-		
+
 		if (count >= pairPartner[nodeId].length) {
 			pairPartner[nodeId] = growPairPartner(pairPartner[nodeId], pairPartner[nodeId].length * 2);
+		}
+
+		if (count >= rootFlipId[nodeId].length) {
+			rootFlipId[nodeId] = growRootFlipId(rootFlipId[nodeId], rootFlipId[nodeId].length * 2);
 		}
 
 		// update arrays containing mutation information
@@ -188,6 +200,7 @@ public class MutationStore extends StateNode {
 		toStates[nodeId][count] = toState;
 		mutationCounts[nodeId] = count + 1;
 		mutationTimes[nodeId][count] = 0.0; // initialize mutation times to 0 (exactly at tips of tree; time goes backwards)
+		rootFlipId[nodeId][count] = -1;
 	}
 
 	private void initializeArrays(int maxNodes) {
@@ -210,6 +223,16 @@ public class MutationStore extends StateNode {
         storedMutationTimes = new double[maxNodes][initialCapacityPerBranch];
         storedPairPartner = new int[maxNodes][dataInput.get().getSiteCount()];
         for (int[] row : storedPairPartner) Arrays.fill(row, -1); // TODO: probably dont need to do this but should become irrelevant when we get to optimization and not reserving arrays like this
+        
+        rootFlipId = new long[maxNodes][initialCapacityPerBranch];
+        for (long[] row : rootFlipId) {
+        	Arrays.fill(row,  -1);
+        }
+        
+        storedRootFlipId = new long[maxNodes][initialCapacityPerBranch];
+        for (long[] row : storedRootFlipId) {
+        	Arrays.fill(row,  -1);
+        }
 	}
 	
 	// accessors
@@ -336,11 +359,15 @@ public class MutationStore extends StateNode {
 	        if (pairPartner[i].length != storedPairPartner[i].length) {
 	        	storedPairPartner[i] = new int[pairPartner[i].length];
 	        }
+	        if (rootFlipId[i].length != storedRootFlipId[i].length) {
+	        	storedRootFlipId[i] = new long[rootFlipId[i].length];
+	        }
 	        System.arraycopy(siteIndices[i], 0, storedSiteIndices[i], 0, siteIndices[i].length);
 	        System.arraycopy(fromStates[i], 0, storedFromStates[i], 0, fromStates[i].length);
 	        System.arraycopy(toStates[i], 0, storedToStates[i], 0, toStates[i].length);
 	        System.arraycopy(mutationTimes[i], 0, storedMutationTimes[i], 0, mutationTimes[i].length);
 	        System.arraycopy(pairPartner[i], 0, storedPairPartner[i], 0, pairPartner[i].length);
+	        System.arraycopy(rootFlipId[i], 0, storedRootFlipId[i], 0, rootFlipId[i].length);
 	    }
 	}
 
@@ -359,11 +386,15 @@ public class MutationStore extends StateNode {
 	        if (pairPartner[i].length != storedPairPartner[i].length) {
 	        	pairPartner[i] = new int[storedPairPartner[i].length];
 	        }
+	        if (rootFlipId[i].length != storedRootFlipId[i].length) {
+	        	rootFlipId[i] = new long[storedRootFlipId[i].length];
+	        }
 	        System.arraycopy(storedSiteIndices[i], 0, siteIndices[i], 0, siteIndices[i].length);
 	        System.arraycopy(storedFromStates[i], 0, fromStates[i], 0, fromStates[i].length);
 	        System.arraycopy(storedToStates[i], 0, toStates[i], 0, toStates[i].length);
 	        System.arraycopy(storedMutationTimes[i], 0, mutationTimes[i], 0, mutationTimes[i].length);
 	        System.arraycopy(storedPairPartner[i], 0, pairPartner[i], 0, pairPartner[i].length);
+	        System.arraycopy(storedRootFlipId[i], 0, rootFlipId[i], 0, rootFlipId[i].length);
 	    }
 	}
 	
@@ -389,6 +420,7 @@ public class MutationStore extends StateNode {
 	        System.arraycopy(toStates[nodeId], index + 1, toStates[nodeId], index, numMoved);
 	        System.arraycopy(mutationTimes[nodeId], index + 1, mutationTimes[nodeId], index, numMoved);
 	        System.arraycopy(pairPartner[nodeId], index + 1, pairPartner[nodeId], index, numMoved);
+	        System.arraycopy(rootFlipId[nodeId], index + 1, rootFlipId[nodeId], index, numMoved);
 		}
 
 		mutationCounts[nodeId]--;
@@ -419,9 +451,13 @@ public class MutationStore extends StateNode {
 	        toStates[nodeId] = Arrays.copyOf(toStates[nodeId], newCapacity);
 	        mutationTimes[nodeId] = Arrays.copyOf(mutationTimes[nodeId], newCapacity);
 	    }
-	    
+
 		if (count >= pairPartner[nodeId].length) {
 			pairPartner[nodeId] = growPairPartner(pairPartner[nodeId], pairPartner[nodeId].length * 2);
+		}
+
+		if (count >= rootFlipId[nodeId].length) {
+			rootFlipId[nodeId] = growRootFlipId(rootFlipId[nodeId], rootFlipId[nodeId].length * 2);
 		}
 
 	    siteIndices[nodeId][count] = site;
@@ -429,6 +465,7 @@ public class MutationStore extends StateNode {
 	    toStates[nodeId][count] = toState;
 	    mutationTimes[nodeId][count] = time;
 	    mutationCounts[nodeId] = count + 1;
+	    rootFlipId[nodeId][count] = -1;
 
 	    setEverythingDirty(true);
 	}
@@ -614,6 +651,13 @@ public class MutationStore extends StateNode {
 	    Arrays.fill(grown, oldLength, newCapacity, -1);
 	    return grown;
 	}
+
+	private static long[] growRootFlipId(long[] row, int newCapacity) {
+	    int oldLength = row.length;
+	    long[] grown = Arrays.copyOf(row, newCapacity);
+	    Arrays.fill(grown, oldLength, newCapacity, -1);
+	    return grown;
+	}
 	
 	public void addMutationPair(int nodeId, int site, byte baseState, byte midState, double t1, double t2) {
 	    int firstIndex = mutationCounts[nodeId];
@@ -660,5 +704,21 @@ public class MutationStore extends StateNode {
 	// returns -1 when mutation wasn't added as part of a pair
 	public int getPairPartner(int nodeId, int index) {
 		return pairPartner[nodeId][index];
+	}
+
+	// mints a fresh id for tagging a new RootStateOperator compensating pair
+	public long newRootFlipId() {
+		return nextRootFlipId++;
+	}
+
+	// tags mutation (nodeId, index) as belonging to root-flip compensation flipId
+	public void tagRootFlipCompensation(int nodeId, int index, long flipId) {
+		startEditing(null);
+		rootFlipId[nodeId][index] = flipId;
+	}
+
+	// returns -1 when mutation isn't a root-flip compensation
+	public long getRootFlipId(int nodeId, int index) {
+		return rootFlipId[nodeId][index];
 	}
 }

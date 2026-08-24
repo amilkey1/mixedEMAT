@@ -33,7 +33,7 @@ public class MutationClassOperator extends Operator {
 			"mutationStore", "store contianing the mutation events", Validate.REQUIRED);
 
 	private boolean lastMoveWasUp;
-	private boolean debug = true;
+	private boolean debug = false;
 	private int upAttempts = 0, upAccepts = 0, downAttempts = 0, downAccepts = 0;
 
 	@Override
@@ -125,7 +125,7 @@ public class MutationClassOperator extends Operator {
 		// nLocalBoundaryAfter should be 1 since a low class site (0 or 1) can't have a pair already
 		
 		double logQUp = Math.log(pUp) - Math.log(totalTreeLength) - Math.log(nLow)
-				+ Math.log(2.0) - Math.log(gapLength) - Math.log(stateCount - 1);
+				+ Math.log(2.0) - Math.log(gapLength) - Math.log(gapLength) - Math.log(stateCount - 1);
 		double logQDown = Math.log(1 - pUp) - Math.log(treeLengthWithBoundaryAfter) - Math.log(nLocalBoundaryAfter)
 				+ Math.log(branchLength);
 		
@@ -181,7 +181,7 @@ public class MutationClassOperator extends Operator {
 		double logQDown = Math.log(1 - pUp) - Math.log(treeLengthWithBoundaryBefore) - Math.log(localBoundaryBeforeCount)
 				+ Math.log(branchLength);
 		double logQUp = Math.log(pUp) - Math.log(totalTreeLength) - Math.log(nLowAfter)
-				+ Math.log(2.0) - Math.log(gapLengthAfterRemoval) - Math.log(stateCount - 1);
+				+ Math.log(2.0) - Math.log(gapLengthAfterRemoval) - Math.log(gapLengthAfterRemoval) - Math.log(stateCount - 1);
 		
 		return logQUp - logQDown;
 	}

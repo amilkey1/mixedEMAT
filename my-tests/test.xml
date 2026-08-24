@@ -14,10 +14,10 @@
 
     <!-- Alignment -->
     <data id="alignment" dataType="nucleotide">
-        <sequence id="seq_Taxon1" taxon="Taxon1" totalcount="4">A</sequence>
-        <sequence id="seq_Taxon2" taxon="Taxon2" totalcount="4">A</sequence>
-        <sequence id="seq_Taxon3" taxon="Taxon3" totalcount="4">A</sequence>
-        <sequence id="seq_Taxon4" taxon="Taxon4" totalcount="4">T</sequence>
+        <sequence id="seq_Taxon1" taxon="Taxon1" totalcount="4">AA</sequence>
+        <sequence id="seq_Taxon2" taxon="Taxon2" totalcount="4">AA</sequence>
+        <sequence id="seq_Taxon3" taxon="Taxon3" totalcount="4">AA</sequence>
+        <sequence id="seq_Taxon4" taxon="Taxon4" totalcount="4">TA</sequence>
 
     </data>
     
@@ -169,14 +169,13 @@
               spec="mixedemat.operators.MutationBranchOperator" 
               tree="@tree"
               mutationStore="@mutationStore"
-              weight="1.0"/>
+              weight="0.0"/>
               
         <operator id="MutationClassOperator"
       		spec="mixedemat.operators.MutationClassOperator"
       		tree="@tree"
       		mutationStore="@mutationStore"
-      		alignment="@uninformativeSites"
-      		weight="1.0"/>
+      		weight="0.0"/>
       		
 		<operator id="MutationTriangleOperator"
       		spec="mixedemat.operators.MutationTriangleOperator"
@@ -189,6 +188,12 @@
       		tree="@tree"
       		mutationStore="@mutationStore"
       		weight="1.0"/>
+      		
+		<operator id="RootStateOperator"
+      		spec="mixedemat.operators.RootStateOperator"
+      		tree="@tree"
+      		mutationStore="@mutationStore"
+      		weight="1.0"/>
               
        <!-- Standard Tree Operators -->
         <operator id="WilsonBalding" spec="WilsonBalding" tree="@tree" weight="0.0"/>
@@ -198,7 +203,7 @@
         <!-- <operator id="KappaScaler" spec="ScaleOperator" parameter="@kappa" scaleFactor="0.75" weight="0.0"/> -->
 
 		<!-- scale clock rate operator -->
-		<operator id="ClockRateScaler" spec="ScaleOperator" parameter="@clockRate" scaleFactor="0.75" weight="1.0"/>
+		<operator id="ClockRateScaler" spec="ScaleOperator" parameter="@clockRate" scaleFactor="0.75" weight="0.0"/>
         <!-- Screen Output -->
         <logger id="screenlog" logEvery="1">
         	<log idref="posterior"/>
