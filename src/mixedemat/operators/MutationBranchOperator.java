@@ -116,8 +116,9 @@ public class MutationBranchOperator extends Operator {
 		double branchLength = selectedNode.getLength();
 		
 		// pick a mutation time
-		double distanceBetweenMutations = Randomizer.nextDouble() * branchLength;
-		double[] gap = MutationMoveController.findGapBounds(mutationStore, nodeId, site, distanceBetweenMutations, branchLength);
+		double distanceBetweenMutations = Randomizer.nextDouble();
+		double[] gap = MutationMoveController.findGapBounds(mutationStore, nodeId, site, distanceBetweenMutations);
+		
 		double gapStart = gap[0];
 		double gapEnd = gap[1];
 		double gapLength = gapEnd - gapStart;
@@ -159,7 +160,7 @@ public class MutationBranchOperator extends Operator {
 			// prob choosing to add instead of delete
 			// choose a branch for the mutation (weighted by total tree length)
 			// choose that site (1 / nSites)
-			// choose that particular time increment - prob choosing two times uniformly and ordering them is 1 / (time) ^2
+			// choose that particular time increment - prob choosing two times uniformly and ordering them is 2 / (time) ^2
 			// choose the toState (1 / (nStates - 1))
 		
 		// log (Qdelete) accounts for:
@@ -169,7 +170,7 @@ public class MutationBranchOperator extends Operator {
 			// choose that pair (1 / totalPairs)
 		
 		double logQAdd = Math.log(pAdd) - Math.log(totalTreeLength) - Math.log(nHigh) // TODO: check through this - what about gap length?
-				+ Math.log(2.0) - Math.log(gapLength) - Math.log(stateCount - 1);
+				+ Math.log(2.0) - Math.log(gapLength * branchLength) - Math.log(gapLength * branchLength) - Math.log(stateCount - 1);
 		double logQDelete = Math.log(1 - pAdd) - Math.log(treeLengthWithPairs) - Math.log(totalLocalPairsAfter)
 				+ Math.log(branchLength);
 
@@ -206,7 +207,7 @@ public class MutationBranchOperator extends Operator {
 		double timeSecond = mutationStore.getMutationTimes(nodeId, secondIndex);
 		double gapTime = (timeFirst + timeSecond) / 2.0;
 		double[] gapAfterRemoval = MutationMoveController.findGapBoundsExcluding(
-				mutationStore, nodeId, site, gapTime, branchLength, firstIndex, secondIndex);
+				mutationStore, nodeId, site, gapTime, firstIndex, secondIndex);
 		double gapLengthAfterRemoval = gapAfterRemoval[1] - gapAfterRemoval[0];
 		
 		mutationStore.removeMutationPair(nodeId, firstIndex, secondIndex);
@@ -232,7 +233,7 @@ public class MutationBranchOperator extends Operator {
 		double logQDelete = Math.log(1 - pAdd) - Math.log(treeLengthWithPairs) - Math.log(eligiblePairs.size())
 				+ Math.log(branchLength);
 		double logQAdd = Math.log(pAdd) - Math.log(totalTreeLength) - Math.log(nHigh)
-				+ Math.log(2.0) - Math.log(gapLengthAfterRemoval) - Math.log(stateCount - 1);
+				+ Math.log(2.0) - Math.log(gapLengthAfterRemoval * branchLength) - Math.log(gapLengthAfterRemoval * branchLength) - Math.log(stateCount - 1);
 		
 		return logQAdd - logQDelete;
 	}

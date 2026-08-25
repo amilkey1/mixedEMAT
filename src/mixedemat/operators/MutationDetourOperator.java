@@ -83,7 +83,6 @@ public class MutationDetourOperator extends Operator {
 		byte fromState = mutationStore.getFromState(nodeId, index);
 		byte toState = mutationStore.getToState(nodeId, index);
 		
-		double branchLength = tree.getNode(nodeId).getLength();
 		double anchorTime = mutationStore.getMutationTimes(nodeId, index);
 		
 		// pick an intermediate state different from both endpoints
@@ -104,7 +103,7 @@ public class MutationDetourOperator extends Operator {
 		
 		// gap bounded by other mutations at this site on this branch
 		double[] gap = MutationMoveController.findGapBoundsExcluding(mutationStore, nodeId, site,
-				anchorTime, branchLength, index, -1);
+				anchorTime, index, -1);
 		double gapStart = gap[0];
 		double gapLength = gap[1] - gapStart;
 		
@@ -120,12 +119,13 @@ public class MutationDetourOperator extends Operator {
 		
 		int chainsAfter = MutationMoveController.findDetourChainCandidates(mutationStore, tree).size();
 		
+		double branchLength = tree.getNode(nodeId).getLength();
 		// q(split) = p(split) * 1 / n eligible mutations * 1 / nstates - 2 * 2 / gap length ^ 2
 		double logQsplit = Math.log(pSplit) - Math.log(nUnpaired) - Math.log(stateCount - 2)
-				+ Math.log(2.0) - Math.log(gapLength) - Math.log(gapLength);
+				+ Math.log(2.0) - Math.log(gapLength * branchLength) - Math.log(gapLength * branchLength);
 		
 		// q(merge) = 1 - p(split) * 1 / nchains after * 1 / gap length
-		double logQMerge = Math.log(1 - pSplit) - Math.log(chainsAfter) - Math.log(gapLength);
+		double logQMerge = Math.log(1 - pSplit) - Math.log(chainsAfter) - Math.log(gapLength * branchLength);
 		
 		double logHastingsRatio = logQMerge - logQsplit;
 		return logHastingsRatio;
@@ -148,7 +148,6 @@ public class MutationDetourOperator extends Operator {
 		int firstIndex = chosen[1];
 		int secondIndex = chosen[2];
 		
-		double branchLength = tree.getNode(nodeId).getLength();
 		int site = mutationStore.getSiteIndex(nodeId, firstIndex);
 		
 		byte fromState = mutationStore.getFromState(nodeId, firstIndex);
@@ -159,7 +158,7 @@ public class MutationDetourOperator extends Operator {
 		double gapAnchor = (timeFirst + timeSecond) / 2.0;
 		
 		double[] gapAfterRemoval = MutationMoveController.findGapBoundsExcluding(
-				mutationStore, nodeId, site, gapAnchor, branchLength, firstIndex, secondIndex);
+				mutationStore, nodeId, site, gapAnchor, firstIndex, secondIndex);
 		double gapLength = gapAfterRemoval[1] - gapAfterRemoval[0];
 
 		double newTime = gapAfterRemoval[0] + Randomizer.nextDouble() * gapLength;
@@ -173,13 +172,14 @@ public class MutationDetourOperator extends Operator {
 		mutationStore.addMutationToNode(nodeId, site, fromState, toState, newTime);
 
 		int nUnpairedAfter = MutationMoveController.findUnpairedMutations(mutationStore, tree).size();
+		double branchLength = tree.getNode(nodeId).getLength();
 
 		// q(merge) = 1 - p(split) * 1 / nchains after * 1 / gap length
 		double logQMerge = Math.log(1 - pSplit) - Math.log(chains.size()) - Math.log(gapLength);
 		
 		// q(split) = p(split) * 1 / n eligible mutations * 1 / nstates - 2 * 2 / gap length ^ 2
 		double logQSplit = Math.log(pSplit) - Math.log(nUnpairedAfter) - Math.log(stateCount - 2)
-				+ Math.log(2.0) - Math.log(gapLength) - Math.log(gapLength);
+				+ Math.log(2.0) - Math.log(gapLength * branchLength) - Math.log(gapLength * branchLength);
 
 		return logQSplit - logQMerge;
 	}

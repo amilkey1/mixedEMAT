@@ -35,7 +35,8 @@ public class MutationStore extends StateNode {
 	private byte[][] fromStates;
 	private byte[][] toStates;
 	private int[] mutationCounts; // number of mutations per branch
-	private double[][] mutationTimes; // timing of mutations
+	private double[][] mutationTimes; // relative position of each mutation along its branch
+	// (fraction in [0,1] where 0 = parent end, 1 = child end)
 	private byte[] rootStates; // ancestral states for sites
 
 	// Backup state arrays for MCMC store/restore operations
@@ -161,7 +162,7 @@ public class MutationStore extends StateNode {
 			rootStates[site] = baseState; // populate rootStates
 			
 			// add mutation to the base of the tip branches for any taxon that has a derived state
-			// t = 0 is at parent node, t = branchLength is at end of branch
+			// t = 0 is at parent node, t = 1 is at end of branch (fraction of branch's current length)
 			for (int taxon = 0; taxon < taxonCount; taxon++) {
 				byte observedState = (byte) alignment.getPattern(taxon, patternIndex);
 				
@@ -265,7 +266,7 @@ public class MutationStore extends StateNode {
 	}
 	
 	public void setNewTime(int nodeId, int mutationIndex, double newTime) {
-		// update mutation time
+		// update mutation position (fraction of branch length in [0,1])
 		startEditing(null);
 		
 		mutationTimes[nodeId][mutationIndex] = newTime;
@@ -440,6 +441,7 @@ public class MutationStore extends StateNode {
 	}
 	
 	// helper function to add a mutation
+	// time is a fraction of branch's length [0,1]
 	public void addMutationToNode(int nodeId, int site, byte fromState, byte toState, double time) {
 	    startEditing(null);
 	    int count = mutationCounts[nodeId];
@@ -471,6 +473,8 @@ public class MutationStore extends StateNode {
 	}
 	
 	// function to access state at site and time given mutation history
+	// mutationTime is a fraction of the branch's length in [0,1]
+	// 1.0 is child end, 0 is parent end
 	public byte getStateAtTime(int nodeId, int site, double mutationTime) {
 		TreeInterface tree = treeInput.get();
 		Node node = tree.getNode(nodeId);

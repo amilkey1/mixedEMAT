@@ -35,7 +35,7 @@ public class RootStateOperator extends Operator {
             "mutationStore", "store containing the mutation events", Validate.REQUIRED);
     
 	private boolean lastMoveWasUp;
-	private boolean debug = true;
+	private boolean debug = false;
 	private int upAttempts = 0, upAccepts = 0, downAttempts = 0, downAccepts = 0;
 
 	@Override
@@ -107,9 +107,9 @@ public class RootStateOperator extends Operator {
 		// gap available before whatever already exists on each branch for this site
 		// (the full branch length if nothing does yet)
 		double gapEndLeft = MutationMoveController.gapBeforeEarliestMutation(
-				mutationStore, leftId, site, leftChild.getLength(), -1);
+				mutationStore, leftId, site, -1);
 		double gapEndRight = MutationMoveController.gapBeforeEarliestMutation(
-				mutationStore, rightId, site, rightChild.getLength(), -1);
+				mutationStore, rightId, site, -1);
 
 		double tLeft = Randomizer.nextDouble() * gapEndLeft;
 		double tRight = Randomizer.nextDouble() * gapEndRight;
@@ -127,7 +127,7 @@ public class RootStateOperator extends Operator {
 		int nEligibleDownAfter = MutationMoveController.findRootFlipDownEligibleSites(mutationStore, tree).size();
 
 		double logQUp = Math.log(pUp) - Math.log(nEligible) - Math.log(stateCount - 1)
-				- Math.log(gapEndLeft) - Math.log(gapEndRight);
+				- Math.log(gapEndLeft * leftChild.getLength()) - Math.log(gapEndRight * rightChild.getLength());
 		double logQDown = Math.log(1 - pUp) - Math.log(nEligibleDownAfter);
 
 		return logQDown - logQUp;
@@ -158,9 +158,9 @@ public class RootStateOperator extends Operator {
 
         // gap bounds as they'll be AFTER removal - needed for the reverse move's Hastings term
         double gapAAfter = MutationMoveController.gapBeforeEarliestMutation(
-                mutationStore, nodeIdA, site, tree.getNode(nodeIdA).getLength(), indexA);
+                mutationStore, nodeIdA, site, indexA);
         double gapBAfter = MutationMoveController.gapBeforeEarliestMutation(
-                mutationStore, nodeIdB, site, tree.getNode(nodeIdB).getLength(), indexB);
+                mutationStore, nodeIdB, site, indexB);
 
         mutationStore.removeMutation(nodeIdA, indexA);
         mutationStore.removeMutation(nodeIdB, indexB);
@@ -170,7 +170,7 @@ public class RootStateOperator extends Operator {
 
         double logQDown = Math.log(1 - pUp) - Math.log(nEligible);
         double logQUp = Math.log(pUp) - Math.log(nEligibleUpAfter) - Math.log(stateCount - 1)
-                - Math.log(gapAAfter) - Math.log(gapBAfter);
+                - Math.log(gapAAfter * tree.getNode(nodeIdA).getLength()) - Math.log(gapBAfter * tree.getNode(nodeIdB).getLength());
 
         return logQUp - logQDown;
 	}

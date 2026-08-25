@@ -18,49 +18,71 @@ public class MutationCountLogger extends BEASTObject implements Loggable {
     final public Input<TreeInterface> treeInput = new Input<>(
             "tree", "tree the mutation history is defined on", Input.Validate.REQUIRED);
     final public Input<String> taxonInput = new Input<>(
-            "taxon", "taxon whose branch is logged", Input.Validate.REQUIRED);
+            "taxon", "taxon whose branch is logged (unused when mode is 'total' or 'totalroundtrips')");
     final public Input<Integer> siteInput = new Input<>(
-            "site", "site index within the alignment", 0);
+            "site", "site index within the alignment (unused when mode is 'total' or 'totalroundtrips')", 0);
     final public Input<String> modeInput = new Input<>(
-            "mode", "'mutations' (raw count) or 'roundtrips' (self-cancelling pair count)", "roundtrips");
+            "mode", "'mutations' (raw count on taxon's branch/site), 'roundtrips' (self-cancelling pair "
+                    + "count on taxon's branch/site), 'total' (raw mutation count across the whole tree), "
+                    + "or 'totalroundtrips' (self-cancelling pair count across the whole tree)", "roundtrips");
 
     private MutationStore mutationStore;
     private int nodeId;
     private int site;
-    private boolean logRoundTrips;
+    private String mode;
 
     @Override
     public void initAndValidate() {
         mutationStore = mutationStoreInput.get();
         site = siteInput.get();
+        mode = modeInput.get();
 
-        String mode = modeInput.get();
-        if (mode.equals("roundtrips")) {
-            logRoundTrips = true;
-        } else if (mode.equals("mutations")) {
-            logRoundTrips = false;
-        } else {
-            throw new IllegalArgumentException("mode must be 'mutations' or 'roundtrips', got '" + mode + "'");
+        if (!mode.equals("mutations") && !mode.equals("roundtrips")
+                && !mode.equals("total") && !mode.equals("totalroundtrips")) {
+            throw new IllegalArgumentException(
+                    "mode must be 'mutations', 'roundtrips', 'total', or 'totalroundtrips', got '" + mode + "'");
         }
 
-        TreeInterface tree = treeInput.get();
-        int taxonIndex = tree.getTaxonset().getTaxonIndex(taxonInput.get());
-        nodeId = tree.getNode(taxonIndex).getNr();
+        if (mode.equals("mutations") || mode.equals("roundtrips")) {
+            if (taxonInput.get() == null) {
+                throw new IllegalArgumentException("taxon is required when mode is '" + mode + "'");
+            }
+            TreeInterface tree = treeInput.get();
+            int taxonIndex = tree.getTaxonset().getTaxonIndex(taxonInput.get());
+            nodeId = tree.getNode(taxonIndex).getNr();
+        }
     }
 
     @Override
     public void init(PrintStream out) {
-        out.print((logRoundTrips ? "roundTripPairs." : "mutations.") + taxonInput.get() + "\t");
+        String label = switch (mode) {
+            case "roundtrips" -> "roundTripPairs." + taxonInput.get();
+            case "mutations" -> "mutations." + taxonInput.get();
+            case "totalroundtrips" -> "totalRoundTripPairs";
+            default -> "totalMutations";
+        };
+        out.print(label + "\t");
     }
 
     @Override
     public void log(long sample, PrintStream out) {
-        if (logRoundTrips) {
-            List<int[]> pairs = MutationMoveController.findMutationPairsAtSite(mutationStore, nodeId, site);
-            out.print(pairs.size() + "\t");
-        } else {
-            out.print(countMutationsAtSite() + "\t");
+        switch (mode) {
+            case "roundtrips" -> {
+                List<int[]> pairs = MutationMoveController.findMutationPairsAtSite(mutationStore, nodeId, site);
+                out.print(pairs.size() + "\t");
+            }
+            case "mutations" -> out.print(countMutationsAtSite() + "\t");
+            case "totalroundtrips" -> out.print(mutationStore.getMutationPairs().size() + "\t");
+            default -> out.print(countTotalMutations() + "\t");
         }
+    }
+
+    private int countTotalMutations() {
+        int total = 0;
+        for (int count : mutationStore.getMutationCountsPerSite()) {
+            total += count;
+        }
+        return total;
     }
 
     private int countMutationsAtSite() {

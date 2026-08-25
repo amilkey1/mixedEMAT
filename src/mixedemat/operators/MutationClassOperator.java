@@ -89,8 +89,8 @@ public class MutationClassOperator extends Operator {
 		int nodeId = selectedNode.getNr();
 		double branchLength = selectedNode.getLength();
 		
-		double anchorTime = Randomizer.nextDouble() * branchLength;
-		double[] gap = MutationMoveController.findGapBounds(mutationStore, nodeId, site, anchorTime, branchLength);
+		double anchorTime = Randomizer.nextDouble();
+		double[] gap = MutationMoveController.findGapBounds(mutationStore, nodeId, site, anchorTime);
 		double gapStart = gap[0];
 		double gapEnd = gap[1];
 		double gapLength = gapEnd - gapStart;
@@ -125,7 +125,7 @@ public class MutationClassOperator extends Operator {
 		// nLocalBoundaryAfter should be 1 since a low class site (0 or 1) can't have a pair already
 		
 		double logQUp = Math.log(pUp) - Math.log(totalTreeLength) - Math.log(nLow)
-				+ Math.log(2.0) - Math.log(gapLength) - Math.log(gapLength) - Math.log(stateCount - 1);
+				+ Math.log(2.0) - Math.log(gapLength * branchLength) - Math.log(gapLength * branchLength) - Math.log(stateCount - 1);
 		double logQDown = Math.log(1 - pUp) - Math.log(treeLengthWithBoundaryAfter) - Math.log(nLocalBoundaryAfter)
 				+ Math.log(branchLength);
 		
@@ -164,7 +164,7 @@ public class MutationClassOperator extends Operator {
 		
 		double gapAnchor = (timeFirst + timeSecond) / 2.0;
 		double[] gapAfterRemoval = MutationMoveController.findGapBoundsExcluding(mutationStore,
-				nodeId, site, gapAnchor, branchLength, firstIndex, secondIndex);
+				nodeId, site, gapAnchor, firstIndex, secondIndex);
 		double gapLengthAfterRemoval = gapAfterRemoval[1] - gapAfterRemoval[0];
 		
 		mutationStore.removeMutationPair(nodeId, firstIndex, secondIndex);
@@ -181,7 +181,7 @@ public class MutationClassOperator extends Operator {
 		double logQDown = Math.log(1 - pUp) - Math.log(treeLengthWithBoundaryBefore) - Math.log(localBoundaryBeforeCount)
 				+ Math.log(branchLength);
 		double logQUp = Math.log(pUp) - Math.log(totalTreeLength) - Math.log(nLowAfter)
-				+ Math.log(2.0) - Math.log(gapLengthAfterRemoval) - Math.log(gapLengthAfterRemoval) - Math.log(stateCount - 1);
+				+ Math.log(2.0) - Math.log(gapLengthAfterRemoval * branchLength) - Math.log(gapLengthAfterRemoval * branchLength) - Math.log(stateCount - 1);
 		
 		return logQUp - logQDown;
 	}

@@ -34,9 +34,19 @@ public class EmatLikelihood extends TreeLikelihood {
 			false);
 	
 	private int[] taxonIndexByNodeNr; // map tip taxon indices to node number
-	
-	
+	private int[][] observedStateByTaxon; // [taxonIndex][site] -> observed state, or -1/ambiguous
+
 	protected ConstantLikelihoodCore constantCore; // core to compute the time spent as gaps or N
+
+	// TEMPORARY diagnostic: breaks down which check inside traverse()/checkTipConsistency() is
+	// responsible for forcing logP = -Infinity, to find out whether tree topology/branch-length
+	// operators (which don't know about MutationStore) are the dominant cause of non-convergence
+	private boolean debug = true;
+	private long totalCalls = 0;
+	private long rejectedBranchTimeOverflow = 0; // finalDelta < 0.0: branch shrank below an existing mutation's time
+	private long rejectedOutOfOrderOnBranch = 0; // delta < 0.0: mutation times out of order on a branch
+	private long rejectedImpossibleSubstitution = 0; // q_ij <= 0.0
+	private long rejectedTipMismatch = 0; // checkTipConsistency() failed
 	
 
 	@Override
@@ -47,11 +57,24 @@ public class EmatLikelihood extends TreeLikelihood {
         if (branchRateModel == null) {
             branchRateModel = branchRateModelInput.get() != null ? branchRateModelInput.get() : new StrictClockModel();
         }
+        
         TreeInterface tree = treeInput.get();
         taxonIndexByNodeNr = new int[tree.getNodeCount()];
         // store tip nodes and numbers
         for (Node tip : tree.getExternalNodes()) {
         	taxonIndexByNodeNr[tip.getNr()] = dataInput.get().getTaxonIndex(tip.getID());
+        }
+        
+        
+        Alignment data = dataInput.get();
+        int nTaxa = data.getTaxonCount();
+        int nSites = data.getSiteCount();
+        observedStateByTaxon = new int[nTaxa][nSites];
+        for (int taxonIndex = 0; taxonIndex < nTaxa; taxonIndex++) {
+            for (int site = 0; site < nSites; site++) {
+                int patternIndex = data.getPatternIndex(site);
+                observedStateByTaxon[taxonIndex][site] = data.getPattern(taxonIndex, patternIndex);
+            }
         }
     }
 	
@@ -143,7 +166,16 @@ public class EmatLikelihood extends TreeLikelihood {
 	private double computeEMATLogP() {
 		SubstitutionModel substModel = substModelInput.get();
 		MutationStore mutationStore = mutationStoreInput.get();
-		
+
+		totalCalls++;
+		if (debug && totalCalls % 1000 == 0) {
+			System.err.println("EmatLikelihood calls=" + totalCalls
+					+ " branchTimeOverflow=" + rejectedBranchTimeOverflow
+					+ " outOfOrder=" + rejectedOutOfOrderOnBranch
+					+ " impossibleSubst=" + rejectedImpossibleSubstitution
+					+ " tipMismatch=" + rejectedTipMismatch);
+		}
+
 		// access the tree
 		final TreeInterface tree = treeInput.get();
 		Node root = tree.getRoot();
@@ -271,7 +303,7 @@ public class EmatLikelihood extends TreeLikelihood {
 			
 			double lastTime = 0.0;
 			for (int index : e.getValue()) { // go through all the mutations at the site
-			     double mutationTime = mutationStore.getMutationTimes(nodeId, index);
+			     double mutationTime = mutationStore.getMutationTimes(nodeId, index) * branchTime;
 //			     byte fromState = mutationStore.getFromState(nodeId, index);
 			     // don't trust fromState depending on what happened in the deletion mutation operator
 			     // look it up explicitly
@@ -280,14 +312,16 @@ public class EmatLikelihood extends TreeLikelihood {
 			
 			     double delta = mutationTime - lastTime;
 			     if (delta < 0.0) {
+			    	 rejectedOutOfOrderOnBranch++;
 			    	 return false; // means mutation times are out of order on this branch
 			     }
-			     
+
 //			     double q_ij = Q[fromState][toState];
 			     double q_ij = Q[state][toState];
 			     if (q_ij <= 0.0) {
 //			    	    System.err.println("visitBranch FAILED: nodeId=" + nodeId + " site=" + site
 //			    	            + " fromState=" + state + " toState=" + toState + " q_ij=" + q_ij);
+			             rejectedImpossibleSubstitution++;
 			             return false; // negative infinity
 			     }
 			
@@ -299,6 +333,7 @@ public class EmatLikelihood extends TreeLikelihood {
 			}
 				double finalDelta = branchTime - lastTime;
 				if (finalDelta < 0.0) {
+					rejectedBranchTimeOverflow++;
 					return false; // last mutation time is longer than branch length
 				}
 				
@@ -331,14 +366,13 @@ public class EmatLikelihood extends TreeLikelihood {
 	}
 	
 	private boolean checkTipConsistency(Node tip, byte[] currentState, List<Integer> activeSites) {
-	    int taxonIndex = taxonIndexByNodeNr[tip.getNr()];
+	    int[] observedStates = observedStateByTaxon[taxonIndexByNodeNr[tip.getNr()]];
 	    for (int site : activeSites) {
-	        int patternIndex = dataInput.get().getPatternIndex(site);
-	        int[] patternStates = dataInput.get().getPattern(patternIndex);
-	        int observedState = patternStates[taxonIndex];
-	        if (observedState >= 0 && observedState < 4 && observedState != currentState[site]) {
-	            return false;
-	        }
+	    	int observedState = observedStates[site];
+	    	if (observedState >= 0 && observedState < 4 && observedState != currentState[site]) {
+	    		rejectedTipMismatch++;
+	    		return false;
+	    	}
 	    }
 	    return true;
 	}
@@ -401,7 +435,7 @@ public class EmatLikelihood extends TreeLikelihood {
 			// check every site for this tip
 			for (int site = 0; site < nSites; site++) {
 				// get reconstructed state from MutationStore at the end of the tip's branch
-				byte reconstructedState = mutationStoreInput.get().getStateAtTime(tip.getNr(), site, tip.getLength());
+				byte reconstructedState = mutationStoreInput.get().getStateAtTime(tip.getNr(), site, 1.0);
 				
 				// get observed states from data
 				int patternIndex = dataInput.get().getPatternIndex(site);

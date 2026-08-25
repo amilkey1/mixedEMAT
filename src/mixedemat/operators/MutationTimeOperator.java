@@ -44,7 +44,6 @@ public class MutationTimeOperator extends Operator {
 		double logHastingsRatio = 0.0;
 		
 		// randomly choose a branch with a mutation
-		TreeInterface tree = treeInput.get();
 		MutationStore mutationStore = mutationStoreInput.get();
 		
 //		System.out.println("Before proposal, mutation time is " + mutationStore.getMutationTimes(0,0));
@@ -64,7 +63,6 @@ public class MutationTimeOperator extends Operator {
 		
 		int randInt = Randomizer.nextInt(mutatedBranches.size());
 		int nodeNumber = mutatedBranches.get(randInt);
-		Node node = tree.getNode(nodeNumber);
 		
 		// access all the mutations on that branch
 		double[] mutationTimesOnChosenBranch = mutationStore.getAllMutationTimesOnBranch(nodeNumber);
@@ -80,11 +78,9 @@ public class MutationTimeOperator extends Operator {
 		// now we have mutation: node number, mutation time, can get site number and to and from state
 		int siteNumber = mutationStore.getSiteIndex(nodeNumber, mutationIndex);
 		
-		double branchLength = node.getLength();
-		
-		// find the boundaries of the branch
+		// mutation positions are stored as fraction of branch length [0,1]
 		double tMin = 0.0; // mutation times are relative, so minimum is 0.0
-		double tMax = branchLength; // maximum time is length of the branch
+		double tMax = 1.0; // maximum time is length of the branch
 		
 		// check for other mutations on the same branch at the same site
 		for (int i = 0; i < nMutationsOnChosenBranch; i++) {

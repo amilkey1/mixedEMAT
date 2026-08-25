@@ -52,14 +52,14 @@ public class MutationMoveController {
 	// on one site and one branch
 	// ensures a new pair added won't conflict with existing mutations
 	static double[] findGapBounds(MutationStore mutationStore, int nodeId, int site,
-			double anchorTime, double branchLength) {
-		return findGapBoundsExcluding(mutationStore, nodeId, site, anchorTime, branchLength, -1, -1);
+			double anchorTime) {
+		return findGapBoundsExcluding(mutationStore, nodeId, site, anchorTime, -1, -1);
 	}
 	
 	static double[] findGapBoundsExcluding(MutationStore mutationStore, int nodeId, int site,
-			double anchorTime, double branchLength, int excludeIndex1, int excludeIndex2) {
+			double anchorTime, int excludeIndex1, int excludeIndex2) {
 		double gapStart = 0.0;
-		double gapEnd = branchLength;
+		double gapEnd = 1.0;
 		int count = mutationStore.getMutationCount(nodeId);
 		
 		for (int i = 0; i < count; i++) {
@@ -255,8 +255,8 @@ public class MutationMoveController {
     
     // find the gap between parent node and first mutation on the child branch (time flowing up paret --> child)
     static double gapBeforeEarliestMutation(MutationStore mutationStore, int nodeId, int site,
-    		double branchLength, int excludeIndex) {
-    	double earliest = branchLength;
+    		int excludeIndex) {
+    	double earliest = 1.0;
     	int count = mutationStore.getMutationCount(nodeId);
     	for (int i = 0; i < count; i++) {
     		if (i == excludeIndex || mutationStore.getSiteIndex(nodeId, i) != site) {
@@ -302,19 +302,16 @@ public class MutationMoveController {
     	
     	int leftId = leftChild.getNr();
     	int rightId = rightChild.getNr();
-    	
-    	double leftLength = leftChild.getLength();
-    	double rightLength = rightChild.getLength();
-    	
+
     	int nSites = mutationStore.getMutationCountsPerSite().length;
     	List<Integer> sites = new ArrayList<>();
-    	
+
     	for (int site = 0; site < nSites; site++) {
-    		if (gapBeforeEarliestMutation(mutationStore, leftId, site, leftLength, -1) <= 0.0) {
+    		if (gapBeforeEarliestMutation(mutationStore, leftId, site, -1) <= 0.0) {
     			continue;
     		}
-    		
-    		if (gapBeforeEarliestMutation(mutationStore, rightId, site, rightLength, -1) <= 0.0) {
+
+    		if (gapBeforeEarliestMutation(mutationStore, rightId, site, -1) <= 0.0) {
     			continue;
     		}
     		

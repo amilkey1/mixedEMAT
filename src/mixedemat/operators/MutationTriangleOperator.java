@@ -102,32 +102,28 @@ public class MutationTriangleOperator extends Operator {
 	        
 	        // put combined new mutation in gap at top of parent branch
 	        // to avoid conflicting with existing mutations on the parent branch
-	        double parentBranchLength = parent.getLength();
-	        double[] gap = MutationMoveController.findGapBounds(mutationStore, parentNodeId, site, parentBranchLength, parentBranchLength);
+	        double[] gap = MutationMoveController.findGapBounds(mutationStore, parentNodeId, site, 1.0);
 	        double newTime = gap[0] + Randomizer.nextDouble() * (gap[1] - gap[0]);
 	        
 	        mutationStore.removeMutation(tipNodeId, tipFirst);
 	        mutationStore.removeMutation(sisterNodeId, sisterFirst);
 	        mutationStore.addMutationToNode(parentNodeId, site, fromState, toState, newTime);
 	        
-	        double tipBranchLength = tip.getLength();
-	        double sisterBranchLength = sister.getLength();
-	        
 	        // gap near the parent end (time 0) of each child branch
 	        // find the gap up to the next mutation on each child branch
-	        double[] gapOne = MutationMoveController.findGapBounds(mutationStore, tipNodeId, site, 0.0, tipBranchLength);
-	        double[] gapTwo = MutationMoveController.findGapBounds(mutationStore, sisterNodeId, site, 0.0, sisterBranchLength);
+	        double[] gapOne = MutationMoveController.findGapBounds(mutationStore, tipNodeId, site, 0.0);
+	        double[] gapTwo = MutationMoveController.findGapBounds(mutationStore, sisterNodeId, site, 0.0);
 	        
 	        double gapLength_one = gapOne[1] - gapOne[0];
 	        double gapLength_two = gapTwo[1] - gapTwo[0];
-	        
+
 	        int eligibleUpMoves = countEligibleUpMoves(tree, mutationStore);
 	        
 	        double gapLength = gap[1] - gap[0];
 	        
-	        double qForward = Math.log(1 - pUp) - Math.log(eligiblePairs.size()) - Math.log(gapLength) + Math.log(2);
+	        double qForward = Math.log(1 - pUp) - Math.log(eligiblePairs.size()) - Math.log(gapLength * parent.getLength()) + Math.log(2);
 	        // 2 accounts for fact that eligible pairs counts every pair twice (ex. AB and BA)
-	        double qReverse = Math.log(pUp) - Math.log(eligibleUpMoves) - Math.log(gapLength_one) - Math.log(gapLength_two);
+	        double qReverse = Math.log(pUp) - Math.log(eligibleUpMoves) - Math.log(gapLength_one * tip.getLength()) - Math.log(gapLength_two * sister.getLength());
 	        
 	        double logHastingsRatio = qReverse - qForward;
 	        return logHastingsRatio;
@@ -165,22 +161,18 @@ public class MutationTriangleOperator extends Operator {
 		byte toState = mutationStore.getToState(parentNodeId, lastIndex);
 		
 		// gap on each child branch (near time 0, parent end) to place the mutations
-		double tipBranchLength = tip.getLength();
-		double sisterBranchLength = sister.getLength();
-		
-		double[] gapOne = MutationMoveController.findGapBounds(mutationStore, tipNodeId, site, 0.0, tipBranchLength);
-		double[] gapTwo = MutationMoveController.findGapBounds(mutationStore, sisterNodeId, site, 0.0, sisterBranchLength);
-		
+		double[] gapOne = MutationMoveController.findGapBounds(mutationStore, tipNodeId, site, 0.0);
+		double[] gapTwo = MutationMoveController.findGapBounds(mutationStore, sisterNodeId, site, 0.0);
+
 		double gapLength_one = gapOne[1] - gapOne[0];
 		double gapLength_two = gapTwo[1] - gapTwo[0];
-		
+
 		double newTipTime = gapOne[0] + Randomizer.nextDouble() * gapLength_one;
 		double newSisterTime = gapTwo[0] + Randomizer.nextDouble() * gapLength_two;
-		
+
 		// find the gap the removed mutation leaves behind on parent branch
 		// needed for the hastings ratio
-		double parentBranchLength = parent.getLength();
-		double[] gap = MutationMoveController.findGapBoundsExcluding(mutationStore, parentNodeId, site, parentBranchLength, parentBranchLength, lastIndex, -1);
+		double[] gap = MutationMoveController.findGapBoundsExcluding(mutationStore, parentNodeId, site, 1.0, lastIndex, -1);
 		double gapLength = gap[1] - gap[0];
 		
 		mutationStore.removeMutation(parentNodeId, lastIndex);
@@ -191,8 +183,8 @@ public class MutationTriangleOperator extends Operator {
 		// for the hastings ratio
 		int eligiblePairsAfter = findEligibleDownMoveCandidates(tree, mutationStore).size();
 		
-		double qForward = Math.log(pUp) - Math.log(eligibleCandidates.size()) - Math.log(gapLength_one) - Math.log(gapLength_two);
-		double qReverse = Math.log(1 - pUp) - Math.log(eligiblePairsAfter) + Math.log(2) - Math.log(gapLength);
+		double qForward = Math.log(pUp) - Math.log(eligibleCandidates.size()) - Math.log(gapLength_one * tip.getLength()) - Math.log(gapLength_two * sister.getLength());
+		double qReverse = Math.log(1 - pUp) - Math.log(eligiblePairsAfter) + Math.log(2) - Math.log(gapLength * parent.getLength());
 		
 
 		double logHastingsRatio = qReverse - qForward;
