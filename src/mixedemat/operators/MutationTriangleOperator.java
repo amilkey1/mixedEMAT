@@ -23,8 +23,6 @@ import beast.base.evolution.tree.Node;
 //   | |		  | |
 //   --			   --
 
-// TODO: this class is currently unreachable because two tip mutations will be parsimony informative
-
 public class MutationTriangleOperator extends Operator {
 
 	 public final Input<Tree> treeInput = new Input<>("tree", "Tree containing mutations for operator", Validate.REQUIRED);
@@ -76,7 +74,7 @@ public class MutationTriangleOperator extends Operator {
 		MutationStore mutationStore = mutationStoreInput.get();
 		
 		// find sister tip pairs that share the same first mutation (closest to the parent)
-		// mutation cannot be part of a round-trip pair on either tip branch
+		// the mutation MAY be part of a round-trip pair -- pushing it down breaks that pair
 		List<Node[]> eligiblePairs = findEligibleDownMoveCandidates(tree, mutationStore);
 
 	        
@@ -105,6 +103,10 @@ public class MutationTriangleOperator extends Operator {
 	        double[] gap = MutationMoveController.findGapBounds(mutationStore, parentNodeId, site, 1.0);
 	        double newTime = gap[0] + Randomizer.nextDouble() * (gap[1] - gap[0]);
 	        
+	        // free either mutation's cross-branch partner tag (if any) before removal --
+	        // pairPartner links don't need this since removeMutation clears those automatically
+	        mutationStore.releaseRootFlipCompensation(tipNodeId, tipFirst);
+	        mutationStore.releaseRootFlipCompensation(sisterNodeId, sisterFirst);
 	        mutationStore.removeMutation(tipNodeId, tipFirst);
 	        mutationStore.removeMutation(sisterNodeId, sisterFirst);
 	        mutationStore.addMutationToNode(parentNodeId, site, fromState, toState, newTime);
@@ -175,10 +177,23 @@ public class MutationTriangleOperator extends Operator {
 		double[] gap = MutationMoveController.findGapBoundsExcluding(mutationStore, parentNodeId, site, 1.0, lastIndex, -1);
 		double gapLength = gap[1] - gap[0];
 		
+		// free the cross-branch partner's tag (if any) before this mutation is replaced
+		mutationStore.releaseRootFlipCompensation(parentNodeId, lastIndex);
 		mutationStore.removeMutation(parentNodeId, lastIndex);
+
+		int newTipIndex = mutationStore.getMutationCount(tipNodeId);
 		mutationStore.addMutationToNode(tipNodeId, site, fromState, toState, newTipTime);
+		int newSisterIndex = mutationStore.getMutationCount(sisterNodeId);
 		mutationStore.addMutationToNode(sisterNodeId, site, fromState, toState, newSisterTime);
-		
+
+		// if either child branch already had a mutation immediately following the one we just
+		// placed, and it exactly reverses it (same site, toState->fromState back to back with
+		// nothing between), that's a genuine self-contained round trip -- tag it as a pair so
+		// it's independently eligible for MutationBranchOperator/MutationClassOperator's
+		// pair-based removal too, not just reachable via this operator's own push-down move
+		tagIfFormsRoundTrip(mutationStore, tipNodeId, site, fromState, toState, newTipTime, newTipIndex);
+		tagIfFormsRoundTrip(mutationStore, sisterNodeId, site, fromState, toState, newSisterTime, newSisterIndex);
+
 		// find the eligible candidates after the move
 		// for the hastings ratio
 		int eligiblePairsAfter = findEligibleDownMoveCandidates(tree, mutationStore).size();
@@ -191,6 +206,46 @@ public class MutationTriangleOperator extends Operator {
 		return logHastingsRatio;
 	}
 	
+	// checks whether the mutation just placed at (nodeId, newIndex) -- pushedFromState ->
+	// pushedToState at newTime -- is immediately followed, at the same site on the same branch,
+	// by an existing mutation that exactly reverses it (pushedToState -> pushedFromState) with
+	// nothing else in between. If so, tags the two together via tagAsPair.
+	private void tagIfFormsRoundTrip(MutationStore mutationStore, int nodeId, int site,
+			byte pushedFromState, byte pushedToState, double newTime, int newIndex) {
+		int count = mutationStore.getMutationCount(nodeId);
+		int nextIndex = -1;
+		double nextTime = Double.POSITIVE_INFINITY;
+
+		for (int i = 0; i < count; i++) {
+			if (i == newIndex || mutationStore.getSiteIndex(nodeId, i) != site) {
+				continue;
+			}
+			double t = mutationStore.getMutationTimes(nodeId, i);
+			if (t > newTime && t < nextTime) {
+				nextTime = t;
+				nextIndex = i;
+			}
+		}
+
+		if (nextIndex == -1) {
+			return; // nothing existing on this branch at this site to pair with
+		}
+
+		if (mutationStore.getPairPartner(nodeId, nextIndex) != -1) {
+			// already tagged with someone else -- tagging it here would silently overwrite
+			// that link on this side only, leaving the old partner pointing at a mutation that
+			// no longer points back (an asymmetric pairPartner link getAddedMutationPairs()
+			// would still surface as a "pair", crashing removeMutationPair's isAddedPair check
+			// later). Leave it as an ordinary chain instead.
+			return;
+		}
+
+		if (mutationStore.getFromState(nodeId, nextIndex) == pushedToState
+				&& mutationStore.getToState(nodeId, nextIndex) == pushedFromState) {
+			mutationStore.tagAsPair(nodeId, newIndex, nextIndex);
+		}
+	}
+
 	// this function gets the index of the mutation closest to the parent (smallest time = lowest time on branch)
 	private int getFirstMutationIndex(MutationStore mutationStore, int nodeId) {
 		int count = mutationStore.getMutationCount(nodeId);
@@ -242,26 +297,26 @@ public class MutationTriangleOperator extends Operator {
 	    return null;
 	}
 	
-	// counts internal branches who have two tip children
-	// whose last mutation (closest to child) exists
-	// and isn't part of a round-trip pair
+	// counts internal branches who have two tip children whose last mutation (closest to child)
+	// exists. May be part of a round-trip pair or a root-flip compensation -- splitting it up
+	// breaks that pair/compensation; pushMutationUp releases the cross-branch tag before removal
 	// this counts the number of options pushMutationUp could have to split back the mutation onto the child branches
 	private List<Node> findEligibleUpMoveCandidates(TreeInterface tree, MutationStore mutationStore) {
 		List<Node> candidates = new ArrayList<>();
-		
+
 		for (Node node : tree.getInternalNodes()) {
 			if (node.isRoot()) {
 				continue; // root has no branch
 			}
-			
+
 			List<Node> children = node.getChildren();
 			if (children.size() != 2 || !children.get(0).isLeaf() || !children.get(1).isLeaf()) {
 				continue; // both children must be leaves
 			}
-			
+
 			int nodeId = node.getNr();
 			int lastIndex = getLastMutationIndex(mutationStore, nodeId);
-			if (lastIndex < 0 || mutationStore.getPairPartner(nodeId, lastIndex) != -1) {
+			if (lastIndex < 0) {
 				continue;
 			}
 			candidates.add(node);
@@ -274,8 +329,10 @@ public class MutationTriangleOperator extends Operator {
 	}
 	
 	private List<Node[]> findEligibleDownMoveCandidates(TreeInterface tree, MutationStore mutationStore) {
-	      // find sister tip pairs that share the same first mutation (closest to the parent)
-	      // mutation cannot be part of a round-trip pair on either tip branch
+	      // find sister tip pairs that share the same first mutation (closest to the parent).
+	      // the mutation MAY be part of a round-trip pair or a root-flip compensation on either
+	      // tip branch -- pushing it down breaks that pair/compensation; pushMutationDown
+	      // releases any cross-branch tag before removal
 	      List<Node[]> eligiblePairs = new ArrayList<>();
 
 	      for (Node tip : tree.getExternalNodes()) {
@@ -290,12 +347,12 @@ public class MutationTriangleOperator extends Operator {
 	              }
 
 	              int tipFirst = getFirstMutationIndex(mutationStore, tip.getNr());
-	              if (tipFirst < 0 || mutationStore.getPairPartner(tip.getNr(), tipFirst) != -1) {
+	              if (tipFirst < 0) {
 	                      continue;
 	              }
 
 	              int sisterFirst = getFirstMutationIndex(mutationStore, sister.getNr());
-	              if (sisterFirst < 0 || mutationStore.getPairPartner(sister.getNr(), sisterFirst) != -1) {
+	              if (sisterFirst < 0) {
 	                      continue;
 	              }
 

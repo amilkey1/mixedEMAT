@@ -182,22 +182,22 @@ public class MutationMoveController {
     }
 
 
-    // finds every unpaired mutation across the tree
-    // these are eligible for DetourMutationOperator move to split a mutation
-    static List<int[]> findUnpairedMutations(MutationStore mutationStore, TreeInterface tree) {
+    // finds every mutation eligible for DetourMutationOperator's split move: literally any
+    // mutation. Both round-trip pairs and root-flip compensations ARE eligible here (splitting
+    // one breaks the pair/compensation); the caller is responsible for calling
+    // MutationStore.releaseRootFlipCompensation() before removing a tagged mutation, since
+    // (unlike pairPartner) nothing else clears the untouched cross-branch partner's tag.
+    static List<int[]> findDetourSplitCandidates(MutationStore mutationStore, TreeInterface tree) {
     	List<int[]> candidates = new ArrayList<>();
-    	
+
     	for (int nodeId = 0; nodeId < tree.getNodeCount(); nodeId++) {
     		if (tree.getNode(nodeId).isRoot()) {
     			continue;
     		}
     		int count = mutationStore.getMutationCount(nodeId);
-    		
+
     		for (int i = 0; i < count; i++) {
-    			if (mutationStore.getPairPartner(nodeId, i) == -1
-    					&& mutationStore.getRootFlipId(nodeId, i) == -1) {
-    				candidates.add(new int[]{nodeId, i});
-    			}
+    			candidates.add(new int[]{nodeId, i});
     		}
     	}
     	return candidates;
@@ -206,39 +206,35 @@ public class MutationMoveController {
     // finds two mutation chains (ex. A --> I, I --> T on a branch)
     // that DetourMutationOperator can merge
     // different from a round trip pair because start and end state are different
+    // either mutation MAY be part of a round-trip pair or a root-flip compensation (merging
+    // breaks it); the caller is responsible for calling
+    // MutationStore.releaseRootFlipCompensation() on any tagged mutation before removing it
     static List<int[]> findDetourChainCandidates(MutationStore mutationStore, TreeInterface tree) {
     	List<int[]> candidates = new ArrayList<>();
-    	
+
     	for (int nodeId = 0; nodeId < tree.getNodeCount(); nodeId++) {
-    		
+
     		Node node = tree.getNode(nodeId);
     		if (node.isRoot()) continue;
-    		
+
     		 final int currentNodeId = nodeId;
-    		
+
     		int count = mutationStore.getMutationCount(nodeId);
     		Map<Integer, List<Integer>> bySite = new HashMap<>();
-    		
+
     		for (int i = 0; i < count; i++) {
     			int site = mutationStore.getSiteIndex(nodeId, i);
     			bySite.computeIfAbsent(site, k -> new ArrayList<>()).add(i);
     		}
-    		
+
     		for (List<Integer> indices : bySite.values()) {
     			if (indices.size() < 2) continue;
     			indices.sort(Comparator.comparingDouble(idx -> mutationStore.getMutationTimes(currentNodeId, idx)));
-    			
+
     			for (int k = 0; k + 1 < indices.size(); k++) {
     				int firstIndex = indices.get(k);
     				int secondIndex = indices.get(k + 1);
-    				
-    				if (mutationStore.getPairPartner(nodeId, firstIndex) != -1
-    						|| mutationStore.getPairPartner(nodeId, secondIndex) != -1
-    						|| mutationStore.getRootFlipId(nodeId, firstIndex) != -1
-    						|| mutationStore.getRootFlipId(nodeId, secondIndex) != -1) {
-    					continue; // round-trip pairs and root-flip compensations can't be touched here
-    				}
-    				
+
     				byte toFirst = mutationStore.getToState(nodeId, firstIndex);
     				byte fromSecond = mutationStore.getFromState(nodeId, secondIndex);
     				byte fromFirst = mutationStore.getFromState(nodeId, firstIndex);

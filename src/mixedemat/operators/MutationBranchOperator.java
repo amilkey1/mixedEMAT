@@ -28,7 +28,7 @@ public class MutationBranchOperator extends Operator {
 			"mutationStore", "store containing mutation events", Validate.REQUIRED);
 	
     private boolean lastMoveWasAdd;
-    private boolean debug = false;
+    private boolean debug = true;
     
 	private int addAttempts = 0, addAccepts = 0, deleteAttempts = 0, deleteAccepts = 0;
 	
@@ -100,8 +100,14 @@ public class MutationBranchOperator extends Operator {
 		MutationStore mutationStore = mutationStoreInput.get();
 		
 		// get a random site within the 2+ class
-		int[] siteCounts = mutationStore.getMutationCountsPerSite();
-		List<Integer> highSites = MutationMoveController.sitesInCountRange(siteCounts, 2, Integer.MAX_VALUE);
+//		int[] siteCounts = mutationStore.getMutationCountsPerSite();
+//		List<Integer> highSites = MutationMoveController.sitesInCountRange(siteCounts, 2, Integer.MAX_VALUE);
+		
+		// get random site within 2+ class
+		// based on pair count not raw mutation count because remove mutations can only remove pairs
+		// if there's a singleton mutation, it's not removable so the site shouldn't be eligible
+		int[] pairCounts = mutationStore.getPairCountsPerSite();
+		List<Integer> highSites = MutationMoveController.sitesInCountRange(pairCounts, 1, Integer.MAX_VALUE);
 		
 		if (highSites.isEmpty()) {
 			return Double.NEGATIVE_INFINITY; // no sites are in class 2+, so no pair can be added under this operator
@@ -143,36 +149,38 @@ public class MutationBranchOperator extends Operator {
 		mutationStore.addMutationPair(nodeId, site, baseState, intermediateState, t1, t2);
 
 		// log Hastings ratio log(q(reverse aka delete proposal)) - log(q(forward aka add proposal))
-		int[] siteCountsAfter = mutationStore.getMutationCountsPerSite();
-		
+		int[] pairCountsAfter = mutationStore.getPairCountsPerSite();
+
 		List<int[]> addedPairsAfter = mutationStore.getAddedMutationPairs();
 		List<int[]> eligiblePairsAfter = MutationMoveController.filterPairsBySiteCountRange(addedPairsAfter, mutationStore,
-				siteCountsAfter, 4, Integer.MAX_VALUE);
-		
+				pairCountsAfter, 2, Integer.MAX_VALUE);
+
 		int totalLocalPairsAfter = 0;
 		for (int[] p : eligiblePairsAfter) {
 			if (p[0] == nodeId && mutationStore.getSiteIndex(p[0], p[1]) == site) totalLocalPairsAfter++;
 		}
-				
+
 		double treeLengthWithPairs = MutationMoveController.totalTreeLengthForPairs(eligiblePairsAfter, treeInput.get());
-		
+
 		// log (QAdd) accounts for:
 			// prob choosing to add instead of delete
 			// choose a branch for the mutation (weighted by total tree length)
 			// choose that site (1 / nSites)
 			// choose that particular time increment - prob choosing two times uniformly and ordering them is 2 / (time) ^2
 			// choose the toState (1 / (nStates - 1))
-		
+
 		// log (Qdelete) accounts for:
 			// prob choosing to delete instead of add
 			// choose a branch to delete (weighted by total tree length)
 			// choose that site (1 / nSites)
 			// choose that pair (1 / totalPairs)
-		
+
 		double logQAdd = Math.log(pAdd) - Math.log(totalTreeLength) - Math.log(nHigh) // TODO: check through this - what about gap length?
 				+ Math.log(2.0) - Math.log(gapLength * branchLength) - Math.log(gapLength * branchLength) - Math.log(stateCount - 1);
 		double logQDelete = Math.log(1 - pAdd) - Math.log(treeLengthWithPairs) - Math.log(totalLocalPairsAfter)
 				+ Math.log(branchLength);
+
+
 
 		
         return logQDelete - logQAdd;
@@ -185,14 +193,14 @@ public class MutationBranchOperator extends Operator {
 		TreeInterface tree = treeInput.get();
 		int stateCount = 4;
 		
-		int[] siteCounts = mutationStore.getMutationCountsPerSite();
-		List<int[]> eligiblePairs = MutationMoveController.filterPairsBySiteCountRange(mutationPairs, mutationStore, siteCounts, 4, Integer.MAX_VALUE);
-		
+		int[] pairCounts = mutationStore.getPairCountsPerSite();
+		List<int[]> eligiblePairs = MutationMoveController.filterPairsBySiteCountRange(mutationPairs, mutationStore, pairCounts, 2, Integer.MAX_VALUE);
+
 		if (eligiblePairs.isEmpty()) {
 			return Double.NEGATIVE_INFINITY	;
 		}
-		
-		int nHigh = MutationMoveController.sitesInCountRange(siteCounts, 2, Integer.MAX_VALUE).size();
+
+		int nHigh = MutationMoveController.sitesInCountRange(pairCounts, 1, Integer.MAX_VALUE).size();
 		
 		int[] pair = MutationMoveController.pickPairWeightedByBranchLength(eligiblePairs, tree); // choose from only eligible mutations
 
@@ -200,9 +208,9 @@ public class MutationBranchOperator extends Operator {
 		int firstIndex = pair[1], secondIndex = pair[2];
 		double branchLength = tree.getNode(nodeId).getLength();
 		int site = mutationStore.getSiteIndex(nodeId, firstIndex);
-		
+
 		List<int[]> localPairs = MutationMoveController.findMutationPairsAtSite(mutationStore, nodeId, site);
-		
+
 		double timeFirst = mutationStore.getMutationTimes(nodeId, firstIndex);
 		double timeSecond = mutationStore.getMutationTimes(nodeId, secondIndex);
 		double gapTime = (timeFirst + timeSecond) / 2.0;
@@ -227,14 +235,14 @@ public class MutationBranchOperator extends Operator {
 		// choose a branch to delete (weighted by total tree length)
 		// choose that site (1 / nSites)
 		// choose that pair (1 / totalPairs)
-		
+
 		double treeLengthWithPairs = MutationMoveController.totalTreeLengthForPairs(eligiblePairs, tree);
-		
+
 		double logQDelete = Math.log(1 - pAdd) - Math.log(treeLengthWithPairs) - Math.log(eligiblePairs.size())
 				+ Math.log(branchLength);
 		double logQAdd = Math.log(pAdd) - Math.log(totalTreeLength) - Math.log(nHigh)
 				+ Math.log(2.0) - Math.log(gapLengthAfterRemoval * branchLength) - Math.log(gapLengthAfterRemoval * branchLength) - Math.log(stateCount - 1);
-		
+	
 		return logQAdd - logQDelete;
 	}
 	

@@ -161,7 +161,7 @@ public class MutationStore extends StateNode {
 			
 			rootStates[site] = baseState; // populate rootStates
 			
-			// add mutation to the base of the tip branches for any taxon that has a derived state
+			// add mutation to top of the tip branches for any taxon that has a derived state
 			// t = 0 is at parent node, t = 1 is at end of branch (fraction of branch's current length)
 			for (int taxon = 0; taxon < taxonCount; taxon++) {
 				byte observedState = (byte) alignment.getPattern(taxon, patternIndex);
@@ -200,7 +200,8 @@ public class MutationStore extends StateNode {
 		fromStates[nodeId][count] = fromState;
 		toStates[nodeId][count] = toState;
 		mutationCounts[nodeId] = count + 1;
-		mutationTimes[nodeId][count] = 0.0; // initialize mutation times to 0 (exactly at tips of tree; time goes backwards)
+		mutationTimes[nodeId][count] = 1.0; // initialize mutation times to 1.0 (exactly at tips of tree; time goes root --> tips)
+		pairPartner[nodeId][count] = -1;
 		rootFlipId[nodeId][count] = -1;
 	}
 
@@ -467,6 +468,7 @@ public class MutationStore extends StateNode {
 	    toStates[nodeId][count] = toState;
 	    mutationTimes[nodeId][count] = time;
 	    mutationCounts[nodeId] = count + 1;
+	    pairPartner[nodeId][count] = -1;
 	    rootFlipId[nodeId][count] = -1;
 
 	    setEverythingDirty(true);
@@ -649,6 +651,16 @@ public class MutationStore extends StateNode {
 		return counts;
 	}
 	
+	// this method returns number of tagged pairPartners per site
+	public int[] getPairCountsPerSite() {
+		int siteCount = dataInput.get().getSiteCount();
+		int[] counts = new int[siteCount];
+		for (int[] pair : getAddedMutationPairs()) {
+			counts[getSiteIndex(pair[0], pair[1])]++;
+		}
+		return counts;
+	}
+	
 	private static int[] growPairPartner(int[] row, int newCapacity) {
 	    int oldLength = row.length;
 	    int[] grown = Arrays.copyOf(row, newCapacity);
@@ -710,6 +722,22 @@ public class MutationStore extends StateNode {
 		return pairPartner[nodeId][index];
 	}
 
+	// tags two ALREADY-PRESENT mutations on the same branch as a pairPartner-linked round-trip
+	// pair -- unlike addMutationPair, this creates no new mutations, it just links two that
+	// already exist (e.g. one just relocated by MutationTriangleOperator.pushMutationUp landing
+	// immediately before an existing mutation that exactly reverses it). Callers are responsible
+	// for verifying the two genuinely form a round trip (earlier's toState == later's fromState,
+	// later's toState == earlier's fromState) with nothing between them -- this method only does
+	// the linking, so the pair becomes visible to getAddedMutationPairs() and thus eligible for
+	// MutationBranchOperator/MutationClassOperator's pair-based removal, in addition to whatever
+	// mechanism created/relocated the two mutations in the first place.
+	public void tagAsPair(int nodeId, int index1, int index2) {
+		startEditing(null);
+		pairPartner[nodeId][index1] = index2;
+		pairPartner[nodeId][index2] = index1;
+		setEverythingDirty(true);
+	}
+
 	// mints a fresh id for tagging a new RootStateOperator compensating pair
 	public long newRootFlipId() {
 		return nextRootFlipId++;
@@ -725,4 +753,34 @@ public class MutationStore extends StateNode {
 	public long getRootFlipId(int nodeId, int index) {
 		return rootFlipId[nodeId][index];
 	}
+
+	// releases a root-flip compensation tag: clears rootFlipId on both the given mutation and
+	// its partner (found by matching flipId anywhere in the tree, since root-flip pairs are
+	// cross-branch and not tracked positionally the way pairPartner is). Call this before
+	// removing/modifying one side of a tagged pair (e.g. MutationDetourOperator/
+	// MutationTriangleOperator breaking it apart) so the surviving side becomes an ordinary,
+	// untagged mutation instead of being permanently stranded -- nothing else clears the
+	// partner's tag when one side is removed, unlike pairPartner which removeMutation already
+	// handles. No-op if the given mutation isn't tagged.
+	public void releaseRootFlipCompensation(int nodeId, int index) {
+		long flipId = rootFlipId[nodeId][index];
+		if (flipId == -1) {
+			return;
+		}
+		startEditing(null);
+		TreeInterface tree = treeInput.get();
+		for (int nd = 0; nd < tree.getNodeCount(); nd++) {
+			if (tree.getNode(nd).isRoot()) {
+				continue;
+			}
+			int count = mutationCounts[nd];
+			for (int i = 0; i < count; i++) {
+				if (rootFlipId[nd][i] == flipId) {
+					rootFlipId[nd][i] = -1;
+				}
+			}
+		}
+		setEverythingDirty(true);
+	}
+	
 }

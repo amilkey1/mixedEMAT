@@ -14,20 +14,21 @@
 
     <!-- Alignment -->
     <data id="alignment" dataType="nucleotide">
-        <sequence id="seq_Taxon1" taxon="Taxon1" totalcount="4">AA</sequence>
-        <sequence id="seq_Taxon2" taxon="Taxon2" totalcount="4">AA</sequence>
-        <sequence id="seq_Taxon3" taxon="Taxon3" totalcount="4">AA</sequence>
-        <sequence id="seq_Taxon4" taxon="Taxon4" totalcount="4">TA</sequence>
+        <sequence id="seq_Taxon1" taxon="Taxon1" totalcount="4">A</sequence>
+        <sequence id="seq_Taxon2" taxon="Taxon2" totalcount="4">A</sequence>
+        <sequence id="seq_Taxon3" taxon="Taxon3" totalcount="4">A</sequence>
+        <sequence id="seq_Taxon4" taxon="Taxon4" totalcount="4">A</sequence>
+        <sequence id="seq_Taxon5" taxon="Taxon5" totalcount="4">A</sequence>
 
     </data>
     
     <!-- substitution model -->
-    <substModel id="substModel" spec="HKY">
-    	<kappa id="kappa" spec="parameter.RealParameter" value="2.0"/>
+    <substModel id="substModel" spec="JukesCantor">
+    	<!-- <kappa id="kappa" spec="parameter.RealParameter" value="2.0"/>
     	<frequencies id="freqs" spec="Frequencies">
     		<frequencies id="freqParameter" spec="parameter.RealParameter"
     		value="0.1 0.2 0.3 0.4" dimension="4" lower="0.0" upper="1.0" estimate="true"/> 
-    	</frequencies>
+    	</frequencies> -->
     </substModel>
     
 	<!-- Site Model -->
@@ -37,7 +38,7 @@
     <branchRateModel id="strictClock" spec="beast.base.evolution.branchratemodel.StrictClockModel" clock.rate="@clockRate"/>
     
     <!-- Parsimony Informative Alignment -->
-    <!--
+
 	<distribution id="informativeLikelihood" spec="TreeLikelihood" tree="@tree" siteModel="@siteModel">
 		<data id="informativeSites" 
 			spec="mixedemat.alignment.ParsimonyFilteredAlignment" 
@@ -45,7 +46,7 @@
 			keepInformative="true"
 			keepConstant="false"/>
 	</distribution>
-	-->
+
 
     <!-- Parsimony Uninformative Alignment -->
 	<distribution id="uninformativeLikelihood" spec="mixedemat.likelihood.EmatLikelihood" tree="@tree" siteModel="@siteModel" substitutionModel="@substModel" mutationStore="@mutationStore">
@@ -68,24 +69,15 @@
 	</distribution>
 	-->
 
-    <!-- Random Starting Tree -->
-    <tree id="tree" spec="RandomTree">
-        <taxonset id="taxa" spec="TaxonSet" alignment="@alignment"/>
-        <populationModel id="popModel" spec="ConstantPopulation">
-            <parameter id="popSize" spec="RealParameter" name="popSize" value="1.0"/>
-        </populationModel>
-    </tree>
-    
- <!--
-	<tree id="tree" spec="beast.base.evolution.tree.TreeParser"
-		newick="(Taxon1:1.0,(Taxon2:1.0,(Taxon3:1.0,(Taxon4:1.0,Taxon5:1.0):1.0):1.0):1.0);"
-      taxa="@alignment" IsLabelledNewick="true" adjustTipHeights="false"/>
--->
+    <!-- Starting Tree (shared with core-test.xml, now estimated so WilsonBalding can explore) -->
+    <tree id="tree" spec="beast.base.evolution.tree.TreeParser"
+        newick="(Taxon1:0.01,(Taxon2:0.01,(Taxon3:0.01,(Taxon4:0.01,Taxon5:0.01):0.01):0.01):0.01);"
+        taxa="@alignment" IsLabelledNewick="true" adjustTipHeights="false"/>
 
     <!-- MCMC settings -->
-    <run id="mcmc" spec="MCMC" chainLength="100">
+    <run id="mcmc" spec="MCMC" chainLength="10000000">
     
-    	<state id="state" storeEvery="100">
+    	<state id="state" storeEvery="1">
     	<stateNode idref="tree"/>
     	<stateNode id="clockRate" spec="parameter.RealParameter" value="1.0"/>
     	<!--	<stateNode idref="kappa"/>
@@ -102,22 +94,6 @@
 		<!-- Posterior -->
         <distribution id="posterior" spec="CompoundDistribution">
 			<distribution id="prior" spec="CompoundDistribution">
-				
-				<!-- Poisson prior on totalPairs with mean lambda = 5.0 -->
-				<!-- 
-				<distribution id="mutationPairsPrior" spec="mixedemat.prior.MutationPrior" mutationStore="@mutationStore">
-        			<parameter id="lambda" spec="beast.base.inference.parameter.RealParameter" value="5.0"/>
-    			</distribution>
-    			-->
-    
-    <!-- 
-				<distribution id="ematMutationPrior" spec="mixedemat.prior.MutationPrior"
-					mutationStore="@mutationStore"
-					tree="@tree"
-					lambda="5.0"
-					alignment="@uninformativeSites">
-					</distribution>
-					-->
 					
     			<!-- 	<distribution id="KappaPrior" spec="beast.base.inference.distribution.Prior" x="@kappa">
         				<distr spec="beast.base.inference.distribution.LogNormalDistributionModel" M="1.0" S="1.25"/>
@@ -125,24 +101,6 @@
     				-->
 	
 			</distribution>
-        	<!-- Prior -->
-        	<!-- 
-				<distribution id="prior" spec="CompoundDistribution">
-    				<distribution id="KappaPrior" spec="beast.base.inference.distribution.Prior" x="@kappa">
-        				<distr spec="beast.base.inference.distribution.LogNormalDistributionModel" M="1.0" S="1.25"/>
-    				</distribution>
-    
-				<distribution id="YuleModel" spec="beast.base.evolution.speciation.YuleModel" tree="@tree">
-                    <birthDiffRate spec="parameter.RealParameter" id="birthRate" value="1.0"/>
-                    </distribution>
-                    
-				<distribution id="ematMutationPrior" spec="mixedemat.prior.MutationPrior"
-                          mutationStore="@mutationStore"
-                          tree="@tree"
-                          mutationRate="0.001"
-                          alignment="@uninformativeSites"/>
-        			</distribution>
-        			-->
         			
         			<!-- add a prior to clock rate -->
 			<distribution id="clockRatePrior" spec="beast.base.inference.distribution.Prior" x="@clockRate">
@@ -159,29 +117,29 @@
         </distribution>
         
         <!-- custom operators -->
+                <operator id="MutationTriangleOperator" 
+              spec="mixedemat.operators.MutationTriangleOperator" 
+              tree="@tree"
+              mutationStore="@mutationStore"
+              weight="0.0"/>
+              
 		<operator id="MutationTimeOperator" 
               spec="mixedemat.operators.MutationTimeOperator" 
               tree="@tree"
               mutationStore="@mutationStore"
-              weight="0.0"/>
+              weight="1.0"/>
               
 		<operator id="MutationBranchOperator" 
               spec="mixedemat.operators.MutationBranchOperator" 
               tree="@tree"
               mutationStore="@mutationStore"
-              weight="0.0"/>
+              weight="1.0"/>
               
         <operator id="MutationClassOperator"
       		spec="mixedemat.operators.MutationClassOperator"
       		tree="@tree"
       		mutationStore="@mutationStore"
-      		weight="0.0"/>
-      		
-		<operator id="MutationTriangleOperator"
-      		spec="mixedemat.operators.MutationTriangleOperator"
-      		tree="@tree"
-      		mutationStore="@mutationStore"
-      		weight="0.0"/>
+      		weight="1.0"/>
       		
       	<operator id="MutationDetourOperator"
       		spec="mixedemat.operators.MutationDetourOperator"
@@ -195,10 +153,9 @@
       		mutationStore="@mutationStore"
       		weight="1.0"/>
               
-       <!-- Standard Tree Operators -->
-        <operator id="WilsonBalding" spec="WilsonBalding" tree="@tree" weight="0.0"/>
-        <operator id="SubtreeSlide" spec="SubtreeSlide" tree="@tree" weight="0.0"/>
-        
+        <!-- Standard Tree Operators -->
+        <operator id="WilsonBalding" spec="WilsonBalding" tree="@tree" weight="1.0"/>
+
         <!-- scale kappa operator -->
         <!-- <operator id="KappaScaler" spec="ScaleOperator" parameter="@kappa" scaleFactor="0.75" weight="0.0"/> -->
 
@@ -215,6 +172,20 @@
     		<!-- <log idref="freqParameter"/> -->
     		<log idref="clockRate"/>
         </logger>
+        
+		<!-- Log file output-->
+		<logger id="logger" spec="Logger" fileName="sim.log" logEvery="100">
+			<log idref="posterior"/>
+            <log idref="informativeLikelihood"/>
+            <log idref="uninformativeLikelihood"/>
+            <!-- <log idref="constantLikelihood"/> -->
+            <log idref="likelihood"/>
+    		<!-- <log idref="kappa"/> -->
+    		<!-- <log idref="freqParameter"/> -->
+    		<log idref="clockRate"/>
+    		<log spec="mixedemat.logger.MutationCountLogger" mutationStore="@mutationStore" tree="@tree" mode="total"/>
+    		<log id="treeStats" spec="beast.base.evolution.tree.TreeStatLogger" tree="@tree"/>
+		</logger>
         
 		<!-- Tree file output-->
 		<logger id="treelog" spec="Logger" fileName="sample.trees" logEvery="1" mode="tree">

@@ -11,6 +11,7 @@ import beast.base.evolution.tree.Tree;
 import beast.base.evolution.tree.TreeInterface;
 import beast.base.evolution.substitutionmodel.SubstitutionModel;
 import beast.base.evolution.substitutionmodel.EigenDecomposition;
+import beast.base.evolution.substitutionmodel.GeneralSubstitutionModel;
 import java.util.*;
 
 // new class imports
@@ -89,7 +90,7 @@ public class EmatLikelihood extends TreeLikelihood {
 		  
 		// get the non gap/N state of each pattern
 		for (int i = 0; i < dataInput.get().getPatternCount(); i++) {
-			int code = dataInput.get().getPattern(i, 0);
+			int code = dataInput.get().getPattern(0, i);
 			if (code >= dataInput.get().getDataType().getStateCount())
 				stateOfPattern[i] = -1;
 			else
@@ -214,6 +215,16 @@ public class EmatLikelihood extends TreeLikelihood {
 				Q[i][j] = sum;
 			}
 		}
+//		
+//		for (int x = 0; x < Q.length; x++) {
+//			for (int y = 0; y < Q[x].length; y++) {
+//				System.out.print(Q[x][y] + " ");
+//			}
+//			System.out.println();
+//		}
+//		
+//		substModel.getEigenDecomposition(null);  // refresh rateMatrix if dirty
+//		double[][] test = ((GeneralSubstitutionModel) substModel).getRateMatrix();
 		
 		// exit rate for state s = total rate of leaving s = -Q[s][s]
 		double[] exitRate = new double[4];
@@ -222,11 +233,11 @@ public class EmatLikelihood extends TreeLikelihood {
 		}
 		
 		// fast likelihood for constant sites (constant = currently have 0 mutations)
-		double logP = computeConstantLogP(exitRate, zeroMutationSites);
+		double logP = computeConstantLogP(exitRate, zeroMutationSites, substModel.getFrequencies());
 		
 		// slow likelihood for sites with active mutations
 		if (!activeSites.isEmpty()) {
-			double activeLogP = computeLogPForMutations(Q, exitRate, activeSites);
+			double activeLogP = computeLogPForMutations(Q, exitRate, activeSites, substModel.getFrequencies());
 			if (activeLogP == Double.NEGATIVE_INFINITY) {
 				return Double.NEGATIVE_INFINITY;
 			}
@@ -265,7 +276,21 @@ public class EmatLikelihood extends TreeLikelihood {
 		double branchTime = node.getLength() * branchRate;
 		
 		int nMutationsOnBranch = mutationStore.getMutationCount(nodeId);
-		
+
+		// TODO: testing this -- Jacobian correction for storing mutation times as fractions of
+		// branch length (tau in [0,1]) rather than absolute time. This method converts tau to
+		// absolute time via tau*branchTime before computing the waiting-time density, which is a
+		// density with respect to dt -- but tau, not t, is the coordinate actually stored in
+		// MutationStore and proposed by mutation-time operators, so the density needs to be
+		// expressed with respect to d(tau) instead: t = tau*branchTime => dt/d(tau) = branchTime,
+		// so each mutation on this branch contributes one factor of branchTime to the Jacobian.
+		// Without this term, EmatLikelihood's density is monotonically decreasing in branch
+		// length regardless of mutation count, giving branch-length-changing tree operators no
+		// upward pull to counteract branch-length shrinkage.
+		if (nMutationsOnBranch > 0) {
+			logPHolder[0] += nMutationsOnBranch * Math.log(branchTime);
+		}
+
 		// group this branch's mutations by site, sorted by time
 		Map<Integer, List<Integer>> bySite = new HashMap<>();
 		for (int index = 0; index < nMutationsOnBranch; index++) {
@@ -299,7 +324,7 @@ public class EmatLikelihood extends TreeLikelihood {
 		for (Map.Entry<Integer, List<Integer>> e : bySite.entrySet()) {
 			int site = e.getKey(); // get the site
 			byte state = originalState.get(site); // get the state at the site
-			stateCounts[state]--;
+//			stateCounts[state]--;
 			
 			double lastTime = 0.0;
 			for (int index : e.getValue()) { // go through all the mutations at the site
@@ -327,6 +352,8 @@ public class EmatLikelihood extends TreeLikelihood {
 			
 			  // logP += -1.0 * lambda * delta * nSites + nMutations * Math.log(rate x-->y state);
 			     logPHolder[0] += -exitRate[state] * delta + Math.log(q_ij);
+			     stateCounts[state]--;
+			     stateCounts[toState]++; // TODO: not sure when these should be incremented / decremented
 			
 			     state = toState;
 			     lastTime = mutationTime;
@@ -339,9 +366,8 @@ public class EmatLikelihood extends TreeLikelihood {
 				
 				// account for prob of no event on the remainder of the branch after the mutation (time flows parent --> tip)
 				logPHolder[0] += -exitRate[state] * finalDelta;
-				
+
 				currentState[site] = state;
-				stateCounts[state]++;
 			}
 		
 			if (node.isLeaf() && !checkTipConsistency(node, currentState, activeSites)) {
@@ -378,7 +404,7 @@ public class EmatLikelihood extends TreeLikelihood {
 	}
 	
 	// this function calculates logP for a site with at least one mutation
-	private double computeLogPForMutations(double[][] Q, double[] exitRate, List<Integer> activeSites) {
+	private double computeLogPForMutations(double[][] Q, double[] exitRate, List<Integer> activeSites, double[] freq) {
 		MutationStore mutationStore = mutationStoreInput.get();
 		final TreeInterface tree = treeInput.get();
 		Node root = tree.getRoot();
@@ -387,13 +413,15 @@ public class EmatLikelihood extends TreeLikelihood {
 		byte[] currentState = new byte[nSites]; // only use non constant sites
 		int[] stateCounts = new int[4];
 		
+		double[] logPHolder = {0.0};
+		
 		for (int site : activeSites) {
 			byte s = mutationStore.getRootState(site);
 			currentState[site] = s;
 			stateCounts[s]++;
+			logPHolder[0] += Math.log(freq[s]); // TODO: check this
 		}
 		
-		double[] logPHolder = {0.0};
 		for (Node child : root.getChildren()) {
 			if (!traverse(child, currentState, stateCounts, mutationStore, Q, exitRate,
 					logPHolder, activeSites)) {
@@ -458,7 +486,7 @@ public class EmatLikelihood extends TreeLikelihood {
 	}
 	
 
-	private double computeConstantLogP(double[] exitRate, List<Integer> nConstantSites) {
+	private double computeConstantLogP(double[] exitRate, List<Integer> nConstantSites, double[] freq) {
 		boolean unknowns = false;
 		if (unknowns) {
 			// do tree traversal to update which sites are known on each branch, uses caching to avoid recomputing things
@@ -482,15 +510,30 @@ public class EmatLikelihood extends TreeLikelihood {
 			logP = Double.NEGATIVE_INFINITY;
 			return logP;
 		}
-		
+
 		int[] countAtState = new int[4];
+		byte[] currentState = new byte[dataInput.get().getSiteCount()];
 		for (int site : nConstantSites) {
-			countAtState[mutationStore.getRootState(site)]++;
+			byte rootState = mutationStore.getRootState(site);
+			countAtState[rootState]++;
+			currentState[site] = rootState;
+		}
+
+		// a zero-mutation history is only valid if every tip's observed state actually matches
+		// the (unchanging) root state -- traverse()/checkTipConsistency() enforces this for sites
+		// with active mutations, but that check never runs for the zero-mutation path
+		for (Node tip : tree.getExternalNodes()) {
+			if (!checkTipConsistency(tip, currentState, nConstantSites)) {
+				logP = Double.NEGATIVE_INFINITY;
+				return logP;
+			}
 		}
 		
 		logP = 0.0;
 		for (int s = 0; s < 4; s++) {
 			logP += -exitRate[s] * totalBranchLength * countAtState[s];
+			logP += Math.log(freq[s]) * countAtState[s];
+			
 		}
 		
 //		// count how many sites are constant at each state

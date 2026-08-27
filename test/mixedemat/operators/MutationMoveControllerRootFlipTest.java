@@ -17,7 +17,8 @@ import mixedemat.mutations.MutationStore;
 /**
  * Tests the {@code MutationMoveController} helpers added for {@code RootStateOperator}'s
  * general (any-site) design: {@code findRootFlipUpEligibleSites}/{@code findRootFlipDownEligibleSites},
- * and the resulting protection of tagged compensations in {@code findUnpairedMutations}.
+ * and {@code MutationStore.releaseRootFlipCompensation}, which frees a tagged mutation's
+ * cross-branch partner before Detour/Triangle consume one side of a compensating pair.
  *
  * <p>The key property under test in {@code findRootFlipDownEligibleSitesFindsTaggedPairRegardlessOfTreePosition}
  * is that a compensating pair is found by matching {@code rootFlipId} anywhere in the tree,
@@ -136,7 +137,9 @@ public class MutationMoveControllerRootFlipTest {
     }
 
     @Test
-    public void findUnpairedMutationsExcludesRootFlipTaggedMutations() {
+    public void findDetourSplitCandidatesIncludesRootFlipTaggedMutations() {
+        // root-flip compensations are eligible for Detour, same as round-trip pairs -- the
+        // exclusion was removed once releaseRootFlipCompensation() made it safe to break them
         Alignment data = alignment("A", "A", "A", "A");
         TreeParser tree = tree("((t1:0.1,t2:0.1):0.1,(t3:0.1,t4:0.1):0.1):0.0", data);
         MutationStore store = mutationStore(data, tree);
@@ -144,13 +147,44 @@ public class MutationMoveControllerRootFlipTest {
         int t1 = nodeIdByLabel(tree, "t1");
         store.addMutationToNode(t1, 0, (byte) 1, (byte) 0, 0.02);
 
-        // before tagging: this lone mutation is unpaired and would be a Detour split candidate
-        assertTrue(containsNodeIndex(MutationMoveController.findUnpairedMutations(store, tree), t1, 0));
-
         long flipId = store.newRootFlipId();
         store.tagRootFlipCompensation(t1, 0, flipId);
 
-        // after tagging: Detour must leave it alone
-        assertFalse(containsNodeIndex(MutationMoveController.findUnpairedMutations(store, tree), t1, 0));
+        assertTrue(containsNodeIndex(MutationMoveController.findDetourSplitCandidates(store, tree), t1, 0));
+    }
+
+    @Test
+    public void releaseRootFlipCompensationFreesBothSidesOfATaggedPair() {
+        Alignment data = alignment("A", "A", "A", "A");
+        TreeParser tree = tree("((t1:0.1,t2:0.1):0.1,(t3:0.1,t4:0.1):0.1):0.0", data);
+        MutationStore store = mutationStore(data, tree);
+
+        int t1 = nodeIdByLabel(tree, "t1");
+        int t3 = nodeIdByLabel(tree, "t3");
+        store.addMutationToNode(t1, 0, (byte) 1, (byte) 0, 0.02);
+        store.addMutationToNode(t3, 0, (byte) 1, (byte) 0, 0.03);
+        long flipId = store.newRootFlipId();
+        store.tagRootFlipCompensation(t1, 0, flipId);
+        store.tagRootFlipCompensation(t3, 0, flipId);
+
+        // releasing via t1's side must also free t3's side (the cross-branch partner) --
+        // otherwise t3's mutation would be permanently stranded once t1's is consumed elsewhere
+        store.releaseRootFlipCompensation(t1, 0);
+
+        assertEquals(-1, store.getRootFlipId(t1, 0));
+        assertEquals(-1, store.getRootFlipId(t3, 0));
+    }
+
+    @Test
+    public void releaseRootFlipCompensationIsNoOpForUntaggedMutations() {
+        Alignment data = alignment("A", "A", "A", "A");
+        TreeParser tree = tree("((t1:0.1,t2:0.1):0.1,(t3:0.1,t4:0.1):0.1):0.0", data);
+        MutationStore store = mutationStore(data, tree);
+
+        int t1 = nodeIdByLabel(tree, "t1");
+        store.addMutationToNode(t1, 0, (byte) 1, (byte) 0, 0.02);
+
+        store.releaseRootFlipCompensation(t1, 0); // should not throw, no-op
+        assertEquals(-1, store.getRootFlipId(t1, 0));
     }
 }
