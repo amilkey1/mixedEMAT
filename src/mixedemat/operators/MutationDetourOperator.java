@@ -142,11 +142,17 @@ public class MutationDetourOperator extends Operator {
 		// prob choosing the pair to merge (1 / chains after)
 		// gap len must be multiplied by branch len because gap len is relative ~ [0,1]
 		
+//		double logQsplit = Math.log(pSplit) - Math.log(nSplitCandidates) - Math.log(stateCount - 2)
+//				+ Math.log(2.0) - Math.log(gapLength * branchLength) - Math.log(gapLength * branchLength);
+//		
+//		double logQMerge = Math.log(1 - pSplit) - Math.log(chainsAfter) - Math.log(gapLength * branchLength);
+		
 		double logQsplit = Math.log(pSplit) - Math.log(nSplitCandidates) - Math.log(stateCount - 2)
-				+ Math.log(2.0) - Math.log(gapLength * branchLength) - Math.log(gapLength * branchLength);
+				+ Math.log(2.0) - Math.log(gapLength) - Math.log(gapLength);
 		
-		double logQMerge = Math.log(1 - pSplit) - Math.log(chainsAfter) - Math.log(gapLength * branchLength);
-		
+		double logQMerge = Math.log(1 - pSplit) - Math.log(chainsAfter) - Math.log(gapLength);
+	
+//		
 		double logHastingsRatio = logQMerge - logQsplit;
 		return logHastingsRatio;
 	}
@@ -259,10 +265,16 @@ public class MutationDetourOperator extends Operator {
 		// prob choosing the pair to merge (1 / n chains)
 		// gap len must be multiplied by branch len because gap len is relative ~ [0,1]
 
+//		double logQMerge = Math.log(1 - pSplit) - Math.log(chains.size()) - Math.log(gapLength);
+//		
+//		double logQSplit = Math.log(pSplit) - Math.log(nSplitCandidatesAfter) - Math.log(stateCount - 2)
+//				+ Math.log(2.0) - Math.log(gapLength * branchLength) - Math.log(gapLength * branchLength);
+		
 		double logQMerge = Math.log(1 - pSplit) - Math.log(chains.size()) - Math.log(gapLength);
 		
 		double logQSplit = Math.log(pSplit) - Math.log(nSplitCandidatesAfter) - Math.log(stateCount - 2)
-				+ Math.log(2.0) - Math.log(gapLength * branchLength) - Math.log(gapLength * branchLength);
+				+ Math.log(2.0) - Math.log(gapLength) - Math.log(gapLength);
+
 
 		return logQSplit - logQMerge;
 	}

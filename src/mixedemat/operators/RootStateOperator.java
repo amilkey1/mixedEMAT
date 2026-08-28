@@ -133,8 +133,12 @@ public class RootStateOperator extends Operator {
 		// everything else is known once the site is chosen because there is only ever 1 possible root flip down
 		
 
+//		double logQUp = Math.log(pUp) - Math.log(nEligible) - Math.log(stateCount - 1)
+//				- Math.log(gapEndLeft * leftChild.getLength()) - Math.log(gapEndRight * rightChild.getLength());
+//		double logQDown = Math.log(1 - pUp) - Math.log(nEligibleDownAfter);
+		
 		double logQUp = Math.log(pUp) - Math.log(nEligible) - Math.log(stateCount - 1)
-				- Math.log(gapEndLeft * leftChild.getLength()) - Math.log(gapEndRight * rightChild.getLength());
+				- Math.log(gapEndLeft) - Math.log(gapEndRight);
 		double logQDown = Math.log(1 - pUp) - Math.log(nEligibleDownAfter);
 
 		return logQDown - logQUp;
@@ -187,9 +191,14 @@ public class RootStateOperator extends Operator {
 		// prob choosing that site (1 / n eligible)
 		// everything else is known once the site is chosen because there is only ever 1 possible root flip down
         
+//        double logQDown = Math.log(1 - pUp) - Math.log(nEligible);
+//        double logQUp = Math.log(pUp) - Math.log(nEligibleUpAfter) - Math.log(stateCount - 1)
+//                - Math.log(gapAAfter * tree.getNode(nodeIdA).getLength()) - Math.log(gapBAfter * tree.getNode(nodeIdB).getLength());
+        
         double logQDown = Math.log(1 - pUp) - Math.log(nEligible);
         double logQUp = Math.log(pUp) - Math.log(nEligibleUpAfter) - Math.log(stateCount - 1)
-                - Math.log(gapAAfter * tree.getNode(nodeIdA).getLength()) - Math.log(gapBAfter * tree.getNode(nodeIdB).getLength());
+                - Math.log(gapAAfter) - Math.log(gapBAfter);
+
 
         return logQUp - logQDown;
 	}

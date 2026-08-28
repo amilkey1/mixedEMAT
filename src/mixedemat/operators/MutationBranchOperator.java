@@ -175,8 +175,13 @@ public class MutationBranchOperator extends Operator {
 		// choose a branch to delete (weighted by total tree length) = branch len / tree len
 		// choose that pair (1 / n eligible pairs)
 
+//		double logQAdd = Math.log(pAdd) - Math.log(totalTreeLength) - Math.log(nHigh) // TODO: check through this - what about gap length?
+//				+ Math.log(2.0) - Math.log(gapLength * branchLength) - Math.log(gapLength * branchLength) - Math.log(stateCount - 1);
+//		double logQDelete = Math.log(1 - pAdd) - Math.log(treeLengthWithPairs) - Math.log(totalLocalPairsAfter)
+//				+ Math.log(branchLength);
+		
 		double logQAdd = Math.log(pAdd) - Math.log(totalTreeLength) - Math.log(nHigh) // TODO: check through this - what about gap length?
-				+ Math.log(2.0) - Math.log(gapLength * branchLength) - Math.log(gapLength * branchLength) - Math.log(stateCount - 1);
+				+ Math.log(2.0) - Math.log(gapLength) - Math.log(gapLength) - Math.log(stateCount - 1);
 		double logQDelete = Math.log(1 - pAdd) - Math.log(treeLengthWithPairs) - Math.log(totalLocalPairsAfter)
 				+ Math.log(branchLength);
 
@@ -233,11 +238,17 @@ public class MutationBranchOperator extends Operator {
 
 		double treeLengthWithPairs = MutationMoveController.totalTreeLengthForPairs(eligiblePairs, tree);
 
+//		double logQDelete = Math.log(1 - pAdd) - Math.log(treeLengthWithPairs) - Math.log(eligiblePairs.size())
+//				+ Math.log(branchLength);
+//		double logQAdd = Math.log(pAdd) - Math.log(totalTreeLength) - Math.log(nHigh)
+//				+ Math.log(2.0) - Math.log(gapLengthAfterRemoval * branchLength) - Math.log(gapLengthAfterRemoval * branchLength) - Math.log(stateCount - 1);
+	
 		double logQDelete = Math.log(1 - pAdd) - Math.log(treeLengthWithPairs) - Math.log(eligiblePairs.size())
 				+ Math.log(branchLength);
 		double logQAdd = Math.log(pAdd) - Math.log(totalTreeLength) - Math.log(nHigh)
-				+ Math.log(2.0) - Math.log(gapLengthAfterRemoval * branchLength) - Math.log(gapLengthAfterRemoval * branchLength) - Math.log(stateCount - 1);
-	
+				+ Math.log(2.0) - Math.log(gapLengthAfterRemoval) - Math.log(gapLengthAfterRemoval) - Math.log(stateCount - 1);
+
+		
 		return logQAdd - logQDelete;
 	}
 	

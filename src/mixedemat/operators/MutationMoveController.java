@@ -93,14 +93,8 @@ public class MutationMoveController {
 		return pairs;
 	}
 	
-	// decompose sorted mutation events on a single branch into round trip pairs
-	// ex. (A --> C --> A)
-	// [claude] new method, added to fix a pair-miscounting bug (see below)
-	// decomposes a site's chronologically-sorted mutation events on one branch into a maximal,
-	// non-overlapping set of immediately-self-cancelling round-trip pairs (state X -> Y -> X),
-	// matching exactly the set of histories MutationBranchOperator's add/delete moves can produce.
-	// A naive adjacent-index scan over-counts: e.g. events X->Y->X->Y->X contain 3 adjacent
-	// windows that each individually look like a round trip, but only 2 are non-overlapping.
+	// decompose sorted mutation events on a single branch into round trip pairs ex. A --> C --> A
+	// avoid overcounting, ex. X --> Y --> X --> Y --> X should have 2 non overlapping pairs, not 3
 	private static void addNonOverlappingPairs(MutationStore mutationStore, int nodeId, List<Integer> indices, List<int[]> pairs) {
 		indices.sort((x, y) -> Double.compare(
 				mutationStore.getMutationTimes(nodeId, x),
@@ -182,11 +176,11 @@ public class MutationMoveController {
     }
 
 
-    // finds every mutation eligible for DetourMutationOperator's split move: literally any
-    // mutation. Both round-trip pairs and root-flip compensations ARE eligible here (splitting
-    // one breaks the pair/compensation); the caller is responsible for calling
-    // MutationStore.releaseRootFlipCompensation() before removing a tagged mutation, since
-    // (unlike pairPartner) nothing else clears the untouched cross-branch partner's tag.
+    // find every mutation eligible for DetourMutationOperator's split move
+    // everything except root flip compensations
+    // because splitting a root flip compensation will leave the two mutations stuck as singleton mutations
+    // that can't ever get removed
+    // same as triangle operator (same reasoning)
     static List<int[]> findDetourSplitCandidates(MutationStore mutationStore, TreeInterface tree) {
     	List<int[]> candidates = new ArrayList<>();
 
@@ -197,6 +191,9 @@ public class MutationMoveController {
     		int count = mutationStore.getMutationCount(nodeId);
 
     		for (int i = 0; i < count; i++) {
+    			if (mutationStore.getRootFlipId(nodeId, i) != -1) {
+    				continue;
+    			}
     			candidates.add(new int[]{nodeId, i});
     		}
     	}
@@ -206,9 +203,7 @@ public class MutationMoveController {
     // finds two mutation chains (ex. A --> I, I --> T on a branch)
     // that DetourMutationOperator can merge
     // different from a round trip pair because start and end state are different
-    // either mutation MAY be part of a round-trip pair or a root-flip compensation (merging
-    // breaks it); the caller is responsible for calling
-    // MutationStore.releaseRootFlipCompensation() on any tagged mutation before removing it
+    // cannot be part of a root flip pair because this can leave an orphan with no removal ability
     static List<int[]> findDetourChainCandidates(MutationStore mutationStore, TreeInterface tree) {
     	List<int[]> candidates = new ArrayList<>();
 
@@ -234,6 +229,10 @@ public class MutationMoveController {
     			for (int k = 0; k + 1 < indices.size(); k++) {
     				int firstIndex = indices.get(k);
     				int secondIndex = indices.get(k + 1);
+    				
+    				if (mutationStore.getRootFlipId(nodeId, firstIndex) != -1 || mutationStore.getRootFlipId(nodeId, secondIndex) != -1) {
+    					continue;
+    				}
 
     				byte toFirst = mutationStore.getToState(nodeId, firstIndex);
     				byte fromSecond = mutationStore.getFromState(nodeId, secondIndex);
