@@ -35,7 +35,6 @@ public class MutationTriangleOperator extends Operator {
 	@Override
 	public void initAndValidate() {
 		// TODO Auto-generated method stub
-
 	}
 
 	@Override
@@ -74,10 +73,10 @@ public class MutationTriangleOperator extends Operator {
 		MutationStore mutationStore = mutationStoreInput.get();
 		
 		// find sister tip pairs that share the same first mutation (closest to the parent)
-		// the mutation MAY be part of a round-trip pair -- pushing it down breaks that pair
+		// the mutation MAY be part of a round-trip pair
+		// in which case, pushing it down breaks that pair
 		List<Node[]> eligiblePairs = findEligibleDownMoveCandidates(tree, mutationStore);
 
-	        
 	        if (eligiblePairs.isEmpty()) {
 	        	return Double.NEGATIVE_INFINITY; // no eligible mutations to move
 	        }
@@ -123,8 +122,19 @@ public class MutationTriangleOperator extends Operator {
 	        
 	        double gapLength = gap[1] - gap[0];
 	        
+	        // Q(forward) =
+	        // prob choosing down move = 1 - pUp
+	        // prob choosing this pair to move = 2 / n eligible pairs (2 because eligible pairs counts every pair twice ex. AB and BA)
+	        // prob choosing a new time = 1 / gap len
+	        // multiply gap len by branch len to get absolute time of mutation
+	        
+	        // Q(reverse) =
+	        // prob choosing up move = pUp
+	        // prob choosing this mutation to push up = 1 / eligible up moves
+	        // prob choosing 2 new times = 1 / gap len 1 ^ 2 * 1 / gap len 2 ^ 2
+	        // multiply gap len by branch len to get absolute time of mutation
+	        
 	        double qForward = Math.log(1 - pUp) - Math.log(eligiblePairs.size()) - Math.log(gapLength * parent.getLength()) + Math.log(2);
-	        // 2 accounts for fact that eligible pairs counts every pair twice (ex. AB and BA)
 	        double qReverse = Math.log(pUp) - Math.log(eligibleUpMoves) - Math.log(gapLength_one * tip.getLength()) - Math.log(gapLength_two * sister.getLength());
 	        
 	        double logHastingsRatio = qReverse - qForward;
@@ -188,9 +198,8 @@ public class MutationTriangleOperator extends Operator {
 
 		// if either child branch already had a mutation immediately following the one we just
 		// placed, and it exactly reverses it (same site, toState->fromState back to back with
-		// nothing between), that's a genuine self-contained round trip -- tag it as a pair so
-		// it's independently eligible for MutationBranchOperator/MutationClassOperator's
-		// pair-based removal too, not just reachable via this operator's own push-down move
+		// nothing between), that's a self-contained round trip
+		// tag it as a pair so it's independently eligible for other operator's pair removals
 		tagIfFormsRoundTrip(mutationStore, tipNodeId, site, fromState, toState, newTipTime, newTipIndex);
 		tagIfFormsRoundTrip(mutationStore, sisterNodeId, site, fromState, toState, newSisterTime, newSisterIndex);
 
@@ -198,18 +207,30 @@ public class MutationTriangleOperator extends Operator {
 		// for the hastings ratio
 		int eligiblePairsAfter = findEligibleDownMoveCandidates(tree, mutationStore).size();
 		
+        // Q(reverse) =
+        // prob choosing down move = 1 - pUp
+        // prob choosing this pair to move = 2 / n eligible pairs (2 because eligible pairs counts every pair twice ex. AB and BA)
+        // prob choosing a new time = 1 / gap len
+        // multiply gap len by branch len to get absolute time of mutation
+        
+        // Q(forward) =
+        // prob choosing up move = pUp
+        // prob choosing this mutation to push up = 1 / eligible up moves
+        // prob choosing 2 new times = 1 / gap len 1 ^ 2 * 1 / gap len 2 ^ 2
+        // multiply gap len by branch len to get absolute time of mutation
+		
 		double qForward = Math.log(pUp) - Math.log(eligibleCandidates.size()) - Math.log(gapLength_one * tip.getLength()) - Math.log(gapLength_two * sister.getLength());
 		double qReverse = Math.log(1 - pUp) - Math.log(eligiblePairsAfter) + Math.log(2) - Math.log(gapLength * parent.getLength());
-		
 
 		double logHastingsRatio = qReverse - qForward;
 		return logHastingsRatio;
 	}
 	
-	// checks whether the mutation just placed at (nodeId, newIndex) -- pushedFromState ->
-	// pushedToState at newTime -- is immediately followed, at the same site on the same branch,
-	// by an existing mutation that exactly reverses it (pushedToState -> pushedFromState) with
-	// nothing else in between. If so, tags the two together via tagAsPair.
+	// check whether the mutation just placed at (nodeId, newIndex) and pushedFromState --> pushedtoState
+	// and at time newTime
+	// is immediately followed (same site, same branch) by existing mutation that exactly reverses it
+	// so pushedToState --> pushedFromState with nothing else in between
+	// if these conditions are met, tag two mutations with tagAsPair
 	private void tagIfFormsRoundTrip(MutationStore mutationStore, int nodeId, int site,
 			byte pushedFromState, byte pushedToState, double newTime, int newIndex) {
 		int count = mutationStore.getMutationCount(nodeId);
@@ -232,11 +253,8 @@ public class MutationTriangleOperator extends Operator {
 		}
 
 		if (mutationStore.getPairPartner(nodeId, nextIndex) != -1) {
-			// already tagged with someone else -- tagging it here would silently overwrite
-			// that link on this side only, leaving the old partner pointing at a mutation that
-			// no longer points back (an asymmetric pairPartner link getAddedMutationPairs()
-			// would still surface as a "pair", crashing removeMutationPair's isAddedPair check
-			// later). Leave it as an ordinary chain instead.
+			// already tagged as pair with another mutation
+			// do nothing to avoid overwriting that tag
 			return;
 		}
 
@@ -265,7 +283,7 @@ public class MutationTriangleOperator extends Operator {
 		return firstIndex;
 	}
 	
-	// this function gets the index of the mutation furthest from the parent (largest time)
+	// this function gets the index of the mutation farthest from the parent (largest time)
 	private int getLastMutationIndex(MutationStore mutationStore, int nodeId) {
 		int count = mutationStore.getMutationCount(nodeId);
 		if (count == 0) {
@@ -297,10 +315,9 @@ public class MutationTriangleOperator extends Operator {
 	    return null;
 	}
 	
-	// counts internal branches who have two tip children whose last mutation (closest to child)
-	// exists. May be part of a round-trip pair or a root-flip compensation -- splitting it up
-	// breaks that pair/compensation; pushMutationUp releases the cross-branch tag before removal
-	// this counts the number of options pushMutationUp could have to split back the mutation onto the child branches
+	// count internal branches who have two tip children whose last mutation (closest to child) exists
+	// can be part of a round trip pair or root flip pair
+	// splitting it breaks that tag which will be handled in pushMutationUp
 	private List<Node> findEligibleUpMoveCandidates(TreeInterface tree, MutationStore mutationStore) {
 		List<Node> candidates = new ArrayList<>();
 
@@ -329,10 +346,8 @@ public class MutationTriangleOperator extends Operator {
 	}
 	
 	private List<Node[]> findEligibleDownMoveCandidates(TreeInterface tree, MutationStore mutationStore) {
-	      // find sister tip pairs that share the same first mutation (closest to the parent).
-	      // the mutation MAY be part of a round-trip pair or a root-flip compensation on either
-	      // tip branch -- pushing it down breaks that pair/compensation; pushMutationDown
-	      // releases any cross-branch tag before removal
+		// find sister tip pairs that share the same first mutation (closest to the parent).
+		// pushMutationDown handles removing tags if mutations are part of a pair (round trip or root flip)
 	      List<Node[]> eligiblePairs = new ArrayList<>();
 
 	      for (Node tip : tree.getExternalNodes()) {

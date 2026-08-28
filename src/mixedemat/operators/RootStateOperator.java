@@ -15,15 +15,9 @@ import beast.base.evolution.tree.Node;
 import mixedemat.mutations.MutationStore;
 
 // proposes a new ancestral root state for a site
-// works for any site, not just constant ones: traverse() only ever cares about the state
-// flowing into a mutation, not the root value itself, once any mutation has fired - so a
-// compensating mutation placed before whatever else already exists on a root child branch
-// shields everything downstream regardless of how many real mutations exist further down
-
-// to keep the move valid without touching tip data, the forward move adds one compensating
-// mutation (newRoot --> oldRoot) on each of root's two child branches, timed uniformly within
-// the gap before that branch's earliest existing mutation for the site (the whole branch if
-// there isn't one yet). the reverse move collapses that pattern back.
+// to keep sampled tips consistent with mutation history,
+// adds compensating mutations on root's child branches,
+// timing of new compensatory mutations is uniform
 
 @Description("Proposes updates to root state and adds a compensating mutation as needed to keep tip history consistent with mutation history")
 public class RootStateOperator extends Operator {
@@ -125,6 +119,19 @@ public class RootStateOperator extends Operator {
 		mutationStore.tagRootFlipCompensation(rightId, mutationStore.getMutationCount(rightId) - 1, flipId);
 
 		int nEligibleDownAfter = MutationMoveController.findRootFlipDownEligibleSites(mutationStore, tree).size();
+		
+		// Qup = 
+		// prob choosing to move up (pUp)
+		// prob choosing that site (1 / n Eligible)
+		// prob choosing a new state (1 / n states - 1)
+		// prob choosing new times (1 / gap len) * (1 / gap len)
+		// gap len must be multiplied by branch length to get absolute mutation time
+		
+		// Qdown =
+		// prob choosing to move down (1 - pUp)
+		// prob choosing that site (1 / n eligible)
+		// everything else is known once the site is chosen because there is only ever 1 possible root flip down
+		
 
 		double logQUp = Math.log(pUp) - Math.log(nEligible) - Math.log(stateCount - 1)
 				- Math.log(gapEndLeft * leftChild.getLength()) - Math.log(gapEndRight * rightChild.getLength());
@@ -168,6 +175,18 @@ public class RootStateOperator extends Operator {
 
         int nEligibleUpAfter = MutationMoveController.findRootFlipUpEligibleSites(mutationStore, tree).size();
 
+		// Qup = 
+		// prob choosing to move up (pUp)
+		// prob choosing that site (1 / n Eligible)
+		// prob choosing a new state (1 / n states - 1)
+		// prob choosing new times (1 / gap len) * (1 / gap len)
+		// gap len must be multiplied by branch length to get absolute mutation time
+		
+		// Qdown =
+		// prob choosing to move down (1 - pUp)
+		// prob choosing that site (1 / n eligible)
+		// everything else is known once the site is chosen because there is only ever 1 possible root flip down
+        
         double logQDown = Math.log(1 - pUp) - Math.log(nEligible);
         double logQUp = Math.log(pUp) - Math.log(nEligibleUpAfter) - Math.log(stateCount - 1)
                 - Math.log(gapAAfter * tree.getNode(nodeIdA).getLength()) - Math.log(gapBAfter * tree.getNode(nodeIdB).getLength());

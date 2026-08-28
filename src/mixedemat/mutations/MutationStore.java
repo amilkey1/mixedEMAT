@@ -51,10 +51,9 @@ public class MutationStore extends StateNode {
     private int[][] pairPartner;
     private int[][] storedPairPartner;
 
-    // tags a mutation as a RootStateOperator compensating mutation; matching tag values
-    // (regardless of which branches they currently sit on) identify a compensating pair.
-    // -1 means "not a compensation". a stable label rather than a positional reference, so
-    // it needs no bookkeeping when tree topology moves a tagged mutation's branch around.
+    // tags a mutation as a RootStateOperator compensating mutation
+    // matching tag values mark a compensating pair regardless of branch position
+    // -1 means "not a compensation" (don't need to update even if mutation is moved with topology changes)
     private long[][] rootFlipId;
     private long[][] storedRootFlipId;
     private long nextRootFlipId = 0;
@@ -597,20 +596,16 @@ public class MutationStore extends StateNode {
 					continue;
 				}
 
-				// [claude] was an inline adjacent-window scan here (same over-counting bug as
-				// the identical code in MutationBranchOperator); replaced with the call below
+				// avoid double counting mutations
 				addNonOverlappingPairs(nodeId, indices, pairs);
 			}
 		}
 		return pairs;
 	}
 
-	// [claude] new method, added to fix a pair-miscounting bug (see below)
-	// decomposes a site's chronologically-sorted mutation events on one branch into a maximal,
-	// non-overlapping set of immediately-self-cancelling round-trip pairs (state X -> Y -> X),
-	// matching exactly the set of histories MutationBranchOperator's add/delete moves can produce.
-	// A naive adjacent-index scan over-counts: e.g. events X->Y->X->Y->X contain 3 adjacent
-	// windows that each individually look like a round trip, but only 2 are non-overlapping.
+	// avoid over counting overlapping pairs
+	// ex. X --> Y --> X --> Y --> X
+	// should count as 2 pairs not 3
 	private void addNonOverlappingPairs(int nodeId, List<Integer> indices, List<int[]> pairs) {
 		indices.sort((x, y) -> Double.compare(
 				getMutationTimes(nodeId, x),
@@ -722,15 +717,8 @@ public class MutationStore extends StateNode {
 		return pairPartner[nodeId][index];
 	}
 
-	// tags two ALREADY-PRESENT mutations on the same branch as a pairPartner-linked round-trip
-	// pair -- unlike addMutationPair, this creates no new mutations, it just links two that
-	// already exist (e.g. one just relocated by MutationTriangleOperator.pushMutationUp landing
-	// immediately before an existing mutation that exactly reverses it). Callers are responsible
-	// for verifying the two genuinely form a round trip (earlier's toState == later's fromState,
-	// later's toState == earlier's fromState) with nothing between them -- this method only does
-	// the linking, so the pair becomes visible to getAddedMutationPairs() and thus eligible for
-	// MutationBranchOperator/MutationClassOperator's pair-based removal, in addition to whatever
-	// mechanism created/relocated the two mutations in the first place.
+	// tags two already present mutations on the same branch as a pairPartner round trip pair
+	// does not create new mutations, just links existing mutations relocated by operators
 	public void tagAsPair(int nodeId, int index1, int index2) {
 		startEditing(null);
 		pairPartner[nodeId][index1] = index2;
@@ -754,14 +742,9 @@ public class MutationStore extends StateNode {
 		return rootFlipId[nodeId][index];
 	}
 
-	// releases a root-flip compensation tag: clears rootFlipId on both the given mutation and
-	// its partner (found by matching flipId anywhere in the tree, since root-flip pairs are
-	// cross-branch and not tracked positionally the way pairPartner is). Call this before
-	// removing/modifying one side of a tagged pair (e.g. MutationDetourOperator/
-	// MutationTriangleOperator breaking it apart) so the surviving side becomes an ordinary,
-	// untagged mutation instead of being permanently stranded -- nothing else clears the
-	// partner's tag when one side is removed, unlike pairPartner which removeMutation already
-	// handles. No-op if the given mutation isn't tagged.
+	// clears rootFlipId on mutation and its partner
+	// call before modifying one side of a tagged pair so orphan mutation left over becomes untagged
+	// and does not get permanently un removable
 	public void releaseRootFlipCompensation(int nodeId, int index) {
 		long flipId = rootFlipId[nodeId][index];
 		if (flipId == -1) {

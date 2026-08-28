@@ -11,7 +11,6 @@ import beast.base.evolution.tree.Tree;
 import beast.base.evolution.tree.TreeInterface;
 import beast.base.evolution.substitutionmodel.SubstitutionModel;
 import beast.base.evolution.substitutionmodel.EigenDecomposition;
-import beast.base.evolution.substitutionmodel.GeneralSubstitutionModel;
 import java.util.*;
 
 // new class imports
@@ -176,10 +175,6 @@ public class EmatLikelihood extends TreeLikelihood {
 					+ " impossibleSubst=" + rejectedImpossibleSubstitution
 					+ " tipMismatch=" + rejectedTipMismatch);
 		}
-
-		// access the tree
-		final TreeInterface tree = treeInput.get();
-		Node root = tree.getRoot();
 		
         int nSites = dataInput.get().getSiteCount();
         int[] mutationCountsPerSite = mutationStore.getMutationCountsPerSite();
@@ -215,16 +210,6 @@ public class EmatLikelihood extends TreeLikelihood {
 				Q[i][j] = sum;
 			}
 		}
-//		
-//		for (int x = 0; x < Q.length; x++) {
-//			for (int y = 0; y < Q[x].length; y++) {
-//				System.out.print(Q[x][y] + " ");
-//			}
-//			System.out.println();
-//		}
-//		
-//		substModel.getEigenDecomposition(null);  // refresh rateMatrix if dirty
-//		double[][] test = ((GeneralSubstitutionModel) substModel).getRateMatrix();
 		
 		// exit rate for state s = total rate of leaving s = -Q[s][s]
 		double[] exitRate = new double[4];
@@ -245,25 +230,6 @@ public class EmatLikelihood extends TreeLikelihood {
 		}
 		return logP;
 	}
-		
-//		// get per site rate
-//		byte[] currentState = new byte[nSites];
-//		int[] stateCounts = new int[4];
-//		for (int site = 0; site < nSites; site++) {
-//			byte s = mutationStore.getRootState(site); // get state at root
-//			currentState[site] = s;
-//			stateCounts[s]++;
-//		}
-//		
-//		double[] logPHolder = {0.0};
-//		for (Node child : root.getChildren()) {
-//			if (!(child, currentState, stateCounts, mutationStore, Q, exitRate, logPHolder)) {
-//				return Double.NEGATIVE_INFINITY;
-//			}
-//		}
-//		
-//		return logPHolder[0];
-//	}
 	
 	// walks through one branch into children, updates currentState / stateCounts
 	// siblings see the entering state
@@ -277,16 +243,12 @@ public class EmatLikelihood extends TreeLikelihood {
 		
 		int nMutationsOnBranch = mutationStore.getMutationCount(nodeId);
 
-		// TODO: testing this -- Jacobian correction for storing mutation times as fractions of
-		// branch length (tau in [0,1]) rather than absolute time. This method converts tau to
-		// absolute time via tau*branchTime before computing the waiting-time density, which is a
-		// density with respect to dt -- but tau, not t, is the coordinate actually stored in
-		// MutationStore and proposed by mutation-time operators, so the density needs to be
-		// expressed with respect to d(tau) instead: t = tau*branchTime => dt/d(tau) = branchTime,
-		// so each mutation on this branch contributes one factor of branchTime to the Jacobian.
-		// Without this term, EmatLikelihood's density is monotonically decreasing in branch
-		// length regardless of mutation count, giving branch-length-changing tree operators no
-		// upward pull to counteract branch-length shrinkage.
+		// Jacobian correction because mutation times are stored as fractions of branch length [0,1] rather than absolute time
+		// m = relative mutation time, t = absolute mutation time, l = branch length
+		// t = m * l
+		// dt_i / dm_i = l
+		// full Jacobian accounts for all mutations = l^n
+		
 		if (nMutationsOnBranch > 0) {
 			logPHolder[0] += nMutationsOnBranch * Math.log(branchTime);
 		}
@@ -353,7 +315,7 @@ public class EmatLikelihood extends TreeLikelihood {
 			  // logP += -1.0 * lambda * delta * nSites + nMutations * Math.log(rate x-->y state);
 			     logPHolder[0] += -exitRate[state] * delta + Math.log(q_ij);
 			     stateCounts[state]--;
-			     stateCounts[toState]++; // TODO: not sure when these should be incremented / decremented
+			     stateCounts[toState]++;
 			
 			     state = toState;
 			     lastTime = mutationTime;
@@ -419,7 +381,7 @@ public class EmatLikelihood extends TreeLikelihood {
 			byte s = mutationStore.getRootState(site);
 			currentState[site] = s;
 			stateCounts[s]++;
-			logPHolder[0] += Math.log(freq[s]); // TODO: check this
+			logPHolder[0] += Math.log(freq[s]);
 		}
 		
 		for (Node child : root.getChildren()) {
@@ -430,59 +392,6 @@ public class EmatLikelihood extends TreeLikelihood {
 		}
 		
 		return logPHolder[0];
-	}
-
-	private double[] computeExitRates(SubstitutionModel substModel) {
-		EigenDecomposition eigen = substModel.getEigenDecomposition(null);
-		
-		// eigenvalues and eigenvectors take base frequencies into account already
-		double[] E = eigen.getEigenValues();  // real parts of eigenvalues
-		double[] V = eigen.getEigenVectors(); // right eigenvectors
-		double[] Vinv = eigen.getInverseEigenVectors(); // left eigenvectors
-		
-		double[] exitRate = new double[4];
-		for (int s = 0; s < 4; s++) {
-			double sum = 0.0;
-			for (int k = 0; k < 4; k++) {
-				sum += V[s * 4 + k] * E[k] * Vinv[k * 4 + s];
-			}
-			exitRate[s] = -1 * sum;
-		}
-		return exitRate;
-	}
-	
-	private boolean checkIfMutationHistoryWorks() {
-		// access the tree
-		final TreeInterface tree = treeInput.get();
-		int nSites = dataInput.get().getSiteCount();
-		
-		// walk through tip nodes in tree
-		for (Node tip : tree.getExternalNodes()) {
-			int taxonIndex = dataInput.get().getTaxonIndex(tip.getID());
-			
-			// check every site for this tip
-			for (int site = 0; site < nSites; site++) {
-				// get reconstructed state from MutationStore at the end of the tip's branch
-				byte reconstructedState = mutationStoreInput.get().getStateAtTime(tip.getNr(), site, 1.0);
-				
-				// get observed states from data
-				int patternIndex = dataInput.get().getPatternIndex(site);
-				int[] patternStates = dataInput.get().getPattern(patternIndex);
-				int observedState = patternStates[taxonIndex];
-				
-				// Ignore ambiguous/gap characters if your alignment uses them (> 3 or code for '?')
-	            if (observedState >= 0 && observedState < 4) {
-	                if (reconstructedState != observedState) {
-	                    // Mismatch detected -> P(Data | M) = 0.0
-//	                    System.err.println("checkIfMutationHistoryWorks FAILED: tip=" + tip.getID()
-//	                    + " site=" + site + " observed=" + observedState
-//	                    + " reconstructed=" + reconstructedState);
-	                    return false;
-	                }
-	            }
-			}
-		}
-		return true; // observed states match mutation history
 	}
 	
 
@@ -495,7 +404,6 @@ public class EmatLikelihood extends TreeLikelihood {
 			     
 		// no mutations so log likelihood = log(-\lambda) * tree length * nsites (with state s)
 		// where lambda = exit rate of moving from current state to any other state
-		SubstitutionModel substModel = substModelInput.get();
 		MutationStore mutationStore = mutationStoreInput.get();
 		
 		final TreeInterface tree = treeInput.get();
@@ -563,7 +471,6 @@ public class EmatLikelihood extends TreeLikelihood {
 		// if (!node.isRoot() && (update != Tree.IS_CLEAN || branchTime !=
 		// m_StoredBranchLengths[nodeIndex])) {
 		if (!node.isRoot() && (update != Tree.IS_CLEAN )) {
-			final Node parent = node.getParent();
 			update |= Tree.IS_DIRTY;
 		}
 

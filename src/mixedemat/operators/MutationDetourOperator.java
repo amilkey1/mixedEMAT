@@ -12,7 +12,7 @@ import beast.base.util.Randomizer;
 import beast.base.evolution.tree.Tree;                                                                                                                                                   import beast.base.evolution.tree.TreeInterface;
 import mixedemat.mutations.MutationStore;
 
-// this class will split a singleton mutation (ex. A-->C becomes A-->T T-->C)
+// this class splits a singleton mutation (ex. A-->C becomes A-->T T-->C)
 // also performs the reverse move
 
 @Description("splits a singleton mutation into two mutations through an intermediate state and reverse merge")
@@ -62,14 +62,7 @@ public class MutationDetourOperator extends Operator {
 	
 	// split class 1 singleton mutation ex. A --> T becomes A --> I, I --> T
 	// must be on the same branch
-	// TODO: does it have to be on the same branch?
-	//
-	// if the chosen mutation is part of an existing round-trip pair, an ordinary split would
-	// strand its partner (removeMutation clears the partner's pairPartner tag, but nothing can
-	// ever delete that lone leftover mutation afterward -- Class/Branch only ever remove intact
-	// pairs two at a time). Instead, resample the pair's intermediate state as one atomic move
-	// (see resamplePairIntermediateState): base->mid->base becomes base->newMid->base, still
-	// exactly two events, still a complete pair the whole time, nothing left over.
+	// resample new intermediate state to keep tip history consistent with mutation history
 	private double proposeSplit(double pSplit) {
 		int stateCount = 4; // TODO: hard coding for now
 		TreeInterface tree = treeInput.get();
@@ -135,28 +128,34 @@ public class MutationDetourOperator extends Operator {
 		int chainsAfter = MutationMoveController.findDetourChainCandidates(mutationStore, tree).size();
 		
 		double branchLength = tree.getNode(nodeId).getLength();
-		// q(split) = p(split) * 1 / n eligible mutations * 1 / nstates - 2 * 2 / gap length ^ 2
+		
+		// Q(split) = 
+		// prob choosing to split (pSplit)
+		// prob choosing that mutation to split (1 / n split candidates)
+		// prob choosing new state that's different from start and end state (1 / 2)
+		// prob choosing two new times and ordering them (1 / gap len ^2)
+		// gap len must be multiplied by branch len because gap len is relative ~ [0,1]
+		
+		// Q(merge) =
+		// prob choosing to merge (1 - pSplit)
+		// prob choosing 1 new time (1 / gap len)
+		// prob choosing the pair to merge (1 / chains after)
+		// gap len must be multiplied by branch len because gap len is relative ~ [0,1]
+		
 		double logQsplit = Math.log(pSplit) - Math.log(nSplitCandidates) - Math.log(stateCount - 2)
 				+ Math.log(2.0) - Math.log(gapLength * branchLength) - Math.log(gapLength * branchLength);
 		
-		// q(merge) = 1 - p(split) * 1 / nchains after * 1 / gap length
 		double logQMerge = Math.log(1 - pSplit) - Math.log(chainsAfter) - Math.log(gapLength * branchLength);
 		
 		double logHastingsRatio = logQMerge - logQsplit;
 		return logHastingsRatio;
 	}
 
-	// resample a round-trip pair's intermediate state in place: base->mid->base becomes
-	// base->newMid->base, keeping the same times and remaining a complete pairPartner-linked
-	// pair throughout -- this is what proposeSplit does instead of an ordinary split when the
-	// chosen mutation is part of an existing pair, so nothing is ever left unpaired.
-	//
-	// this is its own symmetric move, not part of the split/merge Hastings-ratio accounting
-	// above: newMidState is drawn uniformly from the same (stateCount-2)-sized pool (excluding
-	// both baseState and the current midState) in either direction, and total mutation count at
-	// this site is unchanged (two events in, two events out), so every term that would normally
-	// appear in a Hastings ratio -- site-selection, candidate-pool size, time placement -- is
-	// identical forwards and backwards and cancels exactly. Hastings ratio is therefore 0.
+	// resample round trip pair's intermediate state
+	// ex. A --> C --> A becomes A --> T -> A
+	// keeping same times
+	// only changes the state
+	// proposal is symmetrical in both directions, so hastings ratio = 1
 	private double resamplePairIntermediateState(int nodeId, int index, int partnerIndex) {
 		int stateCount = 4;
 		MutationStore mutationStore = mutationStoreInput.get();
@@ -246,11 +245,22 @@ public class MutationDetourOperator extends Operator {
 
 		int nSplitCandidatesAfter = MutationMoveController.findDetourSplitCandidates(mutationStore, tree).size();
 		double branchLength = tree.getNode(nodeId).getLength();
+		
+		// Q(split) = 
+		// prob choosing to split (pSplit)
+		// prob choosing that mutation to split (1 / n split candidates)
+		// prob choosing new state that's different from start and end state (1 / 2)
+		// prob choosing two new times and ordering them (1 / gap len ^2)
+		// gap len must be multiplied by branch len because gap len is relative ~ [0,1]
+		
+		// Q(merge) =
+		// prob choosing to merge (1 - pSplit)
+		// prob choosing 1 new time (1 / gap len)
+		// prob choosing the pair to merge (1 / n chains)
+		// gap len must be multiplied by branch len because gap len is relative ~ [0,1]
 
-		// q(merge) = 1 - p(split) * 1 / nchains after * 1 / gap length
 		double logQMerge = Math.log(1 - pSplit) - Math.log(chains.size()) - Math.log(gapLength);
 		
-		// q(split) = p(split) * 1 / n eligible mutations * 1 / nstates - 2 * 2 / gap length ^ 2
 		double logQSplit = Math.log(pSplit) - Math.log(nSplitCandidatesAfter) - Math.log(stateCount - 2)
 				+ Math.log(2.0) - Math.log(gapLength * branchLength) - Math.log(gapLength * branchLength);
 

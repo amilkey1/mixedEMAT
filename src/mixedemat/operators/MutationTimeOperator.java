@@ -8,9 +8,7 @@ import beast.base.core.Input.Validate;
 import beast.base.inference.Operator;
 import beast.base.inference.StateNode;
 import beast.base.util.Randomizer;
-import beast.base.evolution.tree.Node;
 import beast.base.evolution.tree.Tree;
-import beast.base.evolution.tree.TreeInterface;
 import beast.base.core.Description;
 import mixedemat.mutations.*;
 
@@ -45,8 +43,6 @@ public class MutationTimeOperator extends Operator {
 		
 		// randomly choose a branch with a mutation
 		MutationStore mutationStore = mutationStoreInput.get();
-		
-//		System.out.println("Before proposal, mutation time is " + mutationStore.getMutationTimes(0,0));
 		
 		int[] mutationCounts = mutationStore.getAllMutationCounts();
 		List<Integer> mutatedBranches = new ArrayList<>();
@@ -106,9 +102,10 @@ public class MutationTimeOperator extends Operator {
 		mutationStore.startEditing(this); // save previous state in case proposal is rejected
 		mutationStore.setNewTime(nodeNumber, mutationIndex, newTime);
 
-		assert (logHastingsRatio == 0.0);
 		
-//		System.out.println("after proposal, mutation time is " + mutationStore.getMutationTimes(0,0));
+		assert (logHastingsRatio == 0.0);
+		// hastings ratio is 1.0 because proposal is symmetrical in both directions
+		
 		return logHastingsRatio;
 	}
 	

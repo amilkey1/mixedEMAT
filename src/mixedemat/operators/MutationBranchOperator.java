@@ -99,10 +99,6 @@ public class MutationBranchOperator extends Operator {
 		TreeInterface tree = treeInput.get();
 		MutationStore mutationStore = mutationStoreInput.get();
 		
-		// get a random site within the 2+ class
-//		int[] siteCounts = mutationStore.getMutationCountsPerSite();
-//		List<Integer> highSites = MutationMoveController.sitesInCountRange(siteCounts, 2, Integer.MAX_VALUE);
-		
 		// get random site within 2+ class
 		// based on pair count not raw mutation count because remove mutations can only remove pairs
 		// if there's a singleton mutation, it's not removable so the site shouldn't be eligible
@@ -162,27 +158,28 @@ public class MutationBranchOperator extends Operator {
 
 		double treeLengthWithPairs = MutationMoveController.totalTreeLengthForPairs(eligiblePairsAfter, treeInput.get());
 
+		
+		// log Hastings ratio: log(q(reverse proposal)) - log(q(forward proposal))
+		// reverse proposal is deleting the pair; forward proposal is adding a pair
+		
 		// log (QAdd) accounts for:
-			// prob choosing to add instead of delete
-			// choose a branch for the mutation (weighted by total tree length)
-			// choose that site (1 / nSites)
-			// choose that particular time increment - prob choosing two times uniformly and ordering them is 2 / (time) ^2
-			// choose the toState (1 / (nStates - 1))
-
+		// prob choosing to add instead of delete
+		// choose branch weighted by total tree length = branch len / tree len
+		// choose that site (1 / nHigh)
+		// choose that particular time increment within gap length found - prob choosing two times uniformly and ordering them is 1 / (gap len) ^2
+		// choose the toState (1 / (nStates - 1))
+		// gap length must be multiplied by branch length to get absolute mutation time because gap length ~ [0,1] (relative time)
+	
 		// log (Qdelete) accounts for:
-			// prob choosing to delete instead of add
-			// choose a branch to delete (weighted by total tree length)
-			// choose that site (1 / nSites)
-			// choose that pair (1 / totalPairs)
+		// prob choosing to delete instead of add
+		// choose a branch to delete (weighted by total tree length) = branch len / tree len
+		// choose that pair (1 / n eligible pairs)
 
 		double logQAdd = Math.log(pAdd) - Math.log(totalTreeLength) - Math.log(nHigh) // TODO: check through this - what about gap length?
 				+ Math.log(2.0) - Math.log(gapLength * branchLength) - Math.log(gapLength * branchLength) - Math.log(stateCount - 1);
 		double logQDelete = Math.log(1 - pAdd) - Math.log(treeLengthWithPairs) - Math.log(totalLocalPairsAfter)
 				+ Math.log(branchLength);
 
-
-
-		
         return logQDelete - logQAdd;
 	}
 	
@@ -209,8 +206,6 @@ public class MutationBranchOperator extends Operator {
 		double branchLength = tree.getNode(nodeId).getLength();
 		int site = mutationStore.getSiteIndex(nodeId, firstIndex);
 
-		List<int[]> localPairs = MutationMoveController.findMutationPairsAtSite(mutationStore, nodeId, site);
-
 		double timeFirst = mutationStore.getMutationTimes(nodeId, firstIndex);
 		double timeSecond = mutationStore.getMutationTimes(nodeId, secondIndex);
 		double gapTime = (timeFirst + timeSecond) / 2.0;
@@ -225,16 +220,16 @@ public class MutationBranchOperator extends Operator {
 		
 	// log (QAdd) accounts for:
 		// prob choosing to add instead of delete
-		// choose a branch for the mutation (weighted by total tree length)
-		// choose that site (1 / nSites)
-		// choose that particular time increment - prob choosing two times uniformly and ordering them is 1 / (time) ^2
+		// choose branch weighted by total tree length = branch len / tree len
+		// choose that site (1 / nHigh)
+		// choose that particular time increment within gap length found - prob choosing two times uniformly and ordering them is 1 / (gap len) ^2
 		// choose the toState (1 / (nStates - 1))
+		// gap length must be multiplied by branch length to get absolute mutation time because gap length ~ [0,1] (relative time)
 	
 	// log (Qdelete) accounts for:
 		// prob choosing to delete instead of add
-		// choose a branch to delete (weighted by total tree length)
-		// choose that site (1 / nSites)
-		// choose that pair (1 / totalPairs)
+		// choose a branch to delete (weighted by total tree length) = branch len / tree len
+		// choose that pair (1 / n eligible pairs)
 
 		double treeLengthWithPairs = MutationMoveController.totalTreeLengthForPairs(eligiblePairs, tree);
 

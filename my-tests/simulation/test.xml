@@ -38,12 +38,19 @@
     </data>
     
     <!-- substitution model -->
-    <substModel id="substModel" spec="JukesCantor">
-    	<!-- <kappa id="kappa" spec="parameter.RealParameter" value="2.0"/>
+    <substModel id="substModel" spec="GTR">
+    	<rateAC id="rateAC" spec="parameter.RealParameter" value="1.0" lower="0.0" estimate="true"/>
+    	<rateAG id="rateAG" spec="parameter.RealParameter" value="4.0" lower="0.0" estimate="true"/>
+    	<rateAT id="rateAT" spec="parameter.RealParameter" value="1.0" lower="0.0" estimate="true"/>
+    	<rateCG id="rateCG" spec="parameter.RealParameter" value="1.0" lower="0.0" estimate="true"/>
+    	<rateGT id="rateGT" spec="parameter.RealParameter" value="4.0" lower="0.0" estimate="true"/>
+    	<!-- rateCT fixed at 1.0 as the reference rate: GTR's 6 exchangeabilities are only
+    	     identifiable up to a common scale factor, so one must be fixed -->
+    	<rateCT id="rateCT" spec="parameter.RealParameter" value="1.0" estimate="false"/>
     	<frequencies id="freqs" spec="Frequencies">
     		<frequencies id="freqParameter" spec="parameter.RealParameter"
     		value="0.25 0.25 0.25 0.25" dimension="4" lower="0.0" upper="1.0" estimate="true"/>
-    	</frequencies> -->
+    	</frequencies>
     </substModel>
     
 	<!-- Site Model -->
@@ -111,13 +118,17 @@
 		</log>
 
     <!-- MCMC settings -->
-    <run id="mcmc" spec="MCMC" chainLength="1000000">
+    <run id="mcmc" spec="MCMC" chainLength="10000000">
     
     	<state id="state" storeEvery="1000">
     		<stateNode idref="tree"/>
-    		<!-- <stateNode idref="kappa"/> -->
 			<stateNode id="clockRate" spec="parameter.RealParameter" value="1.0"/>
-    		<!-- <stateNode idref="freqParameter"/> -->
+    		<stateNode idref="rateAC"/>
+    		<stateNode idref="rateAG"/>
+    		<stateNode idref="rateAT"/>
+    		<stateNode idref="rateCG"/>
+    		<stateNode idref="rateGT"/>
+    		<stateNode idref="freqParameter"/>
             
             <!-- call MutationStore -->
             <stateNode id="mutationStore"
@@ -139,6 +150,28 @@
 				<distr spec="beast.base.inference.distribution.LogNormalDistributionModel" M="0.0" S="1.0"/>
 			</distribution>
 
+			<!-- GTR exchangeability rate priors (BEAUti-standard Gamma(0.05, 10)) -->
+			<distribution id="rateACPrior" spec="beast.base.inference.distribution.Prior" x="@rateAC">
+				<distr spec="beast.base.inference.distribution.Gamma" alpha="0.05" beta="10.0"/>
+			</distribution>
+			<distribution id="rateAGPrior" spec="beast.base.inference.distribution.Prior" x="@rateAG">
+				<distr spec="beast.base.inference.distribution.Gamma" alpha="0.05" beta="10.0"/>
+			</distribution>
+			<distribution id="rateATPrior" spec="beast.base.inference.distribution.Prior" x="@rateAT">
+				<distr spec="beast.base.inference.distribution.Gamma" alpha="0.05" beta="10.0"/>
+			</distribution>
+			<distribution id="rateCGPrior" spec="beast.base.inference.distribution.Prior" x="@rateCG">
+				<distr spec="beast.base.inference.distribution.Gamma" alpha="0.05" beta="10.0"/>
+			</distribution>
+			<distribution id="rateGTPrior" spec="beast.base.inference.distribution.Prior" x="@rateGT">
+				<distr spec="beast.base.inference.distribution.Gamma" alpha="0.05" beta="10.0"/>
+			</distribution>
+
+			<!-- flat Dirichlet prior over the base frequency simplex -->
+			<distribution id="freqParameterPrior" spec="beast.base.inference.distribution.Prior" x="@freqParameter">
+				<distr spec="beast.base.inference.distribution.Dirichlet" alpha="1.0 1.0 1.0 1.0"/>
+			</distribution>
+
         	<!-- Likelihood -->
         	<distribution id="likelihood" spec="CompoundDistribution">
 				<distribution idref="informativeLikelihood"/>
@@ -157,7 +190,7 @@
               spec="mixedemat.operators.MutationTimeOperator" 
               tree="@tree"
               mutationStore="@mutationStore"
-              weight="0.0"/>
+              weight="1.0"/>
               
 		<operator id="MutationBranchOperator" 
               spec="mixedemat.operators.MutationBranchOperator" 
@@ -192,11 +225,15 @@
         <operator id="Narrow" spec="Exchange" isNarrow="true" tree="@tree" weight="1.0"/>
         <operator id="Wide" spec="Exchange" isNarrow="false" tree="@tree" weight="1.0"/>
         
-        <!-- scale kappa operator -->
-        <!-- <operator id="KappaScaler" spec="ScaleOperator" parameter="@kappa" scaleFactor="0.75" weight="1.0"/> -->
-        
+        <!-- scale GTR exchangeability rate operators -->
+        <operator id="RateACScaler" spec="ScaleOperator" parameter="@rateAC" scaleFactor="0.75" weight="1.0"/>
+        <operator id="RateAGScaler" spec="ScaleOperator" parameter="@rateAG" scaleFactor="0.75" weight="1.0"/>
+        <operator id="RateATScaler" spec="ScaleOperator" parameter="@rateAT" scaleFactor="0.75" weight="1.0"/>
+        <operator id="RateCGScaler" spec="ScaleOperator" parameter="@rateCG" scaleFactor="0.75" weight="1.0"/>
+        <operator id="RateGTScaler" spec="ScaleOperator" parameter="@rateGT" scaleFactor="0.75" weight="1.0"/>
+
 		<!-- state frequency parameter operator -->
-        <!-- <operator id="FrequenciesExchanger" spec="beast.base.inference.operator.DeltaExchangeOperator" parameter="@freqParameter" delta="1.0" weight="1.0"/> -->
+        <operator id="FrequenciesExchanger" spec="beast.base.inference.operator.DeltaExchangeOperator" parameter="@freqParameter" delta="0.01" weight="1.0"/>
 
 		<!-- scale clock rate operator -->
 		<operator id="ClockRateScaler" spec="ScaleOperator" parameter="@clockRate" scaleFactor="0.75" weight="0.0"/>
@@ -208,8 +245,12 @@
             <log idref="uninformativeLikelihood"/>
             <!-- <log idref="constantLikelihood"/> -->
             <log idref="likelihood"/>
-    		<!-- <log idref="kappa"/> -->
-    		<!-- <log idref="freqParameter"/> -->
+    		<log idref="rateAC"/>
+    		<log idref="rateAG"/>
+    		<log idref="rateAT"/>
+    		<log idref="rateCG"/>
+    		<log idref="rateGT"/>
+    		<log idref="freqParameter"/>
     		<log idref="clockRate"/>
     		<log id="treeStats" spec="beast.base.evolution.tree.TreeStatLogger" tree="@tree"/>
     		<log spec="mixedemat.logger.MutationCountLogger" mutationStore="@mutationStore" tree="@tree" mode="total"/>
@@ -227,8 +268,12 @@
             <log idref="uninformativeLikelihood"/>
             <!-- <log idref="constantLikelihood"/> -->
             <log idref="likelihood"/>
-    		<!-- <log idref="kappa"/> -->
-    		<!-- <log idref="freqParameter"/> -->
+    		<log idref="rateAC"/>
+    		<log idref="rateAG"/>
+    		<log idref="rateAT"/>
+    		<log idref="rateCG"/>
+    		<log idref="rateGT"/>
+    		<log idref="freqParameter"/>
     		<log idref="clockRate"/>
     		<log idref="geneticDistance"/>
     		<!-- <log id="treeStats" spec="beast.base.evolution.tree.TreeStatLogger" tree="@tree"/> -->
