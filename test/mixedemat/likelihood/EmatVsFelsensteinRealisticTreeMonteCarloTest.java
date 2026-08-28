@@ -200,7 +200,7 @@ public class EmatVsFelsensteinRealisticTreeMonteCarloTest {
         for (Node child : node.getChildren()) {
             double branchLength = child.getLength();
             double lambda = Math.max(exitRate[enteringState] * branchLength, 1e-9);
-            BranchDraw draw = drawBranchHistory(enteringState, branchLength, lambda, rand);
+            BranchDraw draw = drawBranchHistory(enteringState, lambda, rand);
             draws.put(child.getNr(), draw);
             enteringStates.put(child.getNr(), enteringState);
             logQTotal[0] += draw.logProposalDensity;
@@ -210,7 +210,11 @@ public class EmatVsFelsensteinRealisticTreeMonteCarloTest {
         }
     }
 
-    private BranchDraw drawBranchHistory(byte enteringState, double branchLength, double lambda, Random rand) {
+    // proposal density is with respect to the fractional time coordinate, matching
+    // EmatLikelihood.calculateLogP()'s density since the Jacobian fix in traverse() -- no
+    // branchLength conversion, since fractions[k] is drawn and used directly as the stored
+    // coordinate (see EmatVsFelsensteinMonteCarloTest.drawBranchHistory's doc comment)
+    private BranchDraw drawBranchHistory(byte enteringState, double lambda, Random rand) {
         double[] poissonPmf = new double[MAX_MUTATIONS_PER_BRANCH + 1];
         double poissonCdfAtMax = 0.0;
         for (int n = 0; n <= MAX_MUTATIONS_PER_BRANCH; n++) {
@@ -232,7 +236,7 @@ public class EmatVsFelsensteinRealisticTreeMonteCarloTest {
                 fractions[k] = rand.nextDouble();
             }
             Arrays.sort(fractions);
-            logQ += logFactorial(n) - n * Math.log(branchLength) - n * Math.log(3.0);
+            logQ += logFactorial(n) - n * Math.log(3.0);
 
             byte prev = enteringState;
             for (int k = 0; k < n; k++) {

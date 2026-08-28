@@ -133,8 +133,8 @@ public class EmatVsFelsensteinMonteCarloTest {
             double sumWeightSq = 0.0;
 
             for (int trial = 0; trial < TRIALS_PER_ROOT_STATE; trial++) {
-                BranchDraw draw1 = drawBranchHistory(r, l1, rand, poissonPmf, poissonCdfAtMax);
-                BranchDraw draw2 = drawBranchHistory(r, l2, rand, poissonPmf, poissonCdfAtMax);
+                BranchDraw draw1 = drawBranchHistory(r, rand, poissonPmf, poissonCdfAtMax);
+                BranchDraw draw2 = drawBranchHistory(r, rand, poissonPmf, poissonCdfAtMax);
 
                 applyDraw(mutationStore, t1NodeId, site, r, draw1);
                 applyDraw(mutationStore, t2NodeId, site, r, draw2);
@@ -191,10 +191,15 @@ public class EmatVsFelsensteinMonteCarloTest {
      * (truncated) Poisson(1) proposal, mutation times as sorted uniforms, and a chain of
      * destination states each drawn uniformly from the 3 states other than the current one
      * (mirroring the "no self-transition" convention the rest of the codebase uses). Returns
-     * the log density of exactly this proposal, in absolute-time units matching how
-     * {@code EmatLikelihood.traverse()} interprets mutation times.
+     * the log density of exactly this proposal, with respect to the *fractional* time
+     * coordinate -- matching how {@code EmatLikelihood.calculateLogP()} reports density since
+     * the Jacobian fix in {@code traverse()} (the {@code + n*log(branchTime)} term correcting
+     * for mutation times being stored as a fraction of branch length, not absolute time). No
+     * branchLength conversion here: fractions[k] is drawn and used directly as the stored
+     * coordinate, so the proposal density and the target density are already with respect to
+     * the same measure.
      */
-    private BranchDraw drawBranchHistory(byte rootState, double branchLength, Random rand,
+    private BranchDraw drawBranchHistory(byte rootState, Random rand,
                                           double[] poissonPmf, double poissonCdfAtMax) {
         int n;
         do {
@@ -210,7 +215,7 @@ public class EmatVsFelsensteinMonteCarloTest {
                 fractions[k] = rand.nextDouble();
             }
             Arrays.sort(fractions);
-            logQ += logFactorial(n) - n * Math.log(branchLength) - n * Math.log(3.0);
+            logQ += logFactorial(n) - n * Math.log(3.0);
 
             byte prev = rootState;
             for (int k = 0; k < n; k++) {
