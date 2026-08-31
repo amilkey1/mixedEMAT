@@ -308,57 +308,88 @@ public class EmatLikelihood extends TreeLikelihood {
 			logPHolder[0] += nMutationsOnBranch * Math.log(branchTime);
 		}
 
-		// group this branch's mutations by site, sorted by time
-		Map<Integer, List<Integer>> bySite = new HashMap<>();
-		for (int index = 0; index < nMutationsOnBranch; index++) {
-			int site = mutationStore.getSiteIndex(nodeId, index);
-			bySite.computeIfAbsent(site, k -> new ArrayList<>()).add(index); // look up value, add it if needed, do nothing if there already
-		}
-		for (List<Integer> indices : bySite.values()) {
-			indices.sort(Comparator.comparingDouble(idx -> mutationStore.getMutationTimes(nodeId, idx)));
+		if (nMutationsOnBranch == 0) {
+			// don't need to waste time allocating anything
+			for (int s = 0; s < 4; s++) {
+				logPHolder[0] += -exitRate[s] * branchTime * stateCounts[s];
+			}
+			if (node.isLeaf() && !checkTipConsistency(node, currentState, activeSites)) {
+				return false;
+			}
+			for (Node child : node.getChildren()) {
+				if (!traverse(child, currentState, stateCounts, mutationStore, Q, exitRate, logPHolder, activeSites)) {
+					return false;
+				}
+			}
+			return true;
 		}
 		
-		Map<Integer, Byte> originalState = new HashMap<>();
-		for (int site : bySite.keySet()) {
-			originalState.put(site, currentState[site]);
+		// access branch's mutations by site
+		int[] siteOf = new int[nMutationsOnBranch];
+		double[] timeOf = new double[nMutationsOnBranch];
+		for (int i = 0; i < nMutationsOnBranch; i++) {
+			siteOf[i] = mutationStore.getSiteIndex(nodeId, i);
+			timeOf[i] = mutationStore.getMutationTimes(nodeId, i);
 		}
 		
-		// probability of no mutation
-		// every site on this branch did not mutate
+		// sort them by time
+	    int[] order = new int[nMutationsOnBranch];
+	    for (int i = 0; i < nMutationsOnBranch; i++) order[i] = i;
+	    for (int i = 1; i < nMutationsOnBranch; i++) {
+	        int key = order[i];
+	        int keySite = siteOf[key];
+	        double keyTime = timeOf[key];
+	        int j = i - 1;
+	        while (j >= 0 && (siteOf[order[j]] > keySite
+	                || (siteOf[order[j]] == keySite && timeOf[order[j]] > keyTime))) {
+	            order[j + 1] = order[j];
+	            j--;
+	        }
+	        order[j + 1] = key;
+	    }
+		
+		
+		// track the branch's start state pre-mutations
+		int[] distinctSites = new int[nMutationsOnBranch];
+		byte[] enteringStates = new byte[nMutationsOnBranch];
+		int distinctCount = 0;
+		for (int k = 0; k < nMutationsOnBranch; k++) {
+			if (k == 0 || siteOf[order[k]] != siteOf[order[k-1]]) {
+				int site = siteOf[order[k]];
+				distinctSites[distinctCount] = site;
+				enteringStates[distinctCount] = currentState[site];
+				distinctCount++;
+			}
+		}
+		
 		int[] mutatedCountByState = new int[4];
-		for (int site : bySite.keySet()) {
-			mutatedCountByState[originalState.get(site)]++;
+		for (int d = 0; d < distinctCount; d++) {
+			mutatedCountByState[enteringStates[d]]++;
 		}
-		
-		// logP += -lambda * branchLength * nSites;
-		// take out the mutated sites since they will get accounted for next
 		
 		for (int s = 0; s < 4; s++) {
 			logPHolder[0] += -exitRate[s] * branchTime * (stateCounts[s] - mutatedCountByState[s]);
 		}
 		
-		// next deal with the mutated states
-		for (Map.Entry<Integer, List<Integer>> e : bySite.entrySet()) {
-			int site = e.getKey(); // get the site
-			byte state = originalState.get(site); // get the state at the site
-//			stateCounts[state]--;
-			
+		
+		// next deal with the mutations chronologically
+		int k = 0;
+		while (k < nMutationsOnBranch) {
+			int site = siteOf[order[k]];
+			byte state = currentState[site];
 			double lastTime = 0.0;
-			for (int index : e.getValue()) { // go through all the mutations at the site
-			     double mutationTime = mutationStore.getMutationTimes(nodeId, index) * branchTime;
-//			     byte fromState = mutationStore.getFromState(nodeId, index);
-			     // don't trust fromState depending on what happened in the deletion mutation operator
-			     // look it up explicitly
-			     
-			     byte toState = mutationStore.getToState(nodeId, index);
 			
-			     double delta = mutationTime - lastTime;
-			     if (delta < 0.0) {
-			    	 rejectedOutOfOrderOnBranch++;
-			    	 return false; // means mutation times are out of order on this branch
-			     }
-
-//			     double q_ij = Q[fromState][toState];
+			while (k < nMutationsOnBranch && siteOf[order[k]] == site) {
+				int index = order[k];
+				double mutationTime = timeOf[index] * branchTime;
+				byte toState = mutationStore.getToState(nodeId, index);
+				
+				double delta = mutationTime - lastTime;
+				if (delta < 0.0) {
+					rejectedOutOfOrderOnBranch++;
+					return false;
+				}
+				
 			     double q_ij = Q[state][toState];
 			     if (q_ij <= 0.0) {
 //			    	    System.err.println("visitBranch FAILED: nodeId=" + nodeId + " site=" + site
@@ -366,44 +397,45 @@ public class EmatLikelihood extends TreeLikelihood {
 			             rejectedImpossibleSubstitution++;
 			             return false; // negative infinity
 			     }
-			
-			  // logP += -1.0 * lambda * delta * nSites + nMutations * Math.log(rate x-->y state);
+			     
 			     logPHolder[0] += -exitRate[state] * delta + Math.log(q_ij);
 			     stateCounts[state]--;
 			     stateCounts[toState]++;
 			
 			     state = toState;
 			     lastTime = mutationTime;
+			     k++;
 			}
-				double finalDelta = branchTime - lastTime;
-				if (finalDelta < 0.0) {
-					rejectedBranchTimeOverflow++;
-					return false; // last mutation time is longer than branch length
-				}
-				
-				// account for prob of no event on the remainder of the branch after the mutation (time flows parent --> tip)
-				logPHolder[0] += -exitRate[state] * finalDelta;
-
-				currentState[site] = state;
-			}
-		
-			if (node.isLeaf() && !checkTipConsistency(node, currentState, activeSites)) {
+			
+			double finalDelta = branchTime - lastTime;
+			if (finalDelta < 0.0) {
+				rejectedBranchTimeOverflow++;
 				return false;
 			}
-		
-			for (Node child : node.getChildren()) {
-				if (!traverse(child, currentState, stateCounts, mutationStore, Q, exitRate, logPHolder, activeSites)) {
-				     return false;
-				}
+			logPHolder[0] += -exitRate[state] * finalDelta;
+			currentState[site] = state;
 		}
+		
+		if (node.isLeaf() && !checkTipConsistency(node, currentState, activeSites)) {
+			return false;
+		}
+		
+	    for (Node child : node.getChildren()) {
+	        if (!traverse(child, currentState, stateCounts, mutationStore, Q, exitRate,
+	                logPHolder, activeSites)) {
+	            return false;
+	        }
+	    }
+	    
 		
 		// backtrack: restore currentState/stateCounts so siblings see the correct entering state
-		for (int site : bySite.keySet()) {
-			stateCounts[currentState[site]]--;
-			byte original = originalState.get(site);
-			currentState[site] = original;
-			stateCounts[original]++;
-		}
+	    for (int d = 0; d < distinctCount; d++) {
+	        int site = distinctSites[d];
+	        byte original = enteringStates[d];
+	        stateCounts[currentState[site]]--;
+	        currentState[site] = original;
+	        stateCounts[original]++;
+	    }
 		
 		return true;
 	}
