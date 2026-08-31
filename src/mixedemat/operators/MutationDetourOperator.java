@@ -25,7 +25,7 @@ public class MutationDetourOperator extends Operator {
 			"mutationStore", "store containing the mutation events", Validate.REQUIRED);
 	
 	private boolean lastMoveWasSplit;
-	private boolean debug = true;
+	private boolean debug = false;
 	private int splitAttempts = 0, splitAccepts = 0, mergeAttempts = 0, mergeAccepts = 0;
 
 	@Override
@@ -39,6 +39,8 @@ public class MutationDetourOperator extends Operator {
 		double pSplit = 0.5; // TODO: hard coding for now
 		boolean split = Randomizer.nextDouble() < pSplit;
 
+		mutationStoreInput.get().clearTouchedSites();
+		
 		if (debug) {
 			lastMoveWasSplit = split;
 			if (split) splitAttempts++; else mergeAttempts++;
@@ -85,6 +87,9 @@ public class MutationDetourOperator extends Operator {
 		}
 
 		int site = mutationStore.getSiteIndex(nodeId, index);
+		
+		mutationStore.markTouchedSite(site);
+		
 		byte fromState = mutationStore.getFromState(nodeId, index);
 		byte toState = mutationStore.getToState(nodeId, index);
 		
@@ -222,6 +227,8 @@ public class MutationDetourOperator extends Operator {
 		int secondIndex = chosen[2];
 		
 		int site = mutationStore.getSiteIndex(nodeId, firstIndex);
+		
+		mutationStore.markTouchedSite(site);
 		
 		byte fromState = mutationStore.getFromState(nodeId, firstIndex);
 		byte toState = mutationStore.getToState(nodeId, secondIndex);

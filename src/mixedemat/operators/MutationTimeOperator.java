@@ -37,6 +37,8 @@ public class MutationTimeOperator extends Operator {
 				System.err.println("mutationTime=" + accepts + "/" + attempts);
 			}
 		}
+		
+		mutationStoreInput.get().clearTouchedSites();
 
 		// function shifts mutation's time along its branch
 		double logHastingsRatio = 0.0;
@@ -73,6 +75,8 @@ public class MutationTimeOperator extends Operator {
 		
 		// now we have mutation: node number, mutation time, can get site number and to and from state
 		int siteNumber = mutationStore.getSiteIndex(nodeNumber, mutationIndex);
+		
+		mutationStore.markTouchedSite(siteNumber);
 		
 		// mutation positions are stored as fraction of branch length [0,1]
 		double tMin = 0.0; // mutation times are relative, so minimum is 0.0

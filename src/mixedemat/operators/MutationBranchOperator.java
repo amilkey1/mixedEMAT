@@ -28,7 +28,7 @@ public class MutationBranchOperator extends Operator {
 			"mutationStore", "store containing mutation events", Validate.REQUIRED);
 	
     private boolean lastMoveWasAdd;
-    private boolean debug = true;
+    private boolean debug = false;
     
 	private int addAttempts = 0, addAccepts = 0, deleteAttempts = 0, deleteAccepts = 0;
 	
@@ -40,6 +40,9 @@ public class MutationBranchOperator extends Operator {
 	public double proposal() {
 		TreeInterface tree = treeInput.get();
 		MutationStore mutationStore = mutationStoreInput.get();
+		
+		mutationStoreInput.get().clearTouchedSites();
+		
 		double pAdd = 0.5; // TODO: hard coding for now
 		double totalTreeLength = 0.0;
 		for (int i = 0; i < tree.getNodeCount(); i++) {
@@ -111,6 +114,8 @@ public class MutationBranchOperator extends Operator {
 		
 		int nHigh = highSites.size();
 		int site = highSites.get(Randomizer.nextInt(nHigh));
+		
+		mutationStore.markTouchedSite(site);
 		
 		// choose a non-root branch, weighted by tree length
 		Node selectedNode = MutationMoveController.sampleBranchByLength(tree, totalTreeLength);
@@ -210,6 +215,8 @@ public class MutationBranchOperator extends Operator {
 		int firstIndex = pair[1], secondIndex = pair[2];
 		double branchLength = tree.getNode(nodeId).getLength();
 		int site = mutationStore.getSiteIndex(nodeId, firstIndex);
+		
+		mutationStore.markTouchedSite(site);
 
 		double timeFirst = mutationStore.getMutationTimes(nodeId, firstIndex);
 		double timeSecond = mutationStore.getMutationTimes(nodeId, secondIndex);

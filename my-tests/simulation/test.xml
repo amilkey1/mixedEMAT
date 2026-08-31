@@ -70,7 +70,7 @@
 	</distribution>
 
     <!-- Parsimony Uninformative Alignment -->
-	<distribution id="uninformativeLikelihood" spec="mixedemat.likelihood.EmatLikelihood" tree="@tree" siteModel="@siteModel" substitutionModel="@substModel" mutationStore="@mutationStore">
+	<distribution id="uninformativeLikelihood" spec="mixedemat.likelihood.EmatLikelihood" tree="@tree" siteModel="@siteModel" substitutionModel="@substModel" mutationStore="@mutationStore" cacheMutationLikelihood="true">
 		<data id="uninformativeSites" 
 			spec="mixedemat.alignment.ParsimonyFilteredAlignment" 
 			alignment="@alignment" 
@@ -118,7 +118,7 @@
 		</log>
 
     <!-- MCMC settings -->
-    <run id="mcmc" spec="MCMC" chainLength="10000000">
+    <run id="mcmc" spec="MCMC" chainLength="500000">
     
     	<state id="state" storeEvery="1000">
     		<stateNode idref="tree"/>

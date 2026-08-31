@@ -5,8 +5,10 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Deque;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.io.PrintStream;
 
 import beast.base.core.Description;
@@ -57,6 +59,14 @@ public class MutationStore extends StateNode {
     private long[][] rootFlipId;
     private long[][] storedRootFlipId;
     private long nextRootFlipId = 0;
+    
+    private Integer touchedSite = null;
+    private boolean touchedSiteWasConstant = false;
+    private byte touchedSiteOldRootState = -1;
+    
+    public Integer getTouchedSite() { return touchedSite; }
+    public boolean wasTouchedSiteConstant() { return touchedSiteWasConstant; }
+    public byte getTouchedSiteOldRootState() { return touchedSiteOldRootState; }
 
     // make a mutation object to hold information about a single mutation event
     public record Mutation(int nodeId, int site, byte fromState, byte toState, double time) {}
@@ -764,6 +774,16 @@ public class MutationStore extends StateNode {
 			}
 		}
 		setEverythingDirty(true);
+	}
+	
+	public void clearTouchedSites() {
+		touchedSite = null;
+	}
+	
+	public void markTouchedSite(int site) {
+	    touchedSite = site;
+	    touchedSiteWasConstant = getMutationCountsPerSite()[site] == 0;
+	    touchedSiteOldRootState = rootStates[site];
 	}
 	
 }

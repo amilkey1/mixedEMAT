@@ -14,11 +14,11 @@
 
     <!-- Alignment -->
     <data id="alignment" dataType="nucleotide">
-        <sequence id="seq_Taxon1" taxon="Taxon1" totalcount="4">A</sequence>
-        <sequence id="seq_Taxon2" taxon="Taxon2" totalcount="4">A</sequence>
-        <sequence id="seq_Taxon3" taxon="Taxon3" totalcount="4">C</sequence>
-        <sequence id="seq_Taxon4" taxon="Taxon4" totalcount="4">G</sequence>
-        <sequence id="seq_Taxon5" taxon="Taxon5" totalcount="4">T</sequence>
+        <sequence id="seq_Taxon1" taxon="Taxon1" totalcount="4">AAAC</sequence>
+        <sequence id="seq_Taxon2" taxon="Taxon2" totalcount="4">AAAC</sequence>
+        <sequence id="seq_Taxon3" taxon="Taxon3" totalcount="4">CAAC</sequence>
+        <sequence id="seq_Taxon4" taxon="Taxon4" totalcount="4">GAAC</sequence>
+        <sequence id="seq_Taxon5" taxon="Taxon5" totalcount="4">TAAC</sequence>
 
     </data>
     
@@ -49,7 +49,7 @@
 
 
     <!-- Parsimony Uninformative Alignment -->
-	<distribution id="uninformativeLikelihood" spec="mixedemat.likelihood.EmatLikelihood" tree="@tree" siteModel="@siteModel" substitutionModel="@substModel" mutationStore="@mutationStore">
+	<distribution id="uninformativeLikelihood" spec="mixedemat.likelihood.EmatLikelihood" tree="@tree" siteModel="@siteModel" substitutionModel="@substModel" mutationStore="@mutationStore" cacheMutationLikelihood="true">
 		<data id="uninformativeSites" 
 			spec="mixedemat.alignment.ParsimonyFilteredAlignment" 
 			alignment="@alignment" 

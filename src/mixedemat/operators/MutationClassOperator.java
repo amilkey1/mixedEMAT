@@ -33,7 +33,7 @@ public class MutationClassOperator extends Operator {
 			"mutationStore", "store contianing the mutation events", Validate.REQUIRED);
 
 	private boolean lastMoveWasUp;
-	private boolean debug = true;
+	private boolean debug = false;
 	private int upAttempts = 0, upAccepts = 0, downAttempts = 0, downAccepts = 0;
 
 	@Override
@@ -44,6 +44,9 @@ public class MutationClassOperator extends Operator {
 	@Override
 	public double proposal() {
 		double pUp = 0.5; // TODO: hard coding for now
+		
+		mutationStoreInput.get().clearTouchedSites();
+		
 		// pUp is prob of moving up a class
 		boolean up = Randomizer.nextDouble() < pUp;
 
@@ -83,6 +86,8 @@ public class MutationClassOperator extends Operator {
 		
 		int nLow = lowSites.size();
 		int site = lowSites.get(Randomizer.nextInt(nLow));
+		
+		mutationStore.markTouchedSite(site);
 		
 		double totalTreeLength = MutationMoveController.totalTreeLength(tree);
 		Node selectedNode = MutationMoveController.sampleBranchByLength(tree, totalTreeLength);
@@ -156,6 +161,8 @@ public class MutationClassOperator extends Operator {
 		int firstIndex = pair[1], secondIndex = pair[2];
 		double branchLength = tree.getNode(nodeId).getLength();
 		int site = mutationStore.getSiteIndex(nodeId, firstIndex);
+		
+		mutationStore.markTouchedSite(site);
 
 		int localBoundaryBeforeCount = 0;
 		for (int[] p : boundaryPairs) {

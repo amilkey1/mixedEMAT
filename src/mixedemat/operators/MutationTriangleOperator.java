@@ -29,7 +29,7 @@ public class MutationTriangleOperator extends Operator {
      public final Input<MutationStore> mutationStoreInput = new Input<>("mutationStore", "store containing mutation events", Validate.REQUIRED);
 
 	private boolean lastMoveWasUp;
-	private boolean debug = true;
+	private boolean debug = false;
 	private int upAttempts = 0, upAccepts = 0, downAttempts = 0, downAccepts = 0;
 
 	@Override
@@ -42,6 +42,8 @@ public class MutationTriangleOperator extends Operator {
 		double pUp = 0.5; // TODO: hard coding for now
 		// pUp is prob of proposing push mutation up move
 		boolean up = Randomizer.nextDouble() < pUp;
+		
+		mutationStoreInput.get().clearTouchedSites();
 
 		if (debug) {
 			lastMoveWasUp = up;
@@ -94,6 +96,9 @@ public class MutationTriangleOperator extends Operator {
 	        int sisterFirst = getFirstMutationIndex(mutationStore, sisterNodeId);
 	        
 	        int site = mutationStore.getSiteIndex(tipNodeId, tipFirst);
+	        
+	        mutationStore.markTouchedSite(site);
+	        
 	        byte fromState = mutationStore.getFromState(tipNodeId, tipFirst);
 	        byte toState = mutationStore.getToState(tipNodeId, tipFirst);
 	        
@@ -173,6 +178,9 @@ public class MutationTriangleOperator extends Operator {
 		
 		int lastIndex = getLastMutationIndex(mutationStore, parentNodeId);
 		int site = mutationStore.getSiteIndex(parentNodeId, lastIndex);
+		
+		mutationStore.markTouchedSite(site);
+		
 		byte fromState = mutationStore.getFromState(parentNodeId, lastIndex);
 		byte toState = mutationStore.getToState(parentNodeId, lastIndex);
 		

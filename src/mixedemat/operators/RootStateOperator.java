@@ -29,7 +29,7 @@ public class RootStateOperator extends Operator {
             "mutationStore", "store containing the mutation events", Validate.REQUIRED);
     
 	private boolean lastMoveWasUp;
-	private boolean debug = true;
+	private boolean debug = false;
 	private int upAttempts = 0, upAccepts = 0, downAttempts = 0, downAccepts = 0;
 
 	@Override
@@ -45,6 +45,8 @@ public class RootStateOperator extends Operator {
 		// pDown is prob of removing
 		
 		boolean up = Randomizer.nextDouble() < pUp;
+		
+		mutationStoreInput.get().clearTouchedSites();
 
 		if (debug) {
 			lastMoveWasUp = up;
@@ -87,6 +89,8 @@ public class RootStateOperator extends Operator {
 
 		int nEligible = eligibleSites.size();
 		int site = eligibleSites.get(Randomizer.nextInt(nEligible));
+		
+		mutationStore.markTouchedSite(site);
 
 		byte oldRoot = mutationStore.getRootState(site);
 		int draw = Randomizer.nextInt(stateCount - 1);
@@ -164,6 +168,8 @@ public class RootStateOperator extends Operator {
         int indexA = chosen[2];
         int nodeIdB = chosen[3];
         int indexB = chosen[4];
+        
+        mutationStore.markTouchedSite(site);
 
         byte restoredRoot = mutationStore.getToState(nodeIdA, indexA); // shared toState of both compensating mutations
 

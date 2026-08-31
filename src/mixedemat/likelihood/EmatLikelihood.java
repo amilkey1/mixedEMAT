@@ -33,21 +33,43 @@ public class EmatLikelihood extends TreeLikelihood {
 			"if true, no mutations, and likelihood can be calculated from branch lengths only",
 			false);
 	
+	public final Input<Boolean> cacheMutationLikelihoodInput = new Input<>(
+	        "cacheMutationLikelihood",
+	        "if true, reuse per-site cached contributions ",
+	        false);
+
+	
 	private int[] taxonIndexByNodeNr; // map tip taxon indices to node number
 	private int[][] observedStateByTaxon; // [taxonIndex][site] -> observed state, or -1/ambiguous
 
 	protected ConstantLikelihoodCore constantCore; // core to compute the time spent as gaps or N
 
-	// TEMPORARY diagnostic: breaks down which check inside traverse()/checkTipConsistency() is
-	// responsible for forcing logP = -Infinity, to find out whether tree topology/branch-length
-	// operators (which don't know about MutationStore) are the dominant cause of non-convergence
-	private boolean debug = true;
+	// TODO: temporary debugging code
+	private boolean debug = false;
 	private long totalCalls = 0;
 	private long rejectedBranchTimeOverflow = 0; // finalDelta < 0.0: branch shrank below an existing mutation's time
 	private long rejectedOutOfOrderOnBranch = 0; // delta < 0.0: mutation times out of order on a branch
 	private long rejectedImpossibleSubstitution = 0; // q_ij <= 0.0
 	private long rejectedTipMismatch = 0; // checkTipConsistency() failed
 	
+	private double cachedConstantLogP;
+	private double storedCachedConstantLogP;
+
+	// a non-mutation move can never break 0 mutation site tip consistency
+	// don't need to check tip consistency for these cases (this saves time)
+	private boolean constantSiteConsistencyVerified;
+	private boolean storedConstantSiteConsistencyVerified;
+	
+	// a non-mutation move can never move sites between active and constant
+	// don't need to make a new list of constant and active sites for these cases to save time
+	private List<Integer> cachedZeroMutationSites;
+	private List<Integer> cachedActiveSites;
+	private boolean siteClassificationValid;
+
+	private List<Integer> storedCachedZeroMutationSites;
+	private List<Integer> storedCachedActiveSites;
+	private boolean storedSiteClassificationValid;
+
 
 	@Override
     public void initAndValidate() {
@@ -64,7 +86,6 @@ public class EmatLikelihood extends TreeLikelihood {
         for (Node tip : tree.getExternalNodes()) {
         	taxonIndexByNodeNr[tip.getNr()] = dataInput.get().getTaxonIndex(tip.getID());
         }
-        
         
         Alignment data = dataInput.get();
         int nTaxa = data.getTaxonCount();
@@ -149,49 +170,17 @@ public class EmatLikelihood extends TreeLikelihood {
 	
 	@Override
     public double calculateLogP() {
+		SubstitutionModel substModel = substModelInput.get();
+		
         // If alignment has 0 sites, return 0.0
         if (dataInput.get() == null || 
             dataInput.get().getPatternCount() == 0 || 
             dataInput.get().getPatternWeight(0) == 0) {
             return logP;
         }
-
-        // otherwise, calculate EMAT likelihood
-        // separate calculations for constant sites (no mutations)
-//        logP = constantSitesInput.get() ? computeConstantLogP() : computeEMATLogP();
-        logP = computeEMATLogP();
-        return logP;
-    }
-	
-	private double computeEMATLogP() {
-		SubstitutionModel substModel = substModelInput.get();
-		MutationStore mutationStore = mutationStoreInput.get();
-
-		totalCalls++;
-		if (debug && totalCalls % 1000 == 0) {
-			System.err.println("EmatLikelihood calls=" + totalCalls
-					+ " branchTimeOverflow=" + rejectedBranchTimeOverflow
-					+ " outOfOrder=" + rejectedOutOfOrderOnBranch
-					+ " impossibleSubst=" + rejectedImpossibleSubstitution
-					+ " tipMismatch=" + rejectedTipMismatch);
-		}
-		
-        int nSites = dataInput.get().getSiteCount();
-        int[] mutationCountsPerSite = mutationStore.getMutationCountsPerSite();
         
-        // figure out which sites have 0 mutations
-        // because this can change as sites move between classes
+        MutationStore mutationStore = mutationStoreInput.get();
         
-        List<Integer> zeroMutationSites = new ArrayList<>();
-        List<Integer> activeSites = new ArrayList<>();
-        for (int site = 0; site < nSites; site++) {
-        	if (mutationCountsPerSite[site] == 0) {
-        		zeroMutationSites.add(site);}
-        	else {
-        		activeSites.add(site);
-        	}
-        }
-		
 		EigenDecomposition eigen = substModel.getEigenDecomposition(null);
 		
 		// eigenvalues and eigenvectors take base frequencies into account already
@@ -217,8 +206,74 @@ public class EmatLikelihood extends TreeLikelihood {
 			exitRate[s] = -Q[s][s];
 		}
 		
-		// fast likelihood for constant sites (constant = currently have 0 mutations)
-		double logP = computeConstantLogP(exitRate, zeroMutationSites, substModel.getFrequencies());
+        if (cacheMutationLikelihoodInput.get() && !super.requiresRecalculation()
+                && mutationStore.somethingIsDirty()) {
+            Integer touched = mutationStore.getTouchedSite();
+            if (touched != null) {
+                logP = computeEMATLogPWithConstantSiteCache(exitRate, Q, touched);
+                return logP;
+            }
+        }
+        
+        logP = 0.0;
+
+        // otherwise, calculate EMAT likelihood across all sites
+        logP = computeEMATLogP(Q, exitRate);
+        return logP;
+    }
+	
+	private double computeEMATLogP(double[][] Q, double[] exitRate) {
+		MutationStore mutationStore = mutationStoreInput.get();
+		SubstitutionModel substModel = substModelInput.get();
+
+		totalCalls++;
+		if (debug && totalCalls % 1000 == 0) {
+			System.err.println("EmatLikelihood calls=" + totalCalls
+					+ " branchTimeOverflow=" + rejectedBranchTimeOverflow
+					+ " outOfOrder=" + rejectedOutOfOrderOnBranch
+					+ " impossibleSubst=" + rejectedImpossibleSubstitution
+					+ " tipMismatch=" + rejectedTipMismatch);
+		}
+		
+        int nSites = dataInput.get().getSiteCount();
+        int[] mutationCountsPerSite = mutationStore.getMutationCountsPerSite();
+        
+        // figure out which sites have 0 mutations
+        // because this can change as sites move between classes
+        // only mutation operators can move a site zero <-> active, so check if reclassification is necessary
+        boolean reuseClassification = cacheMutationLikelihoodInput.get()
+        		&& siteClassificationValid
+        		&& !mutationStore.somethingIsDirty();
+        List<Integer> zeroMutationSites;
+        List<Integer> activeSites;
+        
+        if (reuseClassification) {
+        	zeroMutationSites = cachedZeroMutationSites;
+        	activeSites = cachedActiveSites;
+        }
+        else {
+        	zeroMutationSites = new ArrayList<>();
+        	activeSites = new ArrayList<>();
+        	for (int site = 0; site < nSites; site++) {
+        		if (mutationCountsPerSite[site] == 0) {
+        			zeroMutationSites.add(site);
+        		}
+        		else {
+        			activeSites.add(site);
+        		}
+        	}
+        	cachedZeroMutationSites = zeroMutationSites;
+        	cachedActiveSites = activeSites;
+        	siteClassificationValid = true;
+        }
+		
+		// fast likelihood for constant sites (constant = currently have 0 mutations).
+		// only mutation operators can break tip consistency, so constantSiteConsistencyVerified can skip that check
+		boolean skipConsistencyCheck = cacheMutationLikelihoodInput.get()
+				&& constantSiteConsistencyVerified
+				&& !mutationStore.somethingIsDirty();
+		double logP = computeConstantLogP(exitRate, zeroMutationSites, substModel.getFrequencies(),
+				skipConsistencyCheck);
 		
 		// slow likelihood for sites with active mutations
 		if (!activeSites.isEmpty()) {
@@ -395,7 +450,8 @@ public class EmatLikelihood extends TreeLikelihood {
 	}
 	
 
-	private double computeConstantLogP(double[] exitRate, List<Integer> nConstantSites, double[] freq) {
+	private double computeConstantLogP(double[] exitRate, List<Integer> nConstantSites, double[] freq,
+			boolean skipConsistencyCheck) {
 		boolean unknowns = false;
 		if (unknowns) {
 			// do tree traversal to update which sites are known on each branch, uses caching to avoid recomputing things
@@ -415,51 +471,86 @@ public class EmatLikelihood extends TreeLikelihood {
 		}
 		
 		if (totalBranchLength <= 0.0) {
-			logP = Double.NEGATIVE_INFINITY;
-			return logP;
+			return Double.NEGATIVE_INFINITY;
 		}
 
 		int[] countAtState = new int[4];
 		byte[] currentState = new byte[dataInput.get().getSiteCount()];
 		for (int site : nConstantSites) {
 			byte rootState = mutationStore.getRootState(site);
+			
 			countAtState[rootState]++;
 			currentState[site] = rootState;
+			
 		}
 
-		// a zero-mutation history is only valid if every tip's observed state actually matches
-		// the (unchanging) root state -- traverse()/checkTipConsistency() enforces this for sites
-		// with active mutations, but that check never runs for the zero-mutation path
-		for (Node tip : tree.getExternalNodes()) {
-			if (!checkTipConsistency(tip, currentState, nConstantSites)) {
-				logP = Double.NEGATIVE_INFINITY;
-				return logP;
+		// need to check if tips' observed states match root state
+		// if skipConsistencyCheck = true, constant sites are known to be valid
+		// non-mutation operators can't break tip consistency
+		if (!skipConsistencyCheck) {
+			for (Node tip : tree.getExternalNodes()) {
+				if (!checkTipConsistency(tip, currentState, nConstantSites)) {
+					return Double.NEGATIVE_INFINITY;
+				}
 			}
+			constantSiteConsistencyVerified = true;
 		}
-		
-		logP = 0.0;
+
 		for (int s = 0; s < 4; s++) {
 			logP += -exitRate[s] * totalBranchLength * countAtState[s];
 			logP += Math.log(freq[s]) * countAtState[s];
-			
-		}
+		}	
 		
-//		// count how many sites are constant at each state
-//		int[] siteCountByState = new int[4];
-//		int nPatterns = dataInput.get().getPatternCount();
-//		for (int pattern = 0; pattern < nPatterns; pattern++) {
-//			int[] patternStates = dataInput.get().getPattern(pattern);
-//			int state = -1;
-//			for (int s : patternStates) {
-//				if (s >= 0 && s <  4) {state =s; break;}
-//			}
-//			if (state == -1) continue; // all gaps = no information
-//			siteCountByState[state] += dataInput.get().getPatternWeight(pattern);
-//		}
-//		
+		cachedConstantLogP = logP;
 		return logP;
 	}
 	
+	private double incrementalRecompute(Set<Integer> touched) {
+		SubstitutionModel substModel = substModelInput.get();
+		MutationStore mutationStore = mutationStoreInput.get();
+		
+		EigenDecomposition eigen = substModel.getEigenDecomposition(null);
+		
+		// eigenvalues and eigenvectors take base frequencies into account already
+		double[] E = eigen.getEigenValues();  // real parts of eigenvalues
+		double[] V = eigen.getEigenVectors(); // right eigenvectors
+		double[] Vinv = eigen.getInverseEigenVectors(); // left eigenvectors
+		
+		// calculate Q_ij = sum_k (V_ik & E_k * Vinv_kj)
+		double[][] Q = new double[4][4];
+		for (int i = 0; i < 4; i++) {
+			for (int j = 0; j < 4; j++) {
+				double sum = 0.0;
+				for (int k = 0; k < 4; k++) {
+					sum += V[i * 4 + k] * E[k] * Vinv[k * 4 + j];
+				}
+				Q[i][j] = sum;
+			}
+		}
+		
+		double[] exitRate = new double[4];
+		for (int s = 0; s < 4; s++) {
+			exitRate[s] = -Q[s][s];
+		}
+		
+		double[] freq = substModel.getFrequencies();
+		int[] mutationCountsPerSite = mutationStore.getMutationCountsPerSite();
+		
+		double total = logP;
+		for (int site : touched) {
+			
+			double newSiteLogP = mutationCountsPerSite[site] == 0
+					? computeConstantLogP(exitRate, List.of(site), freq, false)
+							: computeLogPForMutations(Q, exitRate, List.of(site), freq);
+			
+			if (Double.isInfinite(newSiteLogP)) {
+				return Double.NEGATIVE_INFINITY;
+			}
+			total += newSiteLogP;
+		}
+		return total;
+	}
+		
 	
 	protected int traverseUnknown(final Node node) {
 
@@ -502,6 +593,107 @@ public class EmatLikelihood extends TreeLikelihood {
 		return update;
 	}
 	
+	// caches constant sites that didn't get modified in the proposal
+	private double computeEMATLogPWithConstantSiteCache(double[] exitRate, double[][] Q, int touched) {
+	    SubstitutionModel substModel = substModelInput.get();
+	    MutationStore mutationStore = mutationStoreInput.get();
+	    final TreeInterface tree = treeInput.get();
+	    
+		double totalBranchLength = 0.0;
+		for (Node node : tree.getNodesAsArray()) {
+			if (!node.isRoot()) {
+				totalBranchLength += node.getLength()*branchRateModel.getRateForBranch(node);
+			}
+		}
+
+	    double[] freq = substModel.getFrequencies();
+
+	    int nSites = dataInput.get().getSiteCount();
+	    int[] mutationCountsPerSite = mutationStore.getMutationCountsPerSite();
+	    
+	    List<Integer> activeSites;
+	    
+	    if (siteClassificationValid) {
+	    	activeSites = cachedActiveSites;
+	    }
+	    else {
+	    	// shouldn't get here but just in case, initialize active sites one by one
+	    	List<Integer> zeroMutationSitesFallback = new ArrayList<>();
+	    	activeSites = new ArrayList<>();
+	    	
+		    for (int site = 0; site < nSites; site++) {
+		    	if (mutationCountsPerSite[site] == 0) {
+		    		zeroMutationSitesFallback.add(site);
+		    	}
+		    	else {
+		    		activeSites.add(site);
+		    	}
+		    }
+		    
+		    cachedZeroMutationSites = zeroMutationSitesFallback;
+		    cachedActiveSites = activeSites;
+		    siteClassificationValid = true;
+	    }
+
+	    boolean isConstantNow = mutationCountsPerSite[touched] == 0;
+	    boolean wasConstant = mutationStore.wasTouchedSiteConstant();
+
+	    if (wasConstant && !isConstantNow) {
+	        // site left the constant class: subtract its old contribution
+	        byte oldRoot = mutationStore.getTouchedSiteOldRootState();
+			
+	        cachedConstantLogP -= (-exitRate[oldRoot] * totalBranchLength + Math.log(freq[oldRoot]));
+	        
+	        cachedZeroMutationSites = withoutSite(cachedZeroMutationSites, touched);
+	        cachedActiveSites = withSite(cachedActiveSites, touched);
+	        activeSites = cachedActiveSites;
+	    } 
+	    else if (!wasConstant && isConstantNow) {
+	    	// site entered the constant class
+	    	// add its contribution but first verify its consistency (don't trust the operator got this right)
+	        byte newRoot = mutationStore.getRootState(touched);
+	        byte[] currentState = new byte[nSites];
+	        currentState[touched] = newRoot;
+	        for (Node tip : treeInput.get().getExternalNodes()) {
+	            if (!checkTipConsistency(tip, currentState, List.of(touched))) {
+	                return Double.NEGATIVE_INFINITY;
+	            }
+	        }
+	        cachedConstantLogP += (-exitRate[newRoot] * totalBranchLength + Math.log(freq[newRoot]));
+	        
+	        cachedZeroMutationSites = withSite(cachedZeroMutationSites, touched);
+	        cachedActiveSites = withoutSite(cachedActiveSites, touched);
+	        activeSites = cachedActiveSites;
+	    }
+	    // else: touched site's class didn't change; cachedConstantLogP untouched; don't need to verify this
+
+	    double total = cachedConstantLogP;
+	    if (!activeSites.isEmpty()) {
+	        double activeLogP = computeLogPForMutations(Q, exitRate, activeSites, freq);
+	        if (Double.isInfinite(activeLogP)) {
+	            return Double.NEGATIVE_INFINITY;
+	        }
+	        total += activeLogP;
+	    }
+	    return total;
+	}
+	
+	private static List<Integer> withoutSite(List<Integer> sites, int site) {
+		List<Integer> copy = new ArrayList<>(sites.size());
+		for (int s : sites) {
+			if (s != site) {
+				copy.add(s);
+			}
+		}
+		return copy;
+	}
+	
+	private static List<Integer> withSite(List<Integer> sites, int site) {
+		List<Integer> copy = new ArrayList<>(sites.size() + 1);
+		copy.addAll(sites);
+		copy.add(site);
+		return copy;
+	}
 	
 	// get the mutation count that's already been assigned
 	private int getBranchMutationCount(Node node) {
@@ -536,5 +728,29 @@ public class EmatLikelihood extends TreeLikelihood {
 		}
 		
 		return false;
+	}
+	
+	@Override
+	public void store() {
+		storedCachedConstantLogP = cachedConstantLogP;
+		storedConstantSiteConsistencyVerified = constantSiteConsistencyVerified;
+		
+		storedCachedZeroMutationSites = cachedZeroMutationSites;
+		storedCachedActiveSites = cachedActiveSites;
+		storedSiteClassificationValid = siteClassificationValid;
+		
+		super.store();
+	}
+
+	@Override
+	public void restore() {
+		cachedConstantLogP = storedCachedConstantLogP;
+		constantSiteConsistencyVerified = storedConstantSiteConsistencyVerified;
+		
+		cachedZeroMutationSites = storedCachedZeroMutationSites;
+		cachedActiveSites = storedCachedActiveSites;
+		siteClassificationValid = storedSiteClassificationValid;
+		
+		super.restore();
 	}
 }
