@@ -1,0 +1,28 @@
+<itsabeastystatewerein version='2.0' sample='500000'>
+<statenode id='tree'>((((4:0.00531725804025822,5:0.00531725804025822)19:0.0028579760546614645,(6:0.0058557123466824205,7:0.0058557123466824205)20:0.0023195217482372644)21:0.0037533433274258617,(((0:0.003948594829402623,1:0.003948594829402623)16:0.0024780131799992146,2:0.006426608009401837)17:7.426976121903059E-5,3:0.006500877770620868)18:0.005427699651724679)29:0.014356521213779807,(((8:0.011860871896795874,9:0.011860871896795874)22:0.003858895409375009,(10:0.008427611721290142,11:0.008427611721290142)23:0.007292155584880741)24:0.0021517926549479358,((12:0.004306377236138499,13:0.004306377236138499)25:0.004369508146571368,(14:0.005562260094270704,15:0.005562260094270704)26:0.0031136252884391624)27:0.009195674578408952)28:0.008413538675006535)30:0.0</statenode>
+<statenode id='clockRate'>clockRate[1 1] (0.0,Infinity): 1.0 </statenode>
+<statenode id='rateAC'>rateAC[1 1] (0.0,Infinity): 0.3423840871688034 </statenode>
+<statenode id='rateAG'>rateAG[1 1] (0.0,Infinity): 0.9366237963289005 </statenode>
+<statenode id='rateAT'>rateAT[1 1] (0.0,Infinity): 0.6444421413558546 </statenode>
+<statenode id='rateCG'>rateCG[1 1] (0.0,Infinity): 0.36450383924611884 </statenode>
+<statenode id='rateGT'>rateGT[1 1] (0.0,Infinity): 1.4765117743762084 </statenode>
+<statenode id='freqParameter'>freqParameter[4 1] (0.0,1.0): 0.09948808580155862 0.3954475814214142 0.2987150517264876 0.20634928105053912 </statenode>
+</itsabeastystatewerein>
+<!--
+{"operators":[
+{"id":"WilsonBalding","p":"NaN","accept":8,"reject":24076,"acceptFC":8,"rejectFC":22829,"rejectIv":5209,"rejectOp":5209},
+{"id":"SubtreeSlide","p":0.01,"accept":0,"reject":0,"acceptFC":0,"rejectFC":0,"rejectIv":0,"rejectOp":0},
+{"id":"Uniform","p":"NaN","accept":29772,"reject":208741,"acceptFC":28170,"rejectFC":197673,"rejectIv":0,"rejectOp":0},
+{"id":"TreeScaler","p":0.7765782358589141,"accept":3089,"reject":20691,"acceptFC":3020,"rejectFC":19510,"rejectIv":0,"rejectOp":0},
+{"id":"TreeRootScaler","p":0.7647172083464957,"accept":3712,"reject":20112,"acceptFC":3643,"rejectFC":18956,"rejectIv":76,"rejectOp":76},
+{"id":"Narrow","p":"NaN","accept":1382,"reject":22535,"acceptFC":1298,"rejectFC":21386,"rejectIv":0,"rejectOp":0},
+{"id":"Wide","p":"NaN","accept":45,"reject":23751,"acceptFC":42,"rejectFC":22547,"rejectIv":12351,"rejectOp":12351},
+{"id":"RateACScaler","p":0.5215410290556629,"accept":6466,"reject":17289,"acceptFC":5775,"rejectFC":16701,"rejectIv":0,"rejectOp":0},
+{"id":"RateAGScaler","p":0.6024360644708472,"accept":6031,"reject":17768,"acceptFC":5529,"rejectFC":17059,"rejectIv":0,"rejectOp":0},
+{"id":"RateATScaler","p":0.5091757579292157,"accept":6561,"reject":17123,"acceptFC":5859,"rejectFC":16577,"rejectIv":0,"rejectOp":0},
+{"id":"RateCGScaler","p":0.6688113136484796,"accept":6029,"reject":17402,"acceptFC":5603,"rejectFC":16579,"rejectIv":0,"rejectOp":0},
+{"id":"RateGTScaler","p":0.6881707124372494,"accept":5146,"reject":18381,"acceptFC":4757,"rejectFC":17479,"rejectIv":0,"rejectOp":0},
+{"id":"FrequenciesExchanger","p":0.03695448272591844,"accept":6869,"reject":17022,"acceptFC":6059,"rejectFC":16585,"rejectIv":0,"rejectOp":0},
+{"id":"ClockRateScaler","p":0.75,"accept":0,"reject":0,"acceptFC":0,"rejectFC":0,"rejectIv":0,"rejectOp":0}
+]}
+-->
