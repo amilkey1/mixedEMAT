@@ -17,14 +17,21 @@ import mixedemat.mutations.MutationStore;
 /**
  * Tests the {@code MutationMoveController} helpers added for {@code RootStateOperator}'s
  * general (any-site) design: {@code findRootFlipUpEligibleSites}/{@code findRootFlipDownEligibleSites},
- * and {@code MutationStore.releaseRootFlipCompensation}, which frees a tagged mutation's
- * cross-branch partner before Detour/Triangle consume one side of a compensating pair.
+ * and {@code MutationStore.releaseRootFlipCompensation}.
  *
  * <p>The key property under test in {@code findRootFlipDownEligibleSitesFindsTaggedPairRegardlessOfTreePosition}
  * is that a compensating pair is found by matching {@code rootFlipId} anywhere in the tree,
  * not by asking which nodes are the root's <em>current</em> children - the fix for the bug where
  * a compensating mutation became permanently unreachable once WilsonBalding/SubtreeSlide moved
  * its branch away from the root.
+ *
+ * <p>Detour and Triangle both exclude root-flip-tagged mutations from their own eligible-move
+ * candidates entirely (see {@code findDetourSplitCandidatesExcludesRootFlipTaggedMutations}
+ * below, and the matching checks in {@code MutationTriangleOperator}) -- confirmed, via a real
+ * MCMC run, that letting them touch one side of a tagged pair permanently strands the other
+ * side (releaseRootFlipCompensation frees both tags, but the root-state change that created the
+ * pair has no other way to be reversed), producing an irreversible, monotonically growing
+ * mutation count.
  */
 public class MutationMoveControllerRootFlipTest {
 
@@ -137,9 +144,12 @@ public class MutationMoveControllerRootFlipTest {
     }
 
     @Test
-    public void findDetourSplitCandidatesIncludesRootFlipTaggedMutations() {
-        // root-flip compensations are eligible for Detour, same as round-trip pairs -- the
-        // exclusion was removed once releaseRootFlipCompensation() made it safe to break them
+    public void findDetourSplitCandidatesExcludesRootFlipTaggedMutations() {
+        // root-flip compensations are NOT eligible for Detour: releaseRootFlipCompensation()
+        // frees BOTH sides of the tag when only one side is touched, but the root-state change
+        // that created the pair (MutationStore.setRootState) has no other path back once that
+        // happens -- unlike a round-trip pair, a root-flip pair carries state outside the two
+        // mutation events themselves, so breaking it silently strands the other side forever
         Alignment data = alignment("A", "A", "A", "A");
         TreeParser tree = tree("((t1:0.1,t2:0.1):0.1,(t3:0.1,t4:0.1):0.1):0.0", data);
         MutationStore store = mutationStore(data, tree);
@@ -150,7 +160,7 @@ public class MutationMoveControllerRootFlipTest {
         long flipId = store.newRootFlipId();
         store.tagRootFlipCompensation(t1, 0, flipId);
 
-        assertTrue(containsNodeIndex(MutationMoveController.findDetourSplitCandidates(store, tree), t1, 0));
+        assertFalse(containsNodeIndex(MutationMoveController.findDetourSplitCandidates(store, tree), t1, 0));
     }
 
     @Test

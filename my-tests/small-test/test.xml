@@ -121,37 +121,37 @@
               spec="mixedemat.operators.MutationTriangleOperator" 
               tree="@tree"
               mutationStore="@mutationStore"
-              weight="0.0"/>
+              weight="1.0"/>
               
 		<operator id="MutationTimeOperator" 
               spec="mixedemat.operators.MutationTimeOperator" 
               tree="@tree"
               mutationStore="@mutationStore"
-              weight="0.0"/>
+              weight="1.0"/>
               
 		<operator id="MutationBranchOperator" 
               spec="mixedemat.operators.MutationBranchOperator" 
               tree="@tree"
               mutationStore="@mutationStore"
-              weight="0.0"/>
+              weight="1.0"/>
               
         <operator id="MutationClassOperator"
       		spec="mixedemat.operators.MutationClassOperator"
       		tree="@tree"
       		mutationStore="@mutationStore"
-      		weight="0.0"/>
+      		weight="1.0"/>
       		
       	<operator id="MutationDetourOperator"
       		spec="mixedemat.operators.MutationDetourOperator"
       		tree="@tree"
       		mutationStore="@mutationStore"
-      		weight="100.0"/>
+      		weight="1.0"/>
       		
 		<operator id="RootStateOperator"
       		spec="mixedemat.operators.RootStateOperator"
       		tree="@tree"
       		mutationStore="@mutationStore"
-      		weight="0.0"/>
+      		weight="1.0"/>
               
         <!-- Standard Tree Operators -->
         <operator id="WilsonBalding" spec="WilsonBalding" tree="@tree" weight="1.0"/>
@@ -162,7 +162,7 @@
 		<!-- scale clock rate operator -->
 		<operator id="ClockRateScaler" spec="ScaleOperator" parameter="@clockRate" scaleFactor="0.75" weight="0.0"/>
         <!-- Screen Output -->
-        <logger id="screenlog" logEvery="1">
+        <logger id="screenlog" logEvery="100">
         	<log idref="posterior"/>
             <!-- <log idref="informativeLikelihood"/> -->
             <log idref="uninformativeLikelihood"/>

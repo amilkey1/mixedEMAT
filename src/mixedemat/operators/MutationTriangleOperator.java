@@ -352,6 +352,12 @@ public class MutationTriangleOperator extends Operator {
 			if (lastIndex < 0) {
 				continue;
 			}
+			// cannot be part of a root flip pair -- pushing it would release both sides of the
+			// tag (releaseRootFlipCompensation) while leaving the untouched sibling stranded,
+			// with no way for RootStateOperator to ever find and reverse that flip again
+			if (mutationStore.getRootFlipId(nodeId, lastIndex) != -1) {
+				continue;
+			}
 			candidates.add(node);
 		}
 		return candidates;
@@ -390,6 +396,13 @@ public class MutationTriangleOperator extends Operator {
 	              if (mutationStore.getSiteIndex(tip.getNr(), tipFirst) != mutationStore.getSiteIndex(sister.getNr(), sisterFirst)
 	                              || mutationStore.getFromState(tip.getNr(), tipFirst) != mutationStore.getFromState(sister.getNr(), sisterFirst)
 	                              || mutationStore.getToState(tip.getNr(), tipFirst) != mutationStore.getToState(sister.getNr(), sisterFirst)) {
+	                      continue;
+	              }
+
+	              // cannot be part of a root flip pair -- see the matching check in
+	              // findEligibleUpMoveCandidates for why breaking one side strands the other
+	              if (mutationStore.getRootFlipId(tip.getNr(), tipFirst) != -1
+	                              || mutationStore.getRootFlipId(sister.getNr(), sisterFirst) != -1) {
 	                      continue;
 	              }
 
