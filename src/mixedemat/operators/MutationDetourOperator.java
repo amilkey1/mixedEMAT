@@ -25,7 +25,7 @@ public class MutationDetourOperator extends Operator {
 			"mutationStore", "store containing the mutation events", Validate.REQUIRED);
 	
 	private boolean lastMoveWasSplit;
-	private boolean debug = false;
+	private boolean debug = true;
 	private int splitAttempts = 0, splitAccepts = 0, mergeAttempts = 0, mergeAccepts = 0;
 
 	@Override

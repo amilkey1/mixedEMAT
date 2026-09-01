@@ -43,9 +43,10 @@ public class EmatLikelihood extends TreeLikelihood {
 	private int[][] observedStateByTaxon; // [taxonIndex][site] -> observed state, or -1/ambiguous
 
 	protected ConstantLikelihoodCore constantCore; // core to compute the time spent as gaps or N
+	protected ConstantLikelihoodCore storedConstantCore; // for use in MCMC
 
 	// TODO: temporary debugging code
-	private boolean debug = false;
+	private boolean debug = true;
 	private long totalCalls = 0;
 	private long rejectedBranchTimeOverflow = 0; // finalDelta < 0.0: branch shrank below an existing mutation's time
 	private long rejectedOutOfOrderOnBranch = 0; // delta < 0.0: mutation times out of order on a branch
@@ -69,6 +70,10 @@ public class EmatLikelihood extends TreeLikelihood {
 	private List<Integer> storedCachedZeroMutationSites;
 	private List<Integer> storedCachedActiveSites;
 	private boolean storedSiteClassificationValid;
+	
+	private int[] unknownPatternIndex;
+	private int nUnknownPatterns;
+	private int[] siteUnknownIndex;
 
 
 	@Override
@@ -101,50 +106,63 @@ public class EmatLikelihood extends TreeLikelihood {
 	
 	protected void initCore() {
 		final int nodeCount = treeInput.get().getNodeCount();
+		final int patternCount = dataInput.get().getPatternCount();
+		final Alignment data = dataInput.get();
 		
 		// TODO: added this line to get code to build / run for now with no N sites
 		  likelihoodCore.initialize(nodeCount, dataInput.get().getPatternCount(),
 		             m_siteModel.getCategoryCount(), true, m_useAmbiguities.get());
 		  
-			int[] stateOfPattern = new int[dataInput.get().getPatternCount()];
+		  // separate sites into never ambiguous and ambiguous somewhere
+		  // if never ambiguous, can calculate likelihood with regular tree length
+		  // if ambiguous, need to track subtrees since unknown sites don't contribute to likelihood
+		  unknownPatternIndex = new int[patternCount];
+		  nUnknownPatterns = 0;
 		  
-		// get the non gap/N state of each pattern
-		for (int i = 0; i < dataInput.get().getPatternCount(); i++) {
-			int code = dataInput.get().getPattern(0, i);
-			if (code >= dataInput.get().getDataType().getStateCount())
-				stateOfPattern[i] = -1;
-			else
-				stateOfPattern[i] = code;
-		}
-		
-		// TODO: added to get code to build for now to run with no N sites
-		constantCore = new ConstantLikelihoodCore();
-		constantCore.initialize(nodeCount, dataInput.get().getPatternCount(), stateOfPattern);
-		for (int i = 0; i < nodeCount; i++) {
-			constantCore.createNodeUnknowns(i);
-		}
-		
-		// TODO make sure this is for the constant sites only
-//		constantCore.initialize(nodeCount, dataInput.get().getPatternCount(), stateOfPattern);
-		setStates(treeInput.get().getRoot(), dataInput.get().getPatternCount());
-		
-		hasDirt = Tree.IS_FILTHY;
-		for (int i = 0; i < treeInput.get().getNodeCount(); i++) {
-            boolean[] isUnknown = new boolean[dataInput.get().getPatternCount()];
-			constantCore.setNodeNodeUnknown(i, isUnknown);
-		}
+		  for (int i = 0; i < patternCount; i++) {
+			  boolean unknownSomewhere = false;
+			  for (int taxon = 0; taxon < data.getTaxonCount(); taxon++) {
+				  int code = data.getPattern(taxon,  i);
+				  if (code >= data.getDataType().getStateCount()) {
+					  unknownSomewhere = true;
+					  break;
+				  }
+			  	}
+			  unknownPatternIndex[i] = unknownSomewhere ? nUnknownPatterns++ : -1;
+		  }
+		  
+		  siteUnknownIndex = new int[data.getSiteCount()];
+		  for (int site = 0; site < data.getSiteCount(); site++) {
+			  siteUnknownIndex[site] = unknownPatternIndex[data.getPatternIndex(site)];
+		  }
+		  
+		  constantCore = new ConstantLikelihoodCore();
+		  constantCore.initialize(nodeCount, nUnknownPatterns);
+		  
+		  for (int i = 0; i < nodeCount; i++) {
+			  constantCore.createNodeUnknowns(i);
+		  }
+		  
+		  setStates(treeInput.get().getRoot(), patternCount);
+		  hasDirt = Tree.IS_FILTHY;
 	}
 	
 	@Override
     protected void setStates(Node node, int patternCount) {
         if (node.isLeaf()) {
+        	boolean[] isUnknown = new boolean[nUnknownPatterns];
             int i;
-            boolean[] isUnknown = new boolean[patternCount];
             int taxonIndex = this.getTaxonIndex(node.getID(), alignment);
+            
             for (i = 0; i < patternCount; i++) {
+            	int compactIndex = unknownPatternIndex[i];
+            	if (compactIndex < 0) {
+            		continue; // pattern has no unknowns, don't handle it here
+            	}
+            	
                 int code = alignment.getPattern(taxonIndex, i);
                 if (code >= alignment.getDataType().getStateCount())
-                	isUnknown[i] = true;
+                	isUnknown[compactIndex] = true;
             }
             constantCore.setLeafNodeUnknown(node.getNr(), isUnknown);
 
@@ -484,7 +502,7 @@ public class EmatLikelihood extends TreeLikelihood {
 
 	private double computeConstantLogP(double[] exitRate, List<Integer> nConstantSites, double[] freq,
 			boolean skipConsistencyCheck) {
-		boolean unknowns = false;
+		boolean unknowns = true;
 		if (unknowns) {
 			// do tree traversal to update which sites are known on each branch, uses caching to avoid recomputing things
 			traverseUnknown(treeInput.get().getRoot());
@@ -505,20 +523,28 @@ public class EmatLikelihood extends TreeLikelihood {
 		if (totalBranchLength <= 0.0) {
 			return Double.NEGATIVE_INFINITY;
 		}
-
+		
+		// split unknown sites off
 		int[] countAtState = new int[4];
+		int[] unknownCountAtState = new int[4];
 		byte[] currentState = new byte[dataInput.get().getSiteCount()];
+		List<Integer> unknownConstantSites = new ArrayList<>();
+		
 		for (int site : nConstantSites) {
 			byte rootState = mutationStore.getRootState(site);
 			
 			countAtState[rootState]++;
 			currentState[site] = rootState;
 			
+			if (siteUnknownIndex[site] >= 0) {
+				unknownConstantSites.add(site);
+				unknownCountAtState[rootState]++;
+			}
 		}
 
 		// need to check if tips' observed states match root state
 		// if skipConsistencyCheck = true, constant sites are known to be valid
-		// non-mutation operators can't break tip consistency
+		// non-mutation operators can't break tip consistency (this was set already)
 		if (!skipConsistencyCheck) {
 			for (Node tip : tree.getExternalNodes()) {
 				if (!checkTipConsistency(tip, currentState, nConstantSites)) {
@@ -527,14 +553,42 @@ public class EmatLikelihood extends TreeLikelihood {
 			}
 			constantSiteConsistencyVerified = true;
 		}
-
+		
+		// sites with no unknowns can just use the total branch length
+		// sites with no unknowns have to remove branch lengths that don't contribute to the likelihood
 		for (int s = 0; s < 4; s++) {
-			logP += -exitRate[s] * totalBranchLength * countAtState[s];
+			int nonUnknownCount = countAtState[s] - unknownCountAtState[s];
+			logP += -exitRate[s] * totalBranchLength * nonUnknownCount;
 			logP += Math.log(freq[s]) * countAtState[s];
-		}	
+		}
+		
+		
+		for (int site : unknownConstantSites) {
+			double branchLengthNoUnknowns = effectiveBranchLength(site, totalBranchLength);
+			logP += -exitRate[currentState[site]] * branchLengthNoUnknowns;
+		}
 		
 		cachedConstantLogP = logP;
 		return logP;
+	}
+	
+	// calculate effective branch length for a site - removing branch lengths for unknowns
+	private double effectiveBranchLength(int site, double totalBranchLength) {
+		int compactIndex = siteUnknownIndex[site];
+		if (compactIndex < 0) {
+			return totalBranchLength;
+		}
+		
+		double length = 0.0;
+		for (Node node : treeInput.get().getNodesAsArray()) {
+			if (node.isRoot()) {
+				continue;
+			}
+			if (!constantCore.isUnknown(node.getNr(), compactIndex)) {
+				length += node.getLength() * branchRateModel.getRateForBranch(node);
+			}
+		}
+		return length;
 	}
 	
 	private double incrementalRecompute(Set<Integer> touched) {
@@ -614,10 +668,7 @@ public class EmatLikelihood extends TreeLikelihood {
 				final int childNum2 = child2.getNr();
 
 				constantCore.setNodePartialsForUpdate(nodeIndex);
-				update |= (update1 | update2);
-				if (update >= Tree.IS_FILTHY) {
-					constantCore.setNodePartialsForUpdate(nodeIndex);
-				}				
+				update |= (update1 | update2);		
 		
 				constantCore.calculatePartials(nodeIndex, childNum1, childNum2);
 			}
@@ -673,8 +724,10 @@ public class EmatLikelihood extends TreeLikelihood {
 	    if (wasConstant && !isConstantNow) {
 	        // site left the constant class: subtract its old contribution
 	        byte oldRoot = mutationStore.getTouchedSiteOldRootState();
+	        
+	        double branchLengthNoUnknowns = effectiveBranchLength(touched, totalBranchLength);
 			
-	        cachedConstantLogP -= (-exitRate[oldRoot] * totalBranchLength + Math.log(freq[oldRoot]));
+	        cachedConstantLogP -= (-exitRate[oldRoot] * branchLengthNoUnknowns + Math.log(freq[oldRoot]));
 	        
 	        cachedZeroMutationSites = withoutSite(cachedZeroMutationSites, touched);
 	        cachedActiveSites = withSite(cachedActiveSites, touched);
@@ -691,7 +744,9 @@ public class EmatLikelihood extends TreeLikelihood {
 	                return Double.NEGATIVE_INFINITY;
 	            }
 	        }
-	        cachedConstantLogP += (-exitRate[newRoot] * totalBranchLength + Math.log(freq[newRoot]));
+
+	        double branchLengthNoUnknowns = effectiveBranchLength(touched, totalBranchLength);
+	        cachedConstantLogP += (-exitRate[newRoot] * branchLengthNoUnknowns + Math.log(freq[newRoot]));
 	        
 	        cachedZeroMutationSites = withSite(cachedZeroMutationSites, touched);
 	        cachedActiveSites = withoutSite(cachedActiveSites, touched);
@@ -771,6 +826,8 @@ public class EmatLikelihood extends TreeLikelihood {
 		storedCachedActiveSites = cachedActiveSites;
 		storedSiteClassificationValid = siteClassificationValid;
 		
+		constantCore.store();
+		
 		super.store();
 	}
 
@@ -782,6 +839,8 @@ public class EmatLikelihood extends TreeLikelihood {
 		cachedZeroMutationSites = storedCachedZeroMutationSites;
 		cachedActiveSites = storedCachedActiveSites;
 		siteClassificationValid = storedSiteClassificationValid;
+		
+		constantCore.restore();
 		
 		super.restore();
 	}

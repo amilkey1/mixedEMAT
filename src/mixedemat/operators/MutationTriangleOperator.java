@@ -29,7 +29,7 @@ public class MutationTriangleOperator extends Operator {
      public final Input<MutationStore> mutationStoreInput = new Input<>("mutationStore", "store containing mutation events", Validate.REQUIRED);
 
 	private boolean lastMoveWasUp;
-	private boolean debug = false;
+	private boolean debug = true;
 	private int upAttempts = 0, upAccepts = 0, downAttempts = 0, downAccepts = 0;
 
 	@Override

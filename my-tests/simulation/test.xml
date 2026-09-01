@@ -70,7 +70,7 @@
 	</distribution>
 
     <!-- Parsimony Uninformative Alignment -->
-	<distribution id="uninformativeLikelihood" spec="mixedemat.likelihood.EmatLikelihood" tree="@tree" siteModel="@siteModel" substitutionModel="@substModel" mutationStore="@mutationStore" cacheMutationLikelihood="true">
+	<distribution id="uninformativeLikelihood" spec="mixedemat.likelihood.EmatLikelihood" tree="@tree" siteModel="@siteModel" substitutionModel="@substModel" mutationStore="@mutationStore" cacheMutationLikelihood="true" implementation="beast.base.evolution.likelihood.TreeLikelihood">
 		<data id="uninformativeSites" 
 			spec="mixedemat.alignment.ParsimonyFilteredAlignment" 
 			alignment="@alignment" 
@@ -81,7 +81,7 @@
 	</distribution>
 	
 	<!-- Constant Site Alignment -->
-	<distribution id="constantLikelihood" spec="mixedemat.likelihood.EmatLikelihood" tree="@tree" siteModel="@siteModel" substitutionModel="@substModel" mutationStore="@mutationStore" constantSites="true">
+	<distribution id="constantLikelihood" spec="mixedemat.likelihood.EmatLikelihood" tree="@tree" siteModel="@siteModel" substitutionModel="@substModel" mutationStore="@mutationStore" constantSites="true" implementation="beast.base.evolution.likelihood.TreeLikelihood">
 		<data id="constantSites" 
 			spec="mixedemat.alignment.ParsimonyFilteredAlignment" 
 			alignment="@alignment" 

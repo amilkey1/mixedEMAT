@@ -14,11 +14,11 @@
 
     <!-- Alignment -->
     <data id="alignment" dataType="nucleotide">
-        <sequence id="seq_Taxon1" taxon="Taxon1" totalcount="4">AAAC</sequence>
-        <sequence id="seq_Taxon2" taxon="Taxon2" totalcount="4">AAAC</sequence>
-        <sequence id="seq_Taxon3" taxon="Taxon3" totalcount="4">CAAC</sequence>
-        <sequence id="seq_Taxon4" taxon="Taxon4" totalcount="4">GAAC</sequence>
-        <sequence id="seq_Taxon5" taxon="Taxon5" totalcount="4">TAAC</sequence>
+        <sequence id="seq_Taxon1" taxon="Taxon1" totalcount="4">AAAAA</sequence>
+        <sequence id="seq_Taxon2" taxon="Taxon2" totalcount="4">AAAAA</sequence>
+        <sequence id="seq_Taxon3" taxon="Taxon3" totalcount="4">CAAAA</sequence>
+        <sequence id="seq_Taxon4" taxon="Taxon4" totalcount="4">GAAA?</sequence>
+        <sequence id="seq_Taxon5" taxon="Taxon5" totalcount="4">TAA?A</sequence>
 
     </data>
     
@@ -39,7 +39,7 @@
     
     <!-- Parsimony Informative Alignment -->
 
-	<distribution id="informativeLikelihood" spec="TreeLikelihood" tree="@tree" siteModel="@siteModel">
+	<distribution id="informativeLikelihood" spec="TreeLikelihood" tree="@tree" siteModel="@siteModel" implementation="beast.base.evolution.likelihood.TreeLikelihood">
 		<data id="informativeSites" 
 			spec="mixedemat.alignment.ParsimonyFilteredAlignment" 
 			alignment="@alignment" 
@@ -49,7 +49,7 @@
 
 
     <!-- Parsimony Uninformative Alignment -->
-	<distribution id="uninformativeLikelihood" spec="mixedemat.likelihood.EmatLikelihood" tree="@tree" siteModel="@siteModel" substitutionModel="@substModel" mutationStore="@mutationStore" cacheMutationLikelihood="true">
+	<distribution id="uninformativeLikelihood" spec="mixedemat.likelihood.EmatLikelihood" tree="@tree" siteModel="@siteModel" substitutionModel="@substModel" mutationStore="@mutationStore" cacheMutationLikelihood="true" implementation="beast.base.evolution.likelihood.TreeLikelihood">
 		<data id="uninformativeSites" 
 			spec="mixedemat.alignment.ParsimonyFilteredAlignment" 
 			alignment="@alignment" 

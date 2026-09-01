@@ -133,7 +133,8 @@ public class EmatLikelihoodTest {
                 "frequencies", frequencies("0.4 0.15 0.3 0.15"));
 
         // t1=A (== root state A, no mutation); t2=C (derived) -> MutationStore auto-adds a
-        // single A->C mutation at the top of t2's branch (time 0).
+        // single A->C mutation, initialized at relative time 1.0 (i.e. at the tip end of
+        // t2's branch, per MutationStore.addMutationToNode).
         Alignment data = alignment("A", "C");
         TreeParser tree = tree(data, "(t1:1.3,t2:0.7):0.0");
 
@@ -161,11 +162,15 @@ public class EmatLikelihoodTest {
         // guard: the test only distinguishes direction if the matrix is asymmetric here
         assertNotEquals(Q[a][c], Q[c][a], 1e-6);
 
-        // root state A; t1 stays A over length 1.3; t2 does A->C at time 0 then sits in C over 0.7.
+        // root state A; t1 stays A over length 1.3; t2 waits in A for its full length 0.7 (the
+        // mutation sits at relative time 1.0, i.e. right at the tip) then does A->C at the end.
+        double[] freq = gtr.getFrequencies();
         double exitA = -Q[a][a];
-        double exitC = -Q[c][c];
-        double expected = -exitA * 1.3                       // t1: no event in state A
-                + Math.log(Q[a][c]) - exitC * 0.7;           // t2: A->C, then no event in C
+        double expected = Math.log(freq[a])                   // root state prior
+                - exitA * 1.3                                 // t1: no event in state A
+                + Math.log(0.7)                                // Jacobian for the mutation's fractional-time storage
+                - exitA * 0.7                                  // t2: waits in A for its full length...
+                + Math.log(Q[a][c]);                          // ...then A->C right at the tip
         assertEquals(expected, likelihood.calculateLogP(), DELTA);
     }
 
@@ -211,15 +216,20 @@ public class EmatLikelihoodTest {
                 "substitutionModel", hky,
                 "constantSites", true);
 
-        // Independent expected value: each site contributes -exitRate[state]*clockRate*length;
-        // no ambiguity, so every site sees the full tree length.
+        // Independent expected value: each site contributes -exitRate[state]*clockRate*length
+        // + log(freq[state]) for its root state prior; no ambiguity, so every site sees the
+        // full tree length.
         double[] exitRate = exitRates(hky);
+        double[] freq = hky.getFrequencies();
         double fullLength = effectiveTreeLength(tree, Collections.emptySet());
         double perSiteExitSum = 0.0;
+        double perSiteFreqLogSum = 0.0;
         for (char base : seq.toCharArray()) {
-            perSiteExitSum += exitRate["ACGT".indexOf(base)];
+            int state = "ACGT".indexOf(base);
+            perSiteExitSum += exitRate[state];
+            perSiteFreqLogSum += Math.log(freq[state]);
         }
-        double expected = -clockRate * fullLength * perSiteExitSum;
+        double expected = -clockRate * fullLength * perSiteExitSum + perSiteFreqLogSum;
 
         assertEquals(expected, likelihood.calculateLogP(), DELTA);
     }
@@ -229,7 +239,7 @@ public class EmatLikelihoodTest {
     /**
      * Builds the whole model, runs {@link EmatLikelihood} in constant-sites mode on a
      * single constant site (base state A), and compares against an independently
-     * computed expected value: {@code -exitRate[A] * effectiveTreeLength}.
+     * computed expected value: {@code -exitRate[A] * effectiveTreeLength + log(freq[A])}.
      */
     private void checkConstantSite(SubstitutionModel model, double clockRate,
                                    String s1, String s2, String s3, String s4,
@@ -259,10 +269,13 @@ public class EmatLikelihoodTest {
         // Independent expected value: the strict clock scales every branch by clockRate,
         // and ambiguous tips and any wholly-ambiguous subtree contribute nothing to the
         // tree length. The constant base state is read from the alignment (first observed,
-        // non-ambiguous state) so each test can use a different nucleotide.
+        // non-ambiguous state) so each test can use a different nucleotide. The root state
+        // prior contributes log(freq[baseState]).
         int baseState = constantState(data);
         double[] exitRate = exitRates(model);
-        double expected = -exitRate[baseState] * clockRate * effectiveTreeLength(tree, ambiguousTips);
+        double[] freq = model.getFrequencies();
+        double expected = -exitRate[baseState] * clockRate * effectiveTreeLength(tree, ambiguousTips)
+                + Math.log(freq[baseState]);
 
         assertEquals(expected, likelihood.calculateLogP(), DELTA);
     }
