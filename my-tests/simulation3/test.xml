@@ -172,6 +172,106 @@
 				<distr spec="beast.base.inference.distribution.Dirichlet" alpha="1.0 1.0 1.0 1.0"/>
 			</distribution>
 
+			<!-- tip-height priors: no calendar dates, just Uniform(0, upper) per tip so the tree
+			     isn't restricted to ultrametric (upper is a generous placeholder, tune to the
+			     model's actual height scale) -->
+			<distribution id="tipHeightPrior_Taxon1" spec="beast.base.evolution.tree.MRCAPrior" tipsonly="true" tree="@tree">
+				<taxonset id="tipHeightTaxonSet_Taxon1" spec="TaxonSet">
+					<taxon id="Taxon1" spec="Taxon"/>
+				</taxonset>
+				<distr spec="beast.base.inference.distribution.Uniform" lower="0.0" upper="1.0"/>
+			</distribution>
+			<distribution id="tipHeightPrior_Taxon2" spec="beast.base.evolution.tree.MRCAPrior" tipsonly="true" tree="@tree">
+				<taxonset id="tipHeightTaxonSet_Taxon2" spec="TaxonSet">
+					<taxon id="Taxon2" spec="Taxon"/>
+				</taxonset>
+				<distr spec="beast.base.inference.distribution.Uniform" lower="0.0" upper="1.0"/>
+			</distribution>
+			<distribution id="tipHeightPrior_Taxon3" spec="beast.base.evolution.tree.MRCAPrior" tipsonly="true" tree="@tree">
+				<taxonset id="tipHeightTaxonSet_Taxon3" spec="TaxonSet">
+					<taxon id="Taxon3" spec="Taxon"/>
+				</taxonset>
+				<distr spec="beast.base.inference.distribution.Uniform" lower="0.0" upper="1.0"/>
+			</distribution>
+			<distribution id="tipHeightPrior_Taxon4" spec="beast.base.evolution.tree.MRCAPrior" tipsonly="true" tree="@tree">
+				<taxonset id="tipHeightTaxonSet_Taxon4" spec="TaxonSet">
+					<taxon id="Taxon4" spec="Taxon"/>
+				</taxonset>
+				<distr spec="beast.base.inference.distribution.Uniform" lower="0.0" upper="1.0"/>
+			</distribution>
+			<distribution id="tipHeightPrior_Taxon5" spec="beast.base.evolution.tree.MRCAPrior" tipsonly="true" tree="@tree">
+				<taxonset id="tipHeightTaxonSet_Taxon5" spec="TaxonSet">
+					<taxon id="Taxon5" spec="Taxon"/>
+				</taxonset>
+				<distr spec="beast.base.inference.distribution.Uniform" lower="0.0" upper="1.0"/>
+			</distribution>
+			<distribution id="tipHeightPrior_Taxon6" spec="beast.base.evolution.tree.MRCAPrior" tipsonly="true" tree="@tree">
+				<taxonset id="tipHeightTaxonSet_Taxon6" spec="TaxonSet">
+					<taxon id="Taxon6" spec="Taxon"/>
+				</taxonset>
+				<distr spec="beast.base.inference.distribution.Uniform" lower="0.0" upper="1.0"/>
+			</distribution>
+			<distribution id="tipHeightPrior_Taxon7" spec="beast.base.evolution.tree.MRCAPrior" tipsonly="true" tree="@tree">
+				<taxonset id="tipHeightTaxonSet_Taxon7" spec="TaxonSet">
+					<taxon id="Taxon7" spec="Taxon"/>
+				</taxonset>
+				<distr spec="beast.base.inference.distribution.Uniform" lower="0.0" upper="1.0"/>
+			</distribution>
+			<distribution id="tipHeightPrior_Taxon8" spec="beast.base.evolution.tree.MRCAPrior" tipsonly="true" tree="@tree">
+				<taxonset id="tipHeightTaxonSet_Taxon8" spec="TaxonSet">
+					<taxon id="Taxon8" spec="Taxon"/>
+				</taxonset>
+				<distr spec="beast.base.inference.distribution.Uniform" lower="0.0" upper="1.0"/>
+			</distribution>
+			<distribution id="tipHeightPrior_Taxon9" spec="beast.base.evolution.tree.MRCAPrior" tipsonly="true" tree="@tree">
+				<taxonset id="tipHeightTaxonSet_Taxon9" spec="TaxonSet">
+					<taxon id="Taxon9" spec="Taxon"/>
+				</taxonset>
+				<distr spec="beast.base.inference.distribution.Uniform" lower="0.0" upper="1.0"/>
+			</distribution>
+			<distribution id="tipHeightPrior_Taxon10" spec="beast.base.evolution.tree.MRCAPrior" tipsonly="true" tree="@tree">
+				<taxonset id="tipHeightTaxonSet_Taxon10" spec="TaxonSet">
+					<taxon id="Taxon10" spec="Taxon"/>
+				</taxonset>
+				<distr spec="beast.base.inference.distribution.Uniform" lower="0.0" upper="1.0"/>
+			</distribution>
+			<distribution id="tipHeightPrior_Taxon11" spec="beast.base.evolution.tree.MRCAPrior" tipsonly="true" tree="@tree">
+				<taxonset id="tipHeightTaxonSet_Taxon11" spec="TaxonSet">
+					<taxon id="Taxon11" spec="Taxon"/>
+				</taxonset>
+				<distr spec="beast.base.inference.distribution.Uniform" lower="0.0" upper="1.0"/>
+			</distribution>
+			<distribution id="tipHeightPrior_Taxon12" spec="beast.base.evolution.tree.MRCAPrior" tipsonly="true" tree="@tree">
+				<taxonset id="tipHeightTaxonSet_Taxon12" spec="TaxonSet">
+					<taxon id="Taxon12" spec="Taxon"/>
+				</taxonset>
+				<distr spec="beast.base.inference.distribution.Uniform" lower="0.0" upper="1.0"/>
+			</distribution>
+			<distribution id="tipHeightPrior_Taxon13" spec="beast.base.evolution.tree.MRCAPrior" tipsonly="true" tree="@tree">
+				<taxonset id="tipHeightTaxonSet_Taxon13" spec="TaxonSet">
+					<taxon id="Taxon13" spec="Taxon"/>
+				</taxonset>
+				<distr spec="beast.base.inference.distribution.Uniform" lower="0.0" upper="1.0"/>
+			</distribution>
+			<distribution id="tipHeightPrior_Taxon14" spec="beast.base.evolution.tree.MRCAPrior" tipsonly="true" tree="@tree">
+				<taxonset id="tipHeightTaxonSet_Taxon14" spec="TaxonSet">
+					<taxon id="Taxon14" spec="Taxon"/>
+				</taxonset>
+				<distr spec="beast.base.inference.distribution.Uniform" lower="0.0" upper="1.0"/>
+			</distribution>
+			<distribution id="tipHeightPrior_Taxon15" spec="beast.base.evolution.tree.MRCAPrior" tipsonly="true" tree="@tree">
+				<taxonset id="tipHeightTaxonSet_Taxon15" spec="TaxonSet">
+					<taxon id="Taxon15" spec="Taxon"/>
+				</taxonset>
+				<distr spec="beast.base.inference.distribution.Uniform" lower="0.0" upper="1.0"/>
+			</distribution>
+			<distribution id="tipHeightPrior_Taxon16" spec="beast.base.evolution.tree.MRCAPrior" tipsonly="true" tree="@tree">
+				<taxonset id="tipHeightTaxonSet_Taxon16" spec="TaxonSet">
+					<taxon id="Taxon16" spec="Taxon"/>
+				</taxonset>
+				<distr spec="beast.base.inference.distribution.Uniform" lower="0.0" upper="1.0"/>
+			</distribution>
+
         	<!-- Likelihood -->
         	<distribution id="likelihood" spec="CompoundDistribution">
 				<distribution idref="informativeLikelihood"/>
@@ -220,6 +320,9 @@
         <operator id="WilsonBalding" spec="WilsonBalding" tree="@tree" weight="1.0"/>
         <operator id="SubtreeSlide" spec="SubtreeSlide" tree="@tree" weight="0.0" size="0.01"/>
         <operator id="Uniform" spec="Uniform" tree="@tree" weight="10.0"/>
+        <!-- no taxonset specified -> proposes a random tip each time; lets the tree explore
+             non-ultrametric configurations instead of keeping every tip fixed at height 0 -->
+        <operator id="TipDatesRandomWalker" spec="TipDatesRandomWalker" tree="@tree" windowSize="0.05" weight="10.0"/>
         <operator id="TreeScaler" spec="ScaleOperator" tree="@tree" scaleFactor="0.5" weight="1.0"/>
         <operator id="TreeRootScaler" spec="ScaleOperator" tree="@tree" scaleFactor="0.5" weight="1.0" rootOnly="true"/>
         <operator id="Narrow" spec="Exchange" isNarrow="true" tree="@tree" weight="1.0"/>

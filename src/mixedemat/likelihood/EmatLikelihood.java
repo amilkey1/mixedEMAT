@@ -11,6 +11,7 @@ import beast.base.evolution.tree.Tree;
 import beast.base.evolution.tree.TreeInterface;
 import beast.base.evolution.substitutionmodel.SubstitutionModel;
 import beast.base.evolution.substitutionmodel.EigenDecomposition;
+import beast.base.inference.CalculationNode;
 import java.util.*;
 
 // new class imports
@@ -46,7 +47,7 @@ public class EmatLikelihood extends TreeLikelihood {
 	protected ConstantLikelihoodCore storedConstantCore; // for use in MCMC
 
 	// TODO: temporary debugging code
-	private boolean debug = true;
+	private boolean debug = false;
 	private long totalCalls = 0;
 	private long rejectedBranchTimeOverflow = 0; // finalDelta < 0.0: branch shrank below an existing mutation's time
 	private long rejectedOutOfOrderOnBranch = 0; // delta < 0.0: mutation times out of order on a branch
@@ -74,6 +75,14 @@ public class EmatLikelihood extends TreeLikelihood {
 	private int[] unknownPatternIndex;
 	private int nUnknownPatterns;
 	private int[] siteUnknownIndex;
+	
+	private double[][] cachedQ;
+	private double[] cachedExitRate;
+	private boolean substModelCacheValid; // initialize to false
+	
+	private double[][] storedCachedQ;
+	private double[] storedCachedExitRate;
+	private boolean storedSubstModelCacheValid;
 
 
 	@Override
@@ -81,6 +90,7 @@ public class EmatLikelihood extends TreeLikelihood {
         super.initAndValidate();
         // super.initAndValidate() leaves branchRateModel unset when it finds a usable
         // Beagle instance and returns early, but EmatLikelihood always needs it directly.
+        beagle = null;
         if (branchRateModel == null) {
             branchRateModel = branchRateModelInput.get() != null ? branchRateModelInput.get() : new StrictClockModel();
         }
@@ -201,28 +211,41 @@ public class EmatLikelihood extends TreeLikelihood {
         
 		EigenDecomposition eigen = substModel.getEigenDecomposition(null);
 		
-		// eigenvalues and eigenvectors take base frequencies into account already
-		double[] E = eigen.getEigenValues();  // real parts of eigenvalues
-		double[] V = eigen.getEigenVectors(); // right eigenvectors
-		double[] Vinv = eigen.getInverseEigenVectors(); // left eigenvectors
-		
 		// calculate Q_ij = sum_k (V_ik & E_k * Vinv_kj)
 		double[][] Q = new double[4][4];
-		for (int i = 0; i < 4; i++) {
-			for (int j = 0; j < 4; j++) {
-				double sum = 0.0;
-				for (int k = 0; k < 4; k++) {
-					sum += V[i * 4 + k] * E[k] * Vinv[k * 4 + j];
+		double[] exitRate = new double[4];
+		
+		if (!substModelCacheValid || ((CalculationNode) substModel).isDirtyCalculation()) {
+			// eigenvalues and eigenvectors take base frequencies into account already
+			double[] E = eigen.getEigenValues();  // real parts of eigenvalues
+			double[] V = eigen.getEigenVectors(); // right eigenvectors
+			double[] Vinv = eigen.getInverseEigenVectors(); // left eigenvectors
+		
+			for (int i = 0; i < 4; i++) {
+				for (int j = 0; j < 4; j++) {
+					double sum = 0.0;
+					for (int k = 0; k < 4; k++) {
+						sum += V[i * 4 + k] * E[k] * Vinv[k * 4 + j];
+					}
+					Q[i][j] = sum;
 				}
-				Q[i][j] = sum;
 			}
+			
+			// exit rate for state s = total rate of leaving s = -Q[s][s]
+			for (int s = 0; s < 4; s++) {
+				exitRate[s] = -Q[s][s];
+			}
+		
+			// save the existing Q matrix
+			cachedQ = Q;
+			cachedExitRate = exitRate;
+			substModelCacheValid = true;
+		}
+		else {
+			Q = cachedQ;
+			exitRate = cachedExitRate;
 		}
 		
-		// exit rate for state s = total rate of leaving s = -Q[s][s]
-		double[] exitRate = new double[4];
-		for (int s = 0; s < 4; s++) {
-			exitRate[s] = -Q[s][s];
-		}
 		
         if (cacheMutationLikelihoodInput.get() && !super.requiresRecalculation()
                 && mutationStore.somethingIsDirty()) {
@@ -563,22 +586,25 @@ public class EmatLikelihood extends TreeLikelihood {
 		}
 		
 		
-		for (int site : unknownConstantSites) {
-			double branchLengthNoUnknowns = effectiveBranchLength(site, totalBranchLength);
-			logP += -exitRate[currentState[site]] * branchLengthNoUnknowns;
+		if (!unknownConstantSites.isEmpty()) {
+			double[] effectiveLengths = effectiveBranchLengths(unknownConstantSites, totalBranchLength);
+			for (int k = 0; k < unknownConstantSites.size(); k++) {
+				int site = unknownConstantSites.get(k);
+				logP += -exitRate[currentState[site]] * effectiveLengths[k];
+			}
 		}
-		
+
 		cachedConstantLogP = logP;
 		return logP;
 	}
-	
-	// calculate effective branch length for a site - removing branch lengths for unknowns
+
+	// calculate effective branch lengths for a single site, removing branch lengths for unknowns
 	private double effectiveBranchLength(int site, double totalBranchLength) {
 		int compactIndex = siteUnknownIndex[site];
 		if (compactIndex < 0) {
 			return totalBranchLength;
 		}
-		
+
 		double length = 0.0;
 		for (Node node : treeInput.get().getNodesAsArray()) {
 			if (node.isRoot()) {
@@ -589,6 +615,34 @@ public class EmatLikelihood extends TreeLikelihood {
 			}
 		}
 		return length;
+	}
+
+	// calculate effectiveBranchLength for multiple unknown sites at once
+	// and return multiple branch lengths
+	private double[] effectiveBranchLengths(List<Integer> sites, double totalBranchLength) {
+		int n = sites.size();
+		double[] lengths = new double[n];
+		int[] compactIndices = new int[n];
+		for (int k = 0; k < n; k++) {
+			compactIndices[k] = siteUnknownIndex[sites.get(k)];
+			if (compactIndices[k] < 0) {
+				lengths[k] = totalBranchLength; // this shouldn't happen because this function shouldn't be called on non unknown sites
+			}
+		}
+
+		for (Node node : treeInput.get().getNodesAsArray()) {
+			if (node.isRoot()) {
+				continue;
+			}
+			double len = node.getLength() * branchRateModel.getRateForBranch(node);
+			int nodeNr = node.getNr();
+			for (int k = 0; k < n; k++) {
+				if (compactIndices[k] >= 0 && !constantCore.isUnknown(nodeNr, compactIndices[k])) {
+					lengths[k] += len;
+				}
+			}
+		}
+		return lengths;
 	}
 	
 	private double incrementalRecompute(Set<Integer> touched) {
@@ -826,6 +880,10 @@ public class EmatLikelihood extends TreeLikelihood {
 		storedCachedActiveSites = cachedActiveSites;
 		storedSiteClassificationValid = siteClassificationValid;
 		
+		storedCachedQ = cachedQ;
+		storedCachedExitRate = cachedExitRate;
+		storedSubstModelCacheValid = substModelCacheValid;
+		
 		constantCore.store();
 		
 		super.store();
@@ -839,6 +897,10 @@ public class EmatLikelihood extends TreeLikelihood {
 		cachedZeroMutationSites = storedCachedZeroMutationSites;
 		cachedActiveSites = storedCachedActiveSites;
 		siteClassificationValid = storedSiteClassificationValid;
+		
+		cachedQ = storedCachedQ;
+		cachedExitRate = storedCachedExitRate;
+		substModelCacheValid = storedSubstModelCacheValid;
 		
 		constantCore.restore();
 		

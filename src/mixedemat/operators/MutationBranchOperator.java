@@ -28,7 +28,7 @@ public class MutationBranchOperator extends Operator {
 			"mutationStore", "store containing mutation events", Validate.REQUIRED);
 	
     private boolean lastMoveWasAdd;
-    private boolean debug = true;
+    private boolean debug = false;
     
 	private int addAttempts = 0, addAccepts = 0, deleteAttempts = 0, deleteAccepts = 0;
 	

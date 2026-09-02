@@ -22,7 +22,7 @@ public class MutationTimeOperator extends Operator {
 	public final Input<MutationStore> mutationStoreInput = new Input<> (
 			"mutationStore", "store containing mutation events", Validate.REQUIRED);
 	
-	private boolean debug = true;
+	private boolean debug = false;
 	private int attempts = 0, accepts = 0;
 
 	@Override
