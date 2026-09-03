@@ -175,6 +175,53 @@ public class EmatLikelihoodTest {
     }
 
     /**
+     * All four tips ambiguous ("N") -- the whole tree is wholly-unobserved for this site, so
+     * {@link #effectiveTreeLength} correctly reduces to 0 (every subtree is pruned, matching
+     * {@link mixedemat.likelihood.ConstantLikelihoodCore#updateNode}'s
+     * {@code unknownParent = unknownChild1 && unknownChild2} propagation all the way to the
+     * root's two children) and the branch-length/exit-rate term vanishes.
+     *
+     * <p>A fully-missing site provides no information at all, so it must contribute
+     * {@code log(1) = 0} to the total log likelihood -- not {@code log(freq[state])} for
+     * whatever arbitrary root state {@code MutationStore}'s majority-vote initializer defaults
+     * to when every taxon is ambiguous (state A, the first-checked tie when all counts are
+     * zero).
+     */
+    @Test
+    public void fullyAmbiguousSiteContributesNothing() {
+        HKY hky = new HKY();
+        hky.initByName("kappa", new RealParameter("2.0"),
+                "frequencies", frequencies("0.4 0.2 0.3 0.1"));
+
+        Alignment data = alignment("N", "N", "N", "N");
+        TreeParser tree = tree(data);
+
+        SiteModel siteModel = new SiteModel();
+        siteModel.initByName("substModel", hky);
+
+        StrictClockModel clock = new StrictClockModel();
+        clock.initByName("clock.rate", new RealParameter("1.0"));
+
+        MutationStore mutationStore = new MutationStore();
+        mutationStore.initByName("tree", tree, "data", data);
+
+        EmatLikelihood likelihood = new EmatLikelihood();
+        likelihood.initByName(
+                "data", data,
+                "tree", tree,
+                "siteModel", siteModel,
+                "branchRateModel", clock,
+                "mutationStore", mutationStore,
+                "substitutionModel", hky,
+                "constantSites", true);
+
+        // confirm the tree-length side really does vanish, independent of the likelihood call
+        assertEquals(0.0, effectiveTreeLength(tree, Set.of("t1", "t2", "t3", "t4")), DELTA);
+
+        assertEquals(0.0, likelihood.calculateLogP(), DELTA);
+    }
+
+    /**
      * Several constant sites with no ambiguity, some sharing the same column pattern so it
      * is stored once with weight &gt; 1. Every taxon has the same sequence {@code "AACGA"},
      * so the columns are {@code AAAA (x3), CCCC, GGGG}: 5 sites but only 3 distinct patterns.

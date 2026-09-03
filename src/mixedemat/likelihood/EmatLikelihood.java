@@ -608,6 +608,11 @@ public class EmatLikelihood extends TreeLikelihood {
 			for (int k = 0; k < unknownConstantSites.size(); k++) {
 				int site = unknownConstantSites.get(k);
 				logP += -exitRate[currentState[site]] * effectiveLengths[k];
+				if (effectiveLengths[k] == 0.0) {
+					// if a site is only unknown, log likelihood should be 0
+					// remove the base state frequency contribution
+					logP -= Math.log(freq[currentState[site]]);
+				}
 			}
 		}
 
