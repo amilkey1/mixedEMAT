@@ -714,6 +714,9 @@ public class MutationStore extends StateNode {
 	        throw new IllegalArgumentException("mutations " + index1 + " and " + index2
 	                + " on node " + nodeId + " were not added together as a pair");
 	    }
+	    releaseRootFlipCompensation(nodeId, index1);
+	    releaseRootFlipCompensation(nodeId, index2);
+	    
 	    int hi = Math.max(index1, index2);
 	    int lo = Math.min(index1, index2);
 	    removeMutation(nodeId, hi);

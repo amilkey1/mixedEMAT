@@ -351,5 +351,43 @@ public class MutationMoveController {
     	}
     	return eligible;
     }
+    
+	// check whether the mutation just placed at (nodeId, newIndex) and pushedFromState --> pushedtoState
+	// and at time newTime
+	// is immediately followed (same site, same branch) by existing mutation that exactly reverses it
+	// so pushedToState --> pushedFromState with nothing else in between
+	// if these conditions are met, tag two mutations with tagAsPair
+	static void tagIfFormsRoundTrip(MutationStore mutationStore, int nodeId, int site,
+			byte pushedFromState, byte pushedToState, double newTime, int newIndex) {
+		int count = mutationStore.getMutationCount(nodeId);
+		int nextIndex = -1;
+		double nextTime = Double.POSITIVE_INFINITY;
+
+		for (int i = 0; i < count; i++) {
+			if (i == newIndex || mutationStore.getSiteIndex(nodeId, i) != site) {
+				continue;
+			}
+			double t = mutationStore.getMutationTimes(nodeId, i);
+			if (t > newTime && t < nextTime) {
+				nextTime = t;
+				nextIndex = i;
+			}
+		}
+
+		if (nextIndex == -1) {
+			return; // nothing existing on this branch at this site to pair with
+		}
+
+		if (mutationStore.getPairPartner(nodeId, nextIndex) != -1) {
+			// already tagged as pair with another mutation
+			// do nothing to avoid overwriting that tag
+			return;
+		}
+
+		if (mutationStore.getFromState(nodeId, nextIndex) == pushedToState
+				&& mutationStore.getToState(nodeId, nextIndex) == pushedFromState) {
+			mutationStore.tagAsPair(nodeId, newIndex, nextIndex);
+		}
+	}
 
 }

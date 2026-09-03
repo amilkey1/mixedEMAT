@@ -115,6 +115,13 @@ public class RootStateOperator extends Operator {
 		mutationStore.setRootState(site, newRoot);
 		mutationStore.addMutationToNode(leftId, site, newRoot, oldRoot, tLeft);
 		mutationStore.addMutationToNode(rightId, site, newRoot, oldRoot, tRight);
+		
+		int leftNewIndex = mutationStore.getMutationCount(leftId) - 1;
+		int rightNewIndex = mutationStore.getMutationCount(rightId) - 1;
+		
+		MutationMoveController.tagIfFormsRoundTrip(mutationStore, leftId, site, newRoot, oldRoot, tLeft, leftNewIndex);
+		MutationMoveController.tagIfFormsRoundTrip(mutationStore, rightId, site, newRoot, oldRoot, tRight, rightNewIndex);
+
 
 		// tag both new mutations so the down-move can find this pair by id later,
 		// regardless of whether these branches are still the root's children by then

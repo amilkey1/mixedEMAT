@@ -212,8 +212,8 @@ public class MutationTriangleOperator extends Operator {
 		// placed, and it exactly reverses it (same site, toState->fromState back to back with
 		// nothing between), that's a self-contained round trip
 		// tag it as a pair so it's independently eligible for other operator's pair removals
-		tagIfFormsRoundTrip(mutationStore, tipNodeId, site, fromState, toState, newTipTime, newTipIndex);
-		tagIfFormsRoundTrip(mutationStore, sisterNodeId, site, fromState, toState, newSisterTime, newSisterIndex);
+		MutationMoveController.tagIfFormsRoundTrip(mutationStore, tipNodeId, site, fromState, toState, newTipTime, newTipIndex);
+		MutationMoveController.tagIfFormsRoundTrip(mutationStore, sisterNodeId, site, fromState, toState, newSisterTime, newSisterIndex);
 
 		// find the eligible candidates after the move
 		// for the hastings ratio
@@ -240,44 +240,6 @@ public class MutationTriangleOperator extends Operator {
 		
 		double logHastingsRatio = qReverse - qForward;
 		return logHastingsRatio;
-	}
-	
-	// check whether the mutation just placed at (nodeId, newIndex) and pushedFromState --> pushedtoState
-	// and at time newTime
-	// is immediately followed (same site, same branch) by existing mutation that exactly reverses it
-	// so pushedToState --> pushedFromState with nothing else in between
-	// if these conditions are met, tag two mutations with tagAsPair
-	private void tagIfFormsRoundTrip(MutationStore mutationStore, int nodeId, int site,
-			byte pushedFromState, byte pushedToState, double newTime, int newIndex) {
-		int count = mutationStore.getMutationCount(nodeId);
-		int nextIndex = -1;
-		double nextTime = Double.POSITIVE_INFINITY;
-
-		for (int i = 0; i < count; i++) {
-			if (i == newIndex || mutationStore.getSiteIndex(nodeId, i) != site) {
-				continue;
-			}
-			double t = mutationStore.getMutationTimes(nodeId, i);
-			if (t > newTime && t < nextTime) {
-				nextTime = t;
-				nextIndex = i;
-			}
-		}
-
-		if (nextIndex == -1) {
-			return; // nothing existing on this branch at this site to pair with
-		}
-
-		if (mutationStore.getPairPartner(nodeId, nextIndex) != -1) {
-			// already tagged as pair with another mutation
-			// do nothing to avoid overwriting that tag
-			return;
-		}
-
-		if (mutationStore.getFromState(nodeId, nextIndex) == pushedToState
-				&& mutationStore.getToState(nodeId, nextIndex) == pushedFromState) {
-			mutationStore.tagAsPair(nodeId, newIndex, nextIndex);
-		}
 	}
 
 	// this function gets the index of the mutation closest to the parent (smallest time = lowest time on branch)
