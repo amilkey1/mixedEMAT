@@ -64,12 +64,12 @@ public class EmatLikelihood extends TreeLikelihood {
 	
 	// a non-mutation move can never move sites between active and constant
 	// don't need to make a new list of constant and active sites for these cases to save time
-	private List<Integer> cachedZeroMutationSites;
-	private List<Integer> cachedActiveSites;
+	private int[] cachedZeroMutationSites;
+	private int[] cachedActiveSites;
 	private boolean siteClassificationValid;
 
-	private List<Integer> storedCachedZeroMutationSites;
-	private List<Integer> storedCachedActiveSites;
+	private int[]storedCachedZeroMutationSites;
+	private int[] storedCachedActiveSites;
 	private boolean storedSiteClassificationValid;
 	
 	private int[] unknownPatternIndex;
@@ -285,24 +285,41 @@ public class EmatLikelihood extends TreeLikelihood {
         boolean reuseClassification = cacheMutationLikelihoodInput.get()
         		&& siteClassificationValid
         		&& !mutationStore.somethingIsDirty();
-        List<Integer> zeroMutationSites;
-        List<Integer> activeSites;
+        int[] zeroMutationSites;
+        int[] activeSites;
         
         if (reuseClassification) {
         	zeroMutationSites = cachedZeroMutationSites;
         	activeSites = cachedActiveSites;
         }
         else {
-        	zeroMutationSites = new ArrayList<>();
-        	activeSites = new ArrayList<>();
+        	int zeroCount = 0;
+        	int activeCount = 0;
+        	
         	for (int site = 0; site < nSites; site++) {
         		if (mutationCountsPerSite[site] == 0) {
-        			zeroMutationSites.add(site);
+        			zeroCount++;
         		}
         		else {
-        			activeSites.add(site);
+        			activeCount++;
         		}
         	}
+        		
+        	zeroMutationSites = new int[zeroCount];
+        	activeSites = new int[activeCount];
+        		
+        	int z_i = 0; // next free slot in zeroMutationSites
+        	int a_i = 0; // next free slot in activeSites
+        		
+        	for (int site = 0; site < nSites; site++) {
+        		if (mutationCountsPerSite[site] == 0) {
+        			zeroMutationSites[z_i++] = site;
+        		}
+        		else {
+        			activeSites[a_i++] = site;
+        		}
+        	}
+
         	cachedZeroMutationSites = zeroMutationSites;
         	cachedActiveSites = activeSites;
         	siteClassificationValid = true;
@@ -317,7 +334,7 @@ public class EmatLikelihood extends TreeLikelihood {
 				skipConsistencyCheck);
 		
 		// slow likelihood for sites with active mutations
-		if (!activeSites.isEmpty()) {
+		if (activeSites.length != 0) {
 			double activeLogP = computeLogPForMutations(Q, exitRate, activeSites, substModel.getFrequencies());
 			if (activeLogP == Double.NEGATIVE_INFINITY) {
 				return Double.NEGATIVE_INFINITY;
@@ -331,7 +348,7 @@ public class EmatLikelihood extends TreeLikelihood {
 	// siblings see the entering state
 	private boolean traverse(Node node, byte[] currentState, int[] stateCounts,
             MutationStore mutationStore, double[][] Q, double[] exitRate,
-		            double[] logPHolder, List<Integer> activeSites) {
+		            double[] logPHolder, int[] activeSites) {
 		int nodeId = node.getNr();
 		
 		double branchRate = branchRateModel.getRateForBranch(node);		
@@ -481,7 +498,7 @@ public class EmatLikelihood extends TreeLikelihood {
 		return true;
 	}
 	
-	private boolean checkTipConsistency(Node tip, byte[] currentState, List<Integer> activeSites) {
+	private boolean checkTipConsistency(Node tip, byte[] currentState, int[] activeSites) {
 	    int[] observedStates = observedStateByTaxon[taxonIndexByNodeNr[tip.getNr()]];
 	    for (int site : activeSites) {
 	    	int observedState = observedStates[site];
@@ -494,7 +511,7 @@ public class EmatLikelihood extends TreeLikelihood {
 	}
 	
 	// this function calculates logP for a site with at least one mutation
-	private double computeLogPForMutations(double[][] Q, double[] exitRate, List<Integer> activeSites, double[] freq) {
+	private double computeLogPForMutations(double[][] Q, double[] exitRate, int[] activeSites, double[] freq) {
 		MutationStore mutationStore = mutationStoreInput.get();
 		final TreeInterface tree = treeInput.get();
 		Node root = tree.getRoot();
@@ -523,7 +540,7 @@ public class EmatLikelihood extends TreeLikelihood {
 	}
 	
 
-	private double computeConstantLogP(double[] exitRate, List<Integer> nConstantSites, double[] freq,
+	private double computeConstantLogP(double[] exitRate, int[] nConstantSites, double[] freq,
 			boolean skipConsistencyCheck) {
 		boolean unknowns = true;
 		if (unknowns) {
@@ -644,52 +661,6 @@ public class EmatLikelihood extends TreeLikelihood {
 		}
 		return lengths;
 	}
-	
-	private double incrementalRecompute(Set<Integer> touched) {
-		SubstitutionModel substModel = substModelInput.get();
-		MutationStore mutationStore = mutationStoreInput.get();
-		
-		EigenDecomposition eigen = substModel.getEigenDecomposition(null);
-		
-		// eigenvalues and eigenvectors take base frequencies into account already
-		double[] E = eigen.getEigenValues();  // real parts of eigenvalues
-		double[] V = eigen.getEigenVectors(); // right eigenvectors
-		double[] Vinv = eigen.getInverseEigenVectors(); // left eigenvectors
-		
-		// calculate Q_ij = sum_k (V_ik & E_k * Vinv_kj)
-		double[][] Q = new double[4][4];
-		for (int i = 0; i < 4; i++) {
-			for (int j = 0; j < 4; j++) {
-				double sum = 0.0;
-				for (int k = 0; k < 4; k++) {
-					sum += V[i * 4 + k] * E[k] * Vinv[k * 4 + j];
-				}
-				Q[i][j] = sum;
-			}
-		}
-		
-		double[] exitRate = new double[4];
-		for (int s = 0; s < 4; s++) {
-			exitRate[s] = -Q[s][s];
-		}
-		
-		double[] freq = substModel.getFrequencies();
-		int[] mutationCountsPerSite = mutationStore.getMutationCountsPerSite();
-		
-		double total = logP;
-		for (int site : touched) {
-			
-			double newSiteLogP = mutationCountsPerSite[site] == 0
-					? computeConstantLogP(exitRate, List.of(site), freq, false)
-							: computeLogPForMutations(Q, exitRate, List.of(site), freq);
-			
-			if (Double.isInfinite(newSiteLogP)) {
-				return Double.NEGATIVE_INFINITY;
-			}
-			total += newSiteLogP;
-		}
-		return total;
-	}
 		
 	
 	protected int traverseUnknown(final Node node) {
@@ -746,33 +717,51 @@ public class EmatLikelihood extends TreeLikelihood {
 	    double[] freq = substModel.getFrequencies();
 
 	    int nSites = dataInput.get().getSiteCount();
-	    int[] mutationCountsPerSite = mutationStore.getMutationCountsPerSite();
 	    
-	    List<Integer> activeSites;
+	    int[] activeSites;
+	    int touchedCount;
 	    
 	    if (siteClassificationValid) {
 	    	activeSites = cachedActiveSites;
+	    	touchedCount = mutationStore.getMutationCountAtSite(touched);
 	    }
 	    else {
+	    	int[] mutationCountsPerSite = mutationStore.getMutationCountsPerSite();
+	    	int zeroCount = 0;
+	    	int activeCount = 0;
+	    	
 	    	// shouldn't get here but just in case, initialize active sites one by one
-	    	List<Integer> zeroMutationSitesFallback = new ArrayList<>();
-	    	activeSites = new ArrayList<>();
 	    	
 		    for (int site = 0; site < nSites; site++) {
 		    	if (mutationCountsPerSite[site] == 0) {
-		    		zeroMutationSitesFallback.add(site);
+		    		zeroCount++;
 		    	}
 		    	else {
-		    		activeSites.add(site);
+		    		activeCount++;
+		    	}
+		    }
+		    	
+		    int[] zeroMutationSitesFallback = new int[zeroCount];
+		    activeSites = new int[activeCount];
+		    int z_i = 0; // next free slot in zeroMutationSites
+		    int a_i = 0; // next free slot in activesites
+		    	
+		    for (int site = 0; site < nSites; site++) {
+		    	if (mutationCountsPerSite[site] == 0) {
+		    		zeroMutationSitesFallback[z_i++] = site;
+		    	}
+		    	else {
+		    		activeSites[a_i++] = site;
 		    	}
 		    }
 		    
 		    cachedZeroMutationSites = zeroMutationSitesFallback;
 		    cachedActiveSites = activeSites;
 		    siteClassificationValid = true;
+		    touchedCount = mutationCountsPerSite[touched];
 	    }
 
-	    boolean isConstantNow = mutationCountsPerSite[touched] == 0;
+	    boolean isConstantNow = touchedCount == 0;
 	    boolean wasConstant = mutationStore.wasTouchedSiteConstant();
 
 	    if (wasConstant && !isConstantNow) {
@@ -794,7 +783,7 @@ public class EmatLikelihood extends TreeLikelihood {
 	        byte[] currentState = new byte[nSites];
 	        currentState[touched] = newRoot;
 	        for (Node tip : treeInput.get().getExternalNodes()) {
-	            if (!checkTipConsistency(tip, currentState, List.of(touched))) {
+	            if (!checkTipConsistency(tip, currentState, new int[] {touched})) {
 	                return Double.NEGATIVE_INFINITY;
 	            }
 	        }
@@ -809,7 +798,7 @@ public class EmatLikelihood extends TreeLikelihood {
 	    // else: touched site's class didn't change; cachedConstantLogP untouched; don't need to verify this
 
 	    double total = cachedConstantLogP;
-	    if (!activeSites.isEmpty()) {
+	    if (activeSites.length != 0) {
 	        double activeLogP = computeLogPForMutations(Q, exitRate, activeSites, freq);
 	        if (Double.isInfinite(activeLogP)) {
 	            return Double.NEGATIVE_INFINITY;
@@ -819,20 +808,20 @@ public class EmatLikelihood extends TreeLikelihood {
 	    return total;
 	}
 	
-	private static List<Integer> withoutSite(List<Integer> sites, int site) {
-		List<Integer> copy = new ArrayList<>(sites.size());
+	private static int[] withoutSite(int[] sites, int site) {
+		int[] copy = new int[sites.length - 1];
+		int i = 0;
 		for (int s : sites) {
 			if (s != site) {
-				copy.add(s);
+				copy[i++] = s;
 			}
 		}
 		return copy;
 	}
 	
-	private static List<Integer> withSite(List<Integer> sites, int site) {
-		List<Integer> copy = new ArrayList<>(sites.size() + 1);
-		copy.addAll(sites);
-		copy.add(site);
+	private static int[] withSite(int[] sites, int site) {
+		int[] copy = Arrays.copyOf(sites, sites.length + 1);
+		copy[sites.length] = site; 
 		return copy;
 	}
 	

@@ -40,6 +40,9 @@ public class MutationStore extends StateNode {
 	private double[][] mutationTimes; // relative position of each mutation along its branch
 	// (fraction in [0,1] where 0 = parent end, 1 = child end)
 	private byte[] rootStates; // ancestral states for sites
+	
+	private int[] mutationCountsPerSiteCache;
+	private int[] storedMutationCountsPerSiteCache;
 
 	// Backup state arrays for MCMC store/restore operations
     private int[][] storedSiteIndices;
@@ -113,8 +116,8 @@ public class MutationStore extends StateNode {
 			throw new IllegalArgumentException("dataInput and treeInput must be provided in " + getClass().getName());
 		}
 		
-		initializeArrays(maxNodes);
-			
+		initializeArrays(maxNodes);	
+		
 		// initialize random mutations
 		initializeMutations();
 	}
@@ -209,6 +212,7 @@ public class MutationStore extends StateNode {
 		fromStates[nodeId][count] = fromState;
 		toStates[nodeId][count] = toState;
 		mutationCounts[nodeId] = count + 1;
+		mutationCountsPerSiteCache[site]++;
 		mutationTimes[nodeId][count] = 1.0; // initialize mutation times to 1.0 (exactly at tips of tree; time goes root --> tips)
 		pairPartner[nodeId][count] = -1;
 		rootFlipId[nodeId][count] = -1;
@@ -226,6 +230,10 @@ public class MutationStore extends StateNode {
         int siteCount = dataInput.get().getSiteCount();
         rootStates = new byte[siteCount];
         storedRootStates = new byte[siteCount];
+        
+
+        mutationCountsPerSiteCache = new int[siteCount];
+        storedMutationCountsPerSiteCache = new int[siteCount];
 
         storedSiteIndices = new int[maxNodes][initialCapacityPerBranch];
         storedFromStates = new byte[maxNodes][initialCapacityPerBranch];
@@ -379,6 +387,7 @@ public class MutationStore extends StateNode {
 	        System.arraycopy(mutationTimes[i], 0, storedMutationTimes[i], 0, mutationTimes[i].length);
 	        System.arraycopy(pairPartner[i], 0, storedPairPartner[i], 0, pairPartner[i].length);
 	        System.arraycopy(rootFlipId[i], 0, storedRootFlipId[i], 0, rootFlipId[i].length);
+	        System.arraycopy(mutationCountsPerSiteCache, 0, storedMutationCountsPerSiteCache, 0, mutationCountsPerSiteCache.length);
 	    }
 	}
 
@@ -406,6 +415,7 @@ public class MutationStore extends StateNode {
 	        System.arraycopy(storedMutationTimes[i], 0, mutationTimes[i], 0, mutationTimes[i].length);
 	        System.arraycopy(storedPairPartner[i], 0, pairPartner[i], 0, pairPartner[i].length);
 	        System.arraycopy(storedRootFlipId[i], 0, rootFlipId[i], 0, rootFlipId[i].length);
+	        System.arraycopy(storedMutationCountsPerSiteCache, 0, mutationCountsPerSiteCache, 0, mutationCountsPerSiteCache.length);
 	    }
 	}
 	
@@ -422,6 +432,8 @@ public class MutationStore extends StateNode {
 		if (index < 0 || index >= count) {
 			throw new IndexOutOfBoundsException("invalid mutation index: " + index);
 		}
+		
+		int site = siteIndices[nodeId][index];
 
 		// shift elements left to overwrite removed mutation
 		int numMoved = count - index - 1;
@@ -435,6 +447,7 @@ public class MutationStore extends StateNode {
 		}
 
 		mutationCounts[nodeId]--;
+		mutationCountsPerSiteCache[site]--;
 		
 		// move partner indices over to reflect the removed mutation
 		// TODO: may be slow
@@ -477,6 +490,7 @@ public class MutationStore extends StateNode {
 	    toStates[nodeId][count] = toState;
 	    mutationTimes[nodeId][count] = time;
 	    mutationCounts[nodeId] = count + 1;
+	    mutationCountsPerSiteCache[site]++;
 	    pairPartner[nodeId][count] = -1;
 	    rootFlipId[nodeId][count] = -1;
 
@@ -642,18 +656,19 @@ public class MutationStore extends StateNode {
 	}
 	
 	public int[] getMutationCountsPerSite() {
-		int siteCount = dataInput.get().getSiteCount();
-		int[] counts = new int[siteCount];
-		TreeInterface tree = treeInput.get();
-		
-		for (int nd=0; nd < tree.getNodeCount(); nd++) {
-			if (tree.getNode(nd).isRoot()) continue;
-			int c = mutationCounts[nd];
-			for (int i = 0; i < c; i++) {
-				counts[siteIndices[nd][i]]++;
-			}
-		}
-		return counts;
+		return Arrays.copyOf(mutationCountsPerSiteCache, mutationCountsPerSiteCache.length);
+//		int siteCount = dataInput.get().getSiteCount();
+//		int[] counts = new int[siteCount];
+//		TreeInterface tree = treeInput.get();
+//		
+//		for (int nd=0; nd < tree.getNodeCount(); nd++) {
+//			if (tree.getNode(nd).isRoot()) continue;
+//			int c = mutationCounts[nd];
+//			for (int i = 0; i < c; i++) {
+//				counts[siteIndices[nd][i]]++;
+//			}
+//		}
+//		return counts;
 	}
 	
 	// this method returns number of tagged pairPartners per site
@@ -776,13 +791,18 @@ public class MutationStore extends StateNode {
 		setEverythingDirty(true);
 	}
 	
+	public int getMutationCountAtSite(int site) {
+		return mutationCountsPerSiteCache[site];
+	}
+	
 	public void clearTouchedSites() {
 		touchedSite = null;
 	}
 	
 	public void markTouchedSite(int site) {
 	    touchedSite = site;
-	    touchedSiteWasConstant = getMutationCountsPerSite()[site] == 0;
+	    touchedSiteWasConstant = getMutationCountAtSite(site) == 0;
+//	    touchedSiteWasConstant = getMutationCountsPerSite()[site] == 0;
 	    touchedSiteOldRootState = rootStates[site];
 	}
 	

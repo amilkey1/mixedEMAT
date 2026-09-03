@@ -91,7 +91,7 @@ public class RootStateOperatorTest {
         assertTrue(after != before); // proposeUp always draws a genuinely different state
 
         for (Node tip : tree.getExternalNodes()) {
-            assertEquals(0, store.getStateAtTime(tip.getNr(), 0, tip.getLength()));
+            assertEquals(0, store.getStateAtTime(tip.getNr(), 0, 1.0));
         }
     }
 
@@ -134,12 +134,12 @@ public class RootStateOperatorTest {
         assertTrue(Double.isFinite(logHastings));
 
         Node t2 = tipByLabel(tree, "t2");
-        assertEquals(1, store.getStateAtTime(t2.getNr(), 0, t2.getLength())); // still C
+        assertEquals(1, store.getStateAtTime(t2.getNr(), 0, 1.0)); // still C
 
 		// make sure tip states don't change after an up move
         for (Node tip : tree.getExternalNodes()) {
             if (!tip.getID().equals("t2")) {
-                assertEquals(0, store.getStateAtTime(tip.getNr(), 0, tip.getLength())); // still A
+                assertEquals(0, store.getStateAtTime(tip.getNr(), 0, 1.0)); // still A
             }
         }
     }
