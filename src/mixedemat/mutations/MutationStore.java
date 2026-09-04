@@ -387,8 +387,8 @@ public class MutationStore extends StateNode {
 	        System.arraycopy(mutationTimes[i], 0, storedMutationTimes[i], 0, mutationTimes[i].length);
 	        System.arraycopy(pairPartner[i], 0, storedPairPartner[i], 0, pairPartner[i].length);
 	        System.arraycopy(rootFlipId[i], 0, storedRootFlipId[i], 0, rootFlipId[i].length);
-	        System.arraycopy(mutationCountsPerSiteCache, 0, storedMutationCountsPerSiteCache, 0, mutationCountsPerSiteCache.length);
 	    }
+	    System.arraycopy(mutationCountsPerSiteCache, 0, storedMutationCountsPerSiteCache, 0, mutationCountsPerSiteCache.length);
 	}
 
 	@Override
@@ -415,8 +415,8 @@ public class MutationStore extends StateNode {
 	        System.arraycopy(storedMutationTimes[i], 0, mutationTimes[i], 0, mutationTimes[i].length);
 	        System.arraycopy(storedPairPartner[i], 0, pairPartner[i], 0, pairPartner[i].length);
 	        System.arraycopy(storedRootFlipId[i], 0, rootFlipId[i], 0, rootFlipId[i].length);
-	        System.arraycopy(storedMutationCountsPerSiteCache, 0, mutationCountsPerSiteCache, 0, mutationCountsPerSiteCache.length);
 	    }
+	    System.arraycopy(storedMutationCountsPerSiteCache, 0, mutationCountsPerSiteCache, 0, mutationCountsPerSiteCache.length);
 	}
 	
 	@Override
@@ -805,7 +805,6 @@ public class MutationStore extends StateNode {
 	public void markTouchedSite(int site) {
 	    touchedSite = site;
 	    touchedSiteWasConstant = getMutationCountAtSite(site) == 0;
-//	    touchedSiteWasConstant = getMutationCountsPerSite()[site] == 0;
 	    touchedSiteOldRootState = rootStates[site];
 	}
 	

@@ -120,11 +120,12 @@ public class RootFlipStrandingCheckTest {
         Map<String, BEASTInterface> idMap;
         try {
             Runnable runnable = parser.parseFile(tmp.toFile());
+            idMap = parser.getIDMap();
+            ((RootStateOperator) idMap.get("RootStateOperator")).setDebug(true);
             runnable.run();
         } finally {
             System.setErr(realErr);
         }
-        idMap = parser.getIDMap();
 
         String output = captured.toString();
         Matcher m = ROOT_FLIP_LINE.matcher(output);

@@ -191,6 +191,20 @@ public class MutationMoveController {
     		int count = mutationStore.getMutationCount(nodeId);
 
     		for (int i = 0; i < count; i++) {
+    			// RE-ENABLED 2026-09-03: disabling this (as an experiment matching Triangle's)
+    			// caused a severe regression -- MutationOperatorsExploreFixedTreePosteriorTest's
+    			// constant site visited S>=2 ~7000x more often than the true posterior predicts,
+    			// and every expected-mutation-count test overshot true E[S] by 1.6x-39x. Unlike
+    			// Triangle's exclusion (confirmed safe to disable), this one is NOT safe to disable.
+    			// Diagnosed 2026-09-03: with only RootStateOperator+Detour, the joint chain settles
+    			// into a STABLE but WRONG plateau (E[S] ~2.9 vs true ~1.08, bounded max ~6, not
+    			// growing further over 6M iterations). Root cause: releaseRootFlipCompensation is
+    			// called unconditionally the instant a tagged mutation is split -- permanently, even
+    			// if proposeMerge later perfectly reverses the split back to one ordinary mutation.
+    			// Confirmed adding tagIfFormsRoundTrip to proposeSplit does NOT help (identical
+    			// plateau) -- unlike Triangle, which relocates a mutation intact, Detour fragments
+    			// it into two different sub-transitions, neither of which IS the original transition.
+    			// See detour_rootflip_exclusion_confirmed_unsafe memory for details.
     			if (mutationStore.getRootFlipId(nodeId, i) != -1) {
     				continue;
     			}
@@ -230,6 +244,10 @@ public class MutationMoveController {
     				int firstIndex = indices.get(k);
     				int secondIndex = indices.get(k + 1);
     				
+    				// RE-ENABLED 2026-09-03: see findDetourSplitCandidates above -- disabling this
+    				// caused a severe regression, confirmed via MutationOperatorsExploreFixedTreePosteriorTest
+    				// and the expected-mutation-count tests. Not safe to disable, unlike Triangle's.
+    				// See detour_rootflip_exclusion_confirmed_unsafe memory for the full diagnosis.
     				if (mutationStore.getRootFlipId(nodeId, firstIndex) != -1 || mutationStore.getRootFlipId(nodeId, secondIndex) != -1) {
     					continue;
     				}

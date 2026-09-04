@@ -27,6 +27,14 @@ public class MutationDetourOperator extends Operator {
 	private boolean lastMoveWasSplit;
 	private boolean debug = false;
 	private int splitAttempts = 0, splitAccepts = 0, mergeAttempts = 0, mergeAccepts = 0;
+	// TEMP DIAGNOSTIC (2026-09-03): distinguish genuine splits from the resamplePairIntermediateState
+	// shortcut taken when the chosen candidate is already pairPartner-linked, to check whether a real
+	// dataset's high Detour acceptance rate is mostly this cheap, near-neutral resample move.
+	private int genuineSplitCount = 0, resampleShortcutCount = 0;
+
+	public void setDebug(boolean debug) {
+		this.debug = debug;
+	}
 
 	@Override
 	public void initAndValidate() {
@@ -83,7 +91,21 @@ public class MutationDetourOperator extends Operator {
 
 		int partnerIndex = mutationStore.getPairPartner(nodeId, index);
 		if (partnerIndex != -1) {
+			if (debug) {
+				resampleShortcutCount++;
+				if ((genuineSplitCount + resampleShortcutCount) % 100 == 0) {
+					System.err.println("genuineSplit=" + genuineSplitCount
+							+ " resampleShortcut=" + resampleShortcutCount);
+				}
+			}
 			return resamplePairIntermediateState(nodeId, index, partnerIndex);
+		}
+		if (debug) {
+			genuineSplitCount++;
+			if ((genuineSplitCount + resampleShortcutCount) % 100 == 0) {
+				System.err.println("genuineSplit=" + genuineSplitCount
+						+ " resampleShortcut=" + resampleShortcutCount);
+			}
 		}
 
 		int site = mutationStore.getSiteIndex(nodeId, index);

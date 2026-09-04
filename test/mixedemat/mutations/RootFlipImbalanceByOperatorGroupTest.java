@@ -13,9 +13,11 @@ import java.util.regex.Pattern;
 
 import org.junit.Test;
 
+import beast.base.core.BEASTInterface;
 import beast.base.inference.Logger;
 import beast.base.inference.Runnable;
 import beast.base.parser.XMLParser;
+import mixedemat.operators.RootStateOperator;
 
 /**
  * One-off diagnostic (not an assertion-based test): isolates which companion operator
@@ -119,6 +121,8 @@ public class RootFlipImbalanceByOperatorGroupTest {
         try {
             XMLParser parser = new XMLParser();
             Runnable runnable = parser.parseFile(tmp.toFile());
+            Map<String, BEASTInterface> idMap = parser.getIDMap();
+            ((RootStateOperator) idMap.get("RootStateOperator")).setDebug(true);
             runnable.run();
         } finally {
             System.setErr(realErr);

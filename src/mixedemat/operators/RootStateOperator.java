@@ -32,6 +32,13 @@ public class RootStateOperator extends Operator {
 	private boolean debug = false;
 	private int upAttempts = 0, upAccepts = 0, downAttempts = 0, downAccepts = 0;
 
+	// lets diagnostic tests (e.g. RootFlipStrandingCheckTest, RootFlipImbalanceByOperatorGroupTest)
+	// turn on the rootFlipUp/rootFlipDown accept-tally logging without needing an XML Input for
+	// what is otherwise a pure debugging aid
+	public void setDebug(boolean debug) {
+		this.debug = debug;
+	}
+
 	@Override
 	public void initAndValidate() {
 		// TODO Auto-generated method stub

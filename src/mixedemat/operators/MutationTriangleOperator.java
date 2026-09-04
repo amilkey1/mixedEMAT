@@ -314,12 +314,15 @@ public class MutationTriangleOperator extends Operator {
 			if (lastIndex < 0) {
 				continue;
 			}
-			// cannot be part of a root flip pair -- pushing it would release both sides of the
-			// tag (releaseRootFlipCompensation) while leaving the untouched sibling stranded,
-			// with no way for RootStateOperator to ever find and reverse that flip again
-			if (mutationStore.getRootFlipId(nodeId, lastIndex) != -1) {
-				continue;
-			}
+			// EXPERIMENT (temporarily disabled 2026-09-03, trying again): this exclusion was
+			// added because pushing a root-flip-tagged mutation calls releaseRootFlipCompensation,
+			// which demotes both sides of the flip to ordinary/untagged mutations -- previously
+			// treated as "stranding" the untouched sibling, but that's a safe, tree-wide, no-op-if-
+			// untagged demotion (confirmed via MutationStore.releaseRootFlipCompensation), not an
+			// invalid state. Re-enable this guard (uncomment below) if it causes problems again.
+//			if (mutationStore.getRootFlipId(nodeId, lastIndex) != -1) {
+//				continue;
+//			}
 			candidates.add(node);
 		}
 		return candidates;
@@ -361,12 +364,14 @@ public class MutationTriangleOperator extends Operator {
 	                      continue;
 	              }
 
-	              // cannot be part of a root flip pair -- see the matching check in
-	              // findEligibleUpMoveCandidates for why breaking one side strands the other
-	              if (mutationStore.getRootFlipId(tip.getNr(), tipFirst) != -1
-	                              || mutationStore.getRootFlipId(sister.getNr(), sisterFirst) != -1) {
-	                      continue;
-	              }
+	              // EXPERIMENT (temporarily disabled 2026-09-03, trying again): matches the
+	              // up-move exclusion in findEligibleUpMoveCandidates -- see that comment for
+	              // why this is being re-tried. Re-enable this guard (uncomment below) if it
+	              // causes problems again.
+	//              if (mutationStore.getRootFlipId(tip.getNr(), tipFirst) != -1
+	//                              || mutationStore.getRootFlipId(sister.getNr(), sisterFirst) != -1) {
+	//                      continue;
+	//              }
 
 	              eligiblePairs.add(new Node[] {tip, sister});
 	      }
