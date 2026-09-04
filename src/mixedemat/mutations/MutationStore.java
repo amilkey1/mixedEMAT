@@ -70,6 +70,8 @@ public class MutationStore extends StateNode {
     public Integer getTouchedSite() { return touchedSite; }
     public boolean wasTouchedSiteConstant() { return touchedSiteWasConstant; }
     public byte getTouchedSiteOldRootState() { return touchedSiteOldRootState; }
+    
+    private boolean changedSinceLastStore = false;
 
     // make a mutation object to hold information about a single mutation event
     public record Mutation(int nodeId, int site, byte fromState, byte toState, double time) {}
@@ -101,6 +103,8 @@ public class MutationStore extends StateNode {
 		startEditing(null);
 		rootStates[site] = newState;
 		setEverythingDirty(true);
+		
+		changedSinceLastStore = true;
 	}
 
 	@Override
@@ -216,6 +220,8 @@ public class MutationStore extends StateNode {
 		mutationTimes[nodeId][count] = 1.0; // initialize mutation times to 1.0 (exactly at tips of tree; time goes root --> tips)
 		pairPartner[nodeId][count] = -1;
 		rootFlipId[nodeId][count] = -1;
+		
+		changedSinceLastStore = true;
 	}
 
 	private void initializeArrays(int maxNodes) {
@@ -290,6 +296,7 @@ public class MutationStore extends StateNode {
 		mutationTimes[nodeId][mutationIndex] = newTime;
 		
 		setEverythingDirty(true); // mark as dirty for likelihood calculations
+		changedSinceLastStore = true;
 	}
 
 	@Override
@@ -365,6 +372,9 @@ public class MutationStore extends StateNode {
 	
 	@Override
 	protected void store() {
+		if (!changedSinceLastStore) { // don't need to copy anything
+			return;
+		}
 	    System.arraycopy(mutationCounts, 0, storedMutationCounts, 0, mutationCounts.length);
 	    System.arraycopy(rootStates, 0, storedRootStates, 0, rootStates.length);
 	    
@@ -389,10 +399,15 @@ public class MutationStore extends StateNode {
 	        System.arraycopy(rootFlipId[i], 0, storedRootFlipId[i], 0, rootFlipId[i].length);
 	    }
 	    System.arraycopy(mutationCountsPerSiteCache, 0, storedMutationCountsPerSiteCache, 0, mutationCountsPerSiteCache.length);
+	    
+	    changedSinceLastStore = false;
 	}
 
 	@Override
 	public void restore() {
+		if (!changedSinceLastStore) { // don't need to copy anything
+			return;
+		}
 	    System.arraycopy(storedMutationCounts, 0, mutationCounts, 0, mutationCounts.length);
 	    System.arraycopy(storedRootStates, 0, rootStates, 0, rootStates.length);
 
@@ -417,6 +432,8 @@ public class MutationStore extends StateNode {
 	        System.arraycopy(storedRootFlipId[i], 0, rootFlipId[i], 0, rootFlipId[i].length);
 	    }
 	    System.arraycopy(storedMutationCountsPerSiteCache, 0, mutationCountsPerSiteCache, 0, mutationCountsPerSiteCache.length);
+	    
+	    changedSinceLastStore = false;
 	}
 	
 	@Override
@@ -461,6 +478,8 @@ public class MutationStore extends StateNode {
 		}
 		
 		setEverythingDirty(true);
+		
+		changedSinceLastStore = true;
 	}
 	
 	// helper function to add a mutation
@@ -495,6 +514,8 @@ public class MutationStore extends StateNode {
 	    rootFlipId[nodeId][count] = -1;
 
 	    setEverythingDirty(true);
+	    
+	    changedSinceLastStore = true;
 	}
 	
 	// function to access state at site and time given mutation history
@@ -577,6 +598,8 @@ public class MutationStore extends StateNode {
 		startEditing(null);
 		fromStates[nodeId][index] = newFromState;
 		setEverythingDirty(true);
+		
+		changedSinceLastStore = true;
 	}
 	
 	private byte getAncestralRootState(int site) {
@@ -702,6 +725,8 @@ public class MutationStore extends StateNode {
 	    addMutationToNode(nodeId, site, midState, baseState, t2);
 	    pairPartner[nodeId][firstIndex] = secondIndex;
 	    pairPartner[nodeId][secondIndex] = firstIndex;
+	    
+	    changedSinceLastStore = true;
 	}
 	
 	public boolean isAddedPair(int nodeId, int index1, int index2) {
@@ -721,6 +746,8 @@ public class MutationStore extends StateNode {
 	    int lo = Math.min(index1, index2);
 	    removeMutation(nodeId, hi);
 	    removeMutation(nodeId, lo);
+	    
+	    changedSinceLastStore = true;
 	}
 	
 	// find all the current pairs that were added together as back and forth mutations
@@ -752,6 +779,8 @@ public class MutationStore extends StateNode {
 		pairPartner[nodeId][index1] = index2;
 		pairPartner[nodeId][index2] = index1;
 		setEverythingDirty(true);
+		
+		changedSinceLastStore = true;
 	}
 
 	// mints a fresh id for tagging a new RootStateOperator compensating pair
@@ -763,6 +792,8 @@ public class MutationStore extends StateNode {
 	public void tagRootFlipCompensation(int nodeId, int index, long flipId) {
 		startEditing(null);
 		rootFlipId[nodeId][index] = flipId;
+		
+		changedSinceLastStore = true;
 	}
 
 	// returns -1 when mutation isn't a root-flip compensation
@@ -792,6 +823,8 @@ public class MutationStore extends StateNode {
 			}
 		}
 		setEverythingDirty(true);
+		
+		changedSinceLastStore = true;
 	}
 	
 	public int getMutationCountAtSite(int site) {
