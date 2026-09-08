@@ -15,10 +15,10 @@
     <!-- Alignment -->
     <data id="alignment" dataType="nucleotide">
         <sequence id="seq_Taxon1" taxon="Taxon1" totalcount="4">AAAAA</sequence>
-        <sequence id="seq_Taxon2" taxon="Taxon2" totalcount="4">AAAAA</sequence>
-        <sequence id="seq_Taxon3" taxon="Taxon3" totalcount="4">CAAAA</sequence>
-        <sequence id="seq_Taxon4" taxon="Taxon4" totalcount="4">GAAA?</sequence>
-        <sequence id="seq_Taxon5" taxon="Taxon5" totalcount="4">TAA?A</sequence>
+        <sequence id="seq_Taxon2" taxon="Taxon2" totalcount="4">?AAAA</sequence>
+        <sequence id="seq_Taxon3" taxon="Taxon3" totalcount="4">CAAA?</sequence>
+        <sequence id="seq_Taxon4" taxon="Taxon4" totalcount="4">G?AA?</sequence>
+        <sequence id="seq_Taxon5" taxon="Taxon5" totalcount="4">GAA?A</sequence>
 
     </data>
     

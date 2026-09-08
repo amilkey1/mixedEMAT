@@ -79,6 +79,7 @@ public class ParsimonyFilteredAlignment extends Alignment {
 
         for (int site = 0; site < siteCount; site++) {
         	BooleanPair siteInformation = isSiteInformative(rawAlignment, site, taxonCount, dataType);
+        	// TODO: add non constant sites with unknowns to isSiteInformative
         	boolean isInformative = siteInformation.first();
         	boolean isConstant = siteInformation.second();
         	
@@ -140,11 +141,15 @@ public class ParsimonyFilteredAlignment extends Alignment {
         // Count frequencies of observed states at this site, ignoring ambiguous/gap codes
         int maxStateCode = dataType.getStateCount();
         int[] stateCounts = new int[maxStateCode];
+        boolean hasUnknown = false;
 
         for (int taxon = 0; taxon < taxonCount; taxon++) {
             int state = alignment.getPattern(taxon, alignment.getPatternIndex(siteIndex));
             if (state >= 0 && state < maxStateCode) {
                 stateCounts[state]++;
+            }
+            else {
+            	hasUnknown = true;
             }
         }
 
@@ -162,7 +167,7 @@ public class ParsimonyFilteredAlignment extends Alignment {
         }
         
         boolean isConstant = uniqueStatesObserved <= 1; // if a site has only one state, it's constant
-        boolean isInformative = statesWithCountTwoOrMore >= 2; // if a site has 2 or more state counts, it's informative
+        boolean isInformative = (statesWithCountTwoOrMore >= 2) || (hasUnknown && !isConstant); // if a site has 2 or more state counts OR > 1 state and unknown(s), it's informative
 
         
         return new BooleanPair(isInformative, isConstant);
