@@ -24,14 +24,21 @@ import beast.base.evolution.alignment.Sequence;
  *   t5       A  A  N  T |  N  N  A  C |  G  C   C   -  |  -
  *
  *   constant sites            : c0(AAAAA) c1(AAAAA) c2(AAAAN) c3(T-TTT) c12(AN-N-)
- *   informative variable sites: c4(AAGGN) c5(AAGGN) c6(CCTTA) c7(GGAAC)
- *   uninformative variable    : c8(AAACG) c9(AAAAC) c10(AAAAC) c11(AAAC-)
+ *   informative variable sites: c4(AAGGN) c5(AAGGN) c6(CCTTA) c7(GGAAC) c11(AAAC-)
+ *   uninformative variable    : c8(AAACG) c9(AAAAC) c10(AAAAC)
  * </pre>
  *
  * <p>c12 is a "singleton + ambiguity" column: exactly one taxon carries a real base
  * (A) while the rest are {@code N}/{@code -}. Since ambiguous codes are ignored, only
  * one state is observed, so the site is <b>constant</b> and must not be treated as an
  * informative or uninformative variable site.
+ *
+ * <p>c11 is a non-constant site (two real states, A and C) that would otherwise be
+ * parsimony-<em>un</em>informative (only A appears &ge;2 times), but it also carries an
+ * unknown ({@code -} in t5). Non-constant sites with any unknown are routed into the
+ * informative (Felsenstein-handled) group instead of the uninformative (EMAT-handled)
+ * group, since EmatLikelihood's mutation-history reconstruction needs an exact observed
+ * state at every tip and can't handle ambiguity the way Felsenstein pruning does.
  *
  * <p>Each variable group also has one duplicated column, so {@code getSiteCount()}
  * exceeds {@code getPatternCount()}.
@@ -81,18 +88,58 @@ public class ParsimonyFilteredAlignmentTest {
 
     @Test
     public void keepsInformativeVariableSites() {
-        // c4, c5, c6, c7 -> 4 sites; patterns AAGGN(x2), CCTTA, GGAAC -> 3 patterns
+        // c4, c5, c6, c7, c11 -> 5 sites; patterns AAGGN(x2), CCTTA, GGAAC, AAAC- -> 4 patterns.
+        // c11 joins this group despite not being parsimony-informative by the standard rule,
+        // because it is non-constant and carries an unknown (see class-level comment).
         ParsimonyFilteredAlignment filtered = filter(false, true);
-        assertEquals(4, filtered.getSiteCount());
-        assertEquals(3, filtered.getPatternCount());
+        assertEquals(5, filtered.getSiteCount());
+        assertEquals(4, filtered.getPatternCount());
     }
 
     @Test
     public void keepsUninformativeVariableSites() {
-        // c8, c9, c10, c11 -> 4 sites; patterns AAACG, AAAAC(x2), AAAC- -> 3 patterns
+        // c8, c9, c10 -> 3 sites; patterns AAACG, AAAAC(x2) -> 2 patterns.
+        // c11 is excluded here (moved to the informative group instead) despite being
+        // parsimony-uninformative, because it carries an unknown.
         ParsimonyFilteredAlignment filtered = filter(false, false);
-        assertEquals(4, filtered.getSiteCount());
-        assertEquals(3, filtered.getPatternCount());
+        assertEquals(3, filtered.getSiteCount());
+        assertEquals(2, filtered.getPatternCount());
+    }
+
+    @Test
+    public void nonConstantUninformativeSiteWithUnknownMovesToInformativeGroup() {
+        // A single site: A, A, A, C, - . Only one state (A) appears >= 2 times, so by the
+        // standard parsimony rule this is uninformative, not informative. But it is
+        // non-constant (two real states, A and C) and carries an unknown ('-' in t5), so it
+        // must be routed to the informative group instead -- isolates exactly the c11
+        // behavior above, independent of the reference alignment's other columns.
+        Sequence t1 = new Sequence("t1", "A");
+        Sequence t2 = new Sequence("t2", "A");
+        Sequence t3 = new Sequence("t3", "A");
+        Sequence t4 = new Sequence("t4", "C");
+        Sequence t5 = new Sequence("t5", "-");
+
+        Alignment data = new Alignment();
+        data.initByName(
+                "sequence", t1,
+                "sequence", t2,
+                "sequence", t3,
+                "sequence", t4,
+                "sequence", t5,
+                "dataType", "nucleotide");
+
+        ParsimonyFilteredAlignment informative = new ParsimonyFilteredAlignment();
+        informative.setID("informative");
+        informative.initByName("alignment", data, "keepConstant", false, "keepInformative", true);
+        assertEquals(1, informative.getSiteCount());
+        assertEquals(1, informative.getPatternWeight(0));
+
+        ParsimonyFilteredAlignment uninformative = new ParsimonyFilteredAlignment();
+        uninformative.setID("uninformative");
+        uninformative.initByName("alignment", data, "keepConstant", false, "keepInformative", false);
+        // no real site landed here -- only the empty-selection zero-weight placeholder
+        assertEquals(1, uninformative.getSiteCount());
+        assertEquals(0, uninformative.getPatternWeight(0));
     }
 
     @Test

@@ -85,22 +85,28 @@ public class EmatLikelihood extends TreeLikelihood {
 	private double[] storedCachedExitRate;
 	private double[] storedCachedFreq;
 	private boolean storedSubstModelCacheValid;
-	
+
 	// reused scratch buffers for computeLogPForMutations()
 	// only one call "live" at a time
 	private byte[] scratchCurrentState;
 	private int[] scratchStateCounts;
-	
+
 	// per branch cache of the branch's log likelihood contribute
 	// only use when no mutation or length changes and ancestral state has not changed
 	private double[][] cachedBranchLogP;
 	private int[] currentBranchCacheIndex;
 	private int[] storedBranchCacheIndex;
 	private boolean branchCacheInitialized = false;
+	
+	private double[] cachedCategoryRates;
+	private double[] cachedCategoryProportions;
+	private boolean categoryCacheValid = false;
+	
+	private double[] storedCachedCategoryRates;
+	private double[] storedCachedCategoryProportions;
+	private boolean storedCategoryCacheValid;
 
-	// per-branch exit-state snapshot, cached alongside cachedBranchLogP so a cache hit can replay
-	// the branch's state transition directly instead of re-sorting mutations via MutationStore
-	// (this is what actually removes the cost applyBranchStateTransition was still paying)
+	// save exit states for caching to avoid resorting mutations
 	private int[][][] cachedBranchExitSites;   // [buf][nodeId] -> distinct site indices touched
 	private byte[][][] cachedBranchExitStates; // [buf][nodeId] -> exit state, parallel to the above
 	private static final int[] EMPTY_SITES = new int[0];
@@ -287,7 +293,13 @@ public class EmatLikelihood extends TreeLikelihood {
 			exitRate = cachedExitRate;
 		}
 		
-		
+		boolean siteModelChangedThisCall = !categoryCacheValid || m_siteModel.isDirtyCalculation();
+		if (siteModelChangedThisCall) {
+			cachedCategoryRates = m_siteModel.getCategoryRates(null);
+			cachedCategoryProportions = m_siteModel.getCategoryProportions(null);
+			categoryCacheValid = true;
+		}
+
         if (cacheMutationLikelihoodInput.get() && !super.requiresRecalculation()
                 && mutationStore.somethingIsDirty()) {
             Integer touched = mutationStore.getTouchedSite();
@@ -306,7 +318,6 @@ public class EmatLikelihood extends TreeLikelihood {
 	
 	private double computeEMATLogP(double[][] Q, double[] exitRate, boolean ratesChangedThisCall) {
 		MutationStore mutationStore = mutationStoreInput.get();
-		SubstitutionModel substModel = substModelInput.get();
 
 		totalCalls++;
 		if (debug && totalCalls % 1000 == 0) {
@@ -371,15 +382,14 @@ public class EmatLikelihood extends TreeLikelihood {
 		boolean skipConsistencyCheck = cacheMutationLikelihoodInput.get()
 				&& constantSiteConsistencyVerified
 				&& !mutationStore.somethingIsDirty();
-//		double logP = computeConstantLogP(exitRate, zeroMutationSites, substModel.getFrequencies(),
-//				skipConsistencyCheck);
 		double logP = computeConstantLogP(exitRate, zeroMutationSites, cachedFreq,
 				skipConsistencyCheck);
 		
 		// slow likelihood for sites with active mutations
 		if (activeSites.length != 0) {
-//			double activeLogP = computeLogPForMutations(Q, exitRate, activeSites, substModel.getFrequencies(), ratesChangedThisCall);
-			double activeLogP = computeLogPForMutations(Q, exitRate, activeSites, cachedFreq, ratesChangedThisCall);
+			int numCat = cachedCategoryRates.length;
+			double activeLogP = (numCat == 1) ? computeLogPForMutations(Q, exitRate, activeSites, cachedFreq, ratesChangedThisCall)
+					: computeLogPForMutationsWithGamma(Q, exitRate, activeSites, cachedFreq);
 			if (activeLogP == Double.NEGATIVE_INFINITY) {
 				return Double.NEGATIVE_INFINITY;
 			}
@@ -388,8 +398,6 @@ public class EmatLikelihood extends TreeLikelihood {
 		return logP;
 	}
 	
-	// walks through one branch into children, updates currentState / stateCounts
-	// siblings see the entering state
 	private boolean traverse(Node node, byte[] currentState, int[] stateCounts,
             MutationStore mutationStore, double[][] Q, double[] exitRate,
 		            double[] logPHolder, int[] activeSites, boolean ancestorDirty) {
@@ -593,6 +601,199 @@ public class EmatLikelihood extends TreeLikelihood {
 
 		return true;
 	}
+	
+	private boolean traverseWithGamma(Node node, byte[] currentState, int[] stateCounts,
+			boolean[] diverged, double[][] groupTotal, double[][] siteTotal,
+			List<Integer> divergedSites, boolean[] mutatingThisBranch, MutationStore mutationStore,
+			double[][] Q, double[] exitRate, double[] categRates, int numCat, int[] activeSites) {
+		
+		int nodeId = node.getNr();
+		double branchTime = node.getLength() * branchRateModel.getRateForBranch(node);
+		int nMutationsOnBranch = mutationStore.getMutationCount(nodeId);
+		
+		if (nMutationsOnBranch == 0) {
+			for (int s = 0; s < 4; s++) {
+				if (stateCounts[s] == 0) continue;
+				for (int c = 0; c < numCat; c++) {
+					groupTotal[s][c] += -exitRate[s] * branchTime * categRates[c];
+				}
+				}
+				
+				for (int site : divergedSites) {
+					byte s = currentState[site];
+					for (int c = 0; c < numCat; c++) {
+						siteTotal[site][c] += -exitRate[s] * branchTime * categRates[c];
+					}
+				}
+				
+				if (node.isLeaf() && !checkTipConsistency(node, currentState, activeSites)) {
+					return false;
+				}
+				
+				for (Node child : node.getChildren()) {
+					if (!traverseWithGamma(child, currentState, stateCounts, diverged, groupTotal, siteTotal,
+							divergedSites, mutatingThisBranch, mutationStore, Q, exitRate, categRates, numCat, activeSites)) {
+						return false;
+					}
+				}
+				return true;
+			}
+			
+			// sort mutations by time
+			// access branch's mutations by site
+			int[] siteOf = new int[nMutationsOnBranch];
+			double[] timeOf = new double[nMutationsOnBranch];
+			for (int i = 0; i < nMutationsOnBranch; i++) {
+				siteOf[i] = mutationStore.getSiteIndex(nodeId, i);
+				timeOf[i] = mutationStore.getMutationTimes(nodeId, i);
+			}
+			
+			// sort them by time
+		    int[] order = new int[nMutationsOnBranch];
+		    for (int i = 0; i < nMutationsOnBranch; i++) order[i] = i;
+		    for (int i = 1; i < nMutationsOnBranch; i++) {
+		        int key = order[i];
+		        int keySite = siteOf[key];
+		        double keyTime = timeOf[key];
+		        int j = i - 1;
+		        while (j >= 0 && (siteOf[order[j]] > keySite
+		                || (siteOf[order[j]] == keySite && timeOf[order[j]] > keyTime))) {
+		            order[j + 1] = order[j];
+		            j--;
+		        }
+		        order[j + 1] = key;
+		    }
+			
+			
+			// track the branch's start state pre-mutations
+			int[] distinctSites = new int[nMutationsOnBranch];
+			byte[] enteringStates = new byte[nMutationsOnBranch];
+			int distinctCount = 0;
+			boolean[] wasAlreadyDiverged = new boolean[nMutationsOnBranch];
+			
+		    for (int k = 0; k < nMutationsOnBranch; k++) {
+		        if (k == 0 || siteOf[order[k]] != siteOf[order[k - 1]]) {
+		            int site = siteOf[order[k]];
+		            distinctSites[distinctCount] = site;
+		            enteringStates[distinctCount] = currentState[site];
+		            wasAlreadyDiverged[distinctCount] = diverged[site];
+		            mutatingThisBranch[site] = true;
+		            if (!diverged[site]) {
+		                // first-ever divergence: check this site's individual total out of the group
+		                byte s = enteringStates[distinctCount];
+		                System.arraycopy(groupTotal[s], 0, siteTotal[site], 0, numCat);
+		                diverged[site] = true;
+		                divergedSites.add(site);
+		                stateCounts[s]--;
+		            }
+		            distinctCount++;
+		        }
+		    }
+			
+			// add sites with 0 mutations, not diverged here
+			for (int s = 0; s < 4; s++) {
+				if (stateCounts[s] == 0) {
+					continue;
+				}
+				for (int c = 0; c < numCat; c++) {
+					groupTotal[s][c] += -exitRate[s] * branchTime * categRates[c];
+				}
+			}
+			
+			// already diverged sites not mutating on this branch need to get updated here
+			for (int site : divergedSites) {
+				if (mutatingThisBranch[site]) {
+					continue; // walk below will deal with it
+				}
+				byte s = currentState[site];
+				for (int c = 0; c < numCat; c++) {
+					siteTotal[site][c] += -exitRate[s] * branchTime * categRates[c];
+				}
+			}
+			
+			// next deal with the mutations chronologically
+			int k = 0;
+			while (k < nMutationsOnBranch) {
+				int site = siteOf[order[k]];
+				byte state = currentState[site];
+				double lastFraction = 0.0;
+				int mutationsForThisSite = 0;
+				
+				while (k < nMutationsOnBranch && siteOf[order[k]] == site) {
+					int index = order[k];
+					double fraction = timeOf[index];
+					double fractionDelta = fraction - lastFraction;
+					
+					byte toState = mutationStore.getToState(nodeId, index);
+
+					if (fractionDelta < 0.0) {
+						rejectedOutOfOrderOnBranch++;
+						return false;
+					}
+					
+				     double q_ij = Q[state][toState];
+				     if (q_ij <= 0.0) {
+//				    	    System.err.println("visitBranch FAILED: nodeId=" + nodeId + " site=" + site
+//				    	            + " fromState=" + state + " toState=" + toState + " q_ij=" + q_ij);
+				             rejectedImpossibleSubstitution++;
+				             return false; // negative infinity
+				     }
+				     
+				     double logQij = Math.log(q_ij);
+				     
+				     for (int c = 0; c < numCat; c++) {
+				    	 double delta_c = fractionDelta * branchTime * categRates[c];
+				    	 siteTotal[site][c] += -exitRate[state] * delta_c + logQij;
+				     }
+				
+				     state = toState;
+				     lastFraction = fraction;
+				     mutationsForThisSite++;
+				     k++;
+				}
+				
+				double finalFractionDelta = 1.0 - lastFraction;
+				if (finalFractionDelta < 0.0) {
+					rejectedBranchTimeOverflow++;
+					return false;
+				}
+				
+				for (int c = 0; c < numCat; c++) {
+					double categoryBranchTime = branchTime * categRates[c];
+					siteTotal[site][c] += -exitRate[state] * (finalFractionDelta * categoryBranchTime);
+					if (mutationsForThisSite > 0) {
+						siteTotal[site][c] += mutationsForThisSite * Math.log(categoryBranchTime); // add the jacobian, scaled by rate
+					}
+				}
+				currentState[site] = state;
+		}
+		
+		if (node.isLeaf() && !checkTipConsistency(node, currentState, activeSites)) {
+			return false;
+		}
+
+		for (Node child : node.getChildren()) {
+			if (!traverseWithGamma(child, currentState, stateCounts, diverged, groupTotal, siteTotal,
+					divergedSites, mutatingThisBranch, mutationStore, Q, exitRate, categRates, numCat, activeSites)) {
+				return false;
+			}
+		}
+		
+		// backtrack: restore currentState/stateCounts so siblings see the correct entering state
+	    for (int d = 0; d < distinctCount; d++) {
+	        int site = distinctSites[d];
+	        mutatingThisBranch[site] = false;
+	        currentState[site] = enteringStates[d];
+//	        if (!wasAlreadyDiverged[d]) {
+//	        	// divergence local to this branch, undo it
+//	        	diverged[site] = false;
+//	        	divergedSites.remove(Integer.valueOf(site));
+//	        	stateCounts[enteringStates[d]]++;
+//	        }
+	    }
+
+		return true;
+	}
 
 	// holds info to reverse applyBranchStateTransition
 	// touched sites, what state each site had when entering the branch
@@ -659,10 +860,7 @@ public class EmatLikelihood extends TreeLikelihood {
 		final TreeInterface tree = treeInput.get();
 		Node root = tree.getRoot();
 		
-		// reused across calls -- only activeSites entries are ever read/written by traverse()
-		// (a branch's mutations only ever reference active sites), so leftover values at other
-		// indices are harmless and the array never needs clearing. stateCounts IS an aggregate
-		// over all activeSites, though, so it does need zeroing each call.
+		// reuse state values
 		byte[] currentState = scratchCurrentState;
 		int[] stateCounts = scratchStateCounts;
 
@@ -696,6 +894,75 @@ public class EmatLikelihood extends TreeLikelihood {
 		return logPHolder[0];
 	}
 	
+	// use instead of computeLogPForMutations when > 1 gamma rate cat
+	private double computeLogPForMutationsWithGamma(double[][] Q, double[] exitRate, int[] activeSites, double[] freq) {
+		MutationStore mutationStore = mutationStoreInput.get();
+		final TreeInterface tree = treeInput.get();
+		Node root = tree.getRoot();
+		
+		// reuse state values
+		byte[] currentState = scratchCurrentState;
+		int[] stateCounts = scratchStateCounts;
+
+		stateCounts[0] = 0;
+		stateCounts[1] = 0;
+		stateCounts[2] = 0;
+		stateCounts[3] = 0;
+		
+		int numCat = cachedCategoryRates.length;
+	    double[] categRates = cachedCategoryRates;
+	    double[] categProportions = cachedCategoryProportions;
+		
+		int nSites = dataInput.get().getSiteCount();
+		boolean[] diverged = new boolean[nSites];
+		double[][] groupTotal = new double[4][numCat]; // running total per state per category
+		double[][] siteTotal = new double[nSites][numCat];
+		
+		List<Integer> divergedSites = new ArrayList<>();
+		boolean[] mutatingThisBranch = new boolean[nSites]; // clear after every branch has used it
+		
+		double freqLogPSum = 0.0;
+		
+		for (int site : activeSites) {
+			byte s = mutationStore.getRootState(site);
+			currentState[site] = s;
+			stateCounts[s]++;
+			freqLogPSum += Math.log(freq[s]);
+		}
+		
+		for (Node child : root.getChildren()) {
+			if (!traverseWithGamma(child, currentState, stateCounts, diverged, groupTotal, siteTotal,
+					divergedSites, mutatingThisBranch, mutationStore, Q, exitRate, categRates, numCat, activeSites)) {
+				return Double.NEGATIVE_INFINITY;
+			}
+		}
+		
+		// every active site has diverged by now
+		double activeLogP = freqLogPSum;
+		for (int site : activeSites) {
+			double max = Double.NEGATIVE_INFINITY;
+			double[] mixtureModelTerms = new double[numCat];
+			
+			for (int c = 0; c < numCat; c++) {
+				mixtureModelTerms[c] = Math.log(categProportions[c]) + siteTotal[site][c];
+				if (mixtureModelTerms[c] > max) {
+					max = mixtureModelTerms[c];
+				}
+			}
+			if (max == Double.NEGATIVE_INFINITY) {
+				return Double.NEGATIVE_INFINITY;
+			}
+			
+			double sumExp = 0.0;
+			for (int c = 0; c < numCat; c++) {
+				sumExp += Math.exp(mixtureModelTerms[c] - max);
+			}
+			activeLogP += max + Math.log(sumExp);
+		}
+
+		return activeLogP;
+	}
+
 
 	private double computeConstantLogP(double[] exitRate, int[] nConstantSites, double[] freq,
 			boolean skipConsistencyCheck) {
@@ -727,15 +994,23 @@ public class EmatLikelihood extends TreeLikelihood {
 		byte[] currentState = new byte[dataInput.get().getSiteCount()];
 		List<Integer> unknownConstantSites = new ArrayList<>();
 		
+//		int numCat = cachedCategoryRates.length;
+//		double[] categoryRates = cachedCategoryRates;
+//		int[][] countAtStateAndCategory = new int[4][numCat];
+//		int[][] unknownCountAtStateAndCategory = new int[4][numCat];
+		
 		for (int site : nConstantSites) {
 			byte rootState = mutationStore.getRootState(site);
+			byte category = mutationStore.getSiteCategory(site);
 			
 			countAtState[rootState]++;
+//			countAtStateAndCategory[rootState][category]++;
 			currentState[site] = rootState;
 			
 			if (siteUnknownIndex[site] >= 0) {
 				unknownConstantSites.add(site);
 				unknownCountAtState[rootState]++;
+//				unknownCountAtStateAndCategory[rootState][category]++;
 			}
 		}
 
@@ -753,18 +1028,37 @@ public class EmatLikelihood extends TreeLikelihood {
 		
 		// sites with no unknowns can just use the total branch length
 		// sites with unknowns have to remove branch lengths that don't contribute to the likelihood
+		int numCat = cachedCategoryRates.length;
+		double[] categRates = cachedCategoryRates;
+		double[] categProportions = cachedCategoryProportions;
+		
 		for (int s = 0; s < 4; s++) {
 			int nonUnknownCount = countAtState[s] - unknownCountAtState[s];
-			logP += -exitRate[s] * totalBranchLength * nonUnknownCount;
+			
+			double max = Double.NEGATIVE_INFINITY; // account for underflow; should happen rarely but just in case
+			double[] mixtureModelTerms = new double[numCat];
+			
+			for (int c = 0; c < numCat; c++) {
+				mixtureModelTerms[c] += Math.log(categProportions[c]) + (-exitRate[s] * totalBranchLength * categRates[c]); // TODO: can possibly simplify this at some point
+				if (mixtureModelTerms[c] > max) {
+					max = mixtureModelTerms[c];
+				}
+			}
+			
+			double sumExp = 0.0;
+			for (int c = 0; c < numCat; c++) {
+				sumExp += Math.exp(mixtureModelTerms[c] - max);
+			}
+			
+			double mixtureModelTerm = max + Math.log(sumExp);
+			
+			logP += mixtureModelTerm * nonUnknownCount;
 			logP += Math.log(freq[s]) * countAtState[s];
 		}
-		
-		
+
 		if (!unknownConstantSites.isEmpty()) {
 			double[] effectiveLengths = effectiveBranchLengths(unknownConstantSites, totalBranchLength);
 			for (int k = 0; k < unknownConstantSites.size(); k++) {
-				int site = unknownConstantSites.get(k);
-				logP += -exitRate[currentState[site]] * effectiveLengths[k];
 				if (effectiveLengths[k] == 0.0) {
 					// if a site is only unknown, log likelihood should be 0
 					// remove the base state frequency contribution
@@ -772,6 +1066,32 @@ public class EmatLikelihood extends TreeLikelihood {
 					// or set logP = 0 to avoid unnecessary computation
 					logP = 0.0;
 				}
+				
+				int site = unknownConstantSites.get(k);
+				byte state = currentState[site];
+				
+//				int numCat = cachedCategoryRates.length;
+//				double[] categRates = cachedCategoryRates;
+//				double[] categProportions = cachedCategoryProportions;
+				
+				double max = Double.NEGATIVE_INFINITY;
+				double[] mixtureModelTerms = new double[numCat];
+				
+				for (int c = 0; c < numCat; c++) {
+					mixtureModelTerms[c] = Math.log(categProportions[c]) + (-exitRate[state] * effectiveLengths[k] * categRates[c]);
+					if (mixtureModelTerms[c] > max) {
+						max = mixtureModelTerms[c];
+					}
+				}
+				
+				double sumExp = 0.0;
+				for (int c = 0; c < numCat; c++) {
+					sumExp += Math.exp(mixtureModelTerms[c] - max);
+				}
+				
+				double mixtureModelTerm = max + Math.log(sumExp);
+				
+				logP += mixtureModelTerm;
 			}
 		}
 
@@ -935,7 +1255,28 @@ public class EmatLikelihood extends TreeLikelihood {
 	        
 	        double branchLengthNoUnknowns = effectiveBranchLength(touched, totalBranchLength);
 			
-	        cachedConstantLogP -= (-exitRate[oldRoot] * branchLengthNoUnknowns + Math.log(freq[oldRoot]));
+	        int numCat = cachedCategoryRates.length;
+	        double[] categRates = cachedCategoryRates;
+	        double[] categProportions = cachedCategoryProportions;
+	        
+	        double max = Double.NEGATIVE_INFINITY; // account for underflow; should happen rarely but just in case
+	        double[] mixtureModelTerms = new double[numCat];
+	        
+	        for (int c = 0; c < numCat; c++) {
+	        	mixtureModelTerms[c] = Math.log(categProportions[c]) + (-exitRate[oldRoot] * branchLengthNoUnknowns * categRates[c]);
+	        	if (mixtureModelTerms[c] > max) {
+	        		max = mixtureModelTerms[c];
+	        	}
+	        }
+	        
+	        double sumExp = 0.0;
+	        for (int c = 0; c < numCat; c++) {
+	        	sumExp += Math.exp(mixtureModelTerms[c] - max);
+	        }
+	        
+	        double mixtureModelTerm = max + Math.log(sumExp);
+	        
+	        cachedConstantLogP -= (mixtureModelTerm + Math.log(freq[oldRoot]));
 	        
 	        cachedZeroMutationSites = withoutSite(cachedZeroMutationSites, touched);
 	        cachedActiveSites = withSite(cachedActiveSites, touched);
@@ -954,7 +1295,29 @@ public class EmatLikelihood extends TreeLikelihood {
 	        }
 
 	        double branchLengthNoUnknowns = effectiveBranchLength(touched, totalBranchLength);
-	        cachedConstantLogP += (-exitRate[newRoot] * branchLengthNoUnknowns + Math.log(freq[newRoot]));
+	        
+	        int numCat = cachedCategoryRates.length;
+	        double[] categRates = cachedCategoryRates;
+	        double[] categProportions = cachedCategoryProportions;
+	        
+	        double max = Double.NEGATIVE_INFINITY;
+	        double[] mixtureModelTerms = new double[numCat];
+	        
+	        for (int c = 0; c < numCat; c++) {
+	        	mixtureModelTerms[c] = Math.log(categProportions[c]) + (-exitRate[newRoot] * branchLengthNoUnknowns * categRates[c]);
+	        	if (mixtureModelTerms[c] > max) {
+	        		max = mixtureModelTerms[c];
+	        	}
+	        }
+	        
+	        double sumExp = 0.0;
+	        for (int c = 0; c < numCat; c++) {
+	        	sumExp += Math.exp(mixtureModelTerms[c] - max);
+	        }
+	        
+	        double mixtureModelTerm = max + Math.log(sumExp);
+	        
+	        cachedConstantLogP += mixtureModelTerm + Math.log(freq[newRoot]);
 	        
 	        cachedZeroMutationSites = withSite(cachedZeroMutationSites, touched);
 	        cachedActiveSites = withoutSite(cachedActiveSites, touched);
@@ -1016,6 +1379,8 @@ public class EmatLikelihood extends TreeLikelihood {
 		return mutationStoreInput.get().getMutationTimes(nodeId, index);
 	}
 	
+	// 
+	
 	@Override
 	public boolean requiresRecalculation() {
 		// check if MutationStore changed
@@ -1042,6 +1407,10 @@ public class EmatLikelihood extends TreeLikelihood {
 		
 		storedCachedFreq = cachedFreq;
 		
+		storedCachedCategoryRates = cachedCategoryRates;
+		storedCachedCategoryProportions = cachedCategoryProportions;
+		storedCategoryCacheValid = categoryCacheValid;
+
 		// currentBranchCacheIndex mutated in place (like BeerLikelihoodCore.store())
 		System.arraycopy(currentBranchCacheIndex, 0, storedBranchCacheIndex, 0, currentBranchCacheIndex.length);
 
@@ -1064,13 +1433,17 @@ public class EmatLikelihood extends TreeLikelihood {
 		substModelCacheValid = storedSubstModelCacheValid;
 		
 		cachedFreq = storedCachedFreq;
-		
+
 		// pointer swap, not a copy: the buffer slot currentBranchCacheIndex pointed away from
 		// during this (rejected) proposal was never overwritten (writes always go to the OTHER
 		// slot, via 1 - index), so swapping back to it is a correct, free "undo"
 		int[] tmpBranchCacheIndex = currentBranchCacheIndex;
 		currentBranchCacheIndex = storedBranchCacheIndex;
 		storedBranchCacheIndex = tmpBranchCacheIndex;
+		
+		cachedCategoryRates = storedCachedCategoryRates;
+		cachedCategoryProportions = storedCachedCategoryProportions;
+		categoryCacheValid = storedCategoryCacheValid;
 
 		constantCore.restore();
 
