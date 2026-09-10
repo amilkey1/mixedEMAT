@@ -1328,8 +1328,13 @@ public class EmatLikelihood extends TreeLikelihood {
 	    double total = cachedConstantLogP;
 	    if (activeSites.length != 0) {
 	        // reached only when !super.requiresRecalculation(), so Q/exitRate/branch-rate are
-	        // guaranteed unchanged this call
-	        double activeLogP = computeLogPForMutations(Q, exitRate, activeSites, freq, false /* ratesChangedThisCall */);
+	        // guaranteed unchanged this call -- but the number of gamma categories can still be
+	        // >1, so this must branch exactly like computeEMATLogP() does, or +G's active-site
+	        // contribution is silently computed without rate heterogeneity whenever this cache
+	        // shortcut fires (only visible once +G is actually in use)
+	        int numCat = cachedCategoryRates.length;
+	        double activeLogP = (numCat == 1) ? computeLogPForMutations(Q, exitRate, activeSites, freq, false /* ratesChangedThisCall */)
+	                : computeLogPForMutationsWithGamma(Q, exitRate, activeSites, freq);
 	        if (Double.isInfinite(activeLogP)) {
 	            return Double.NEGATIVE_INFINITY;
 	        }

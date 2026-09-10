@@ -1,0 +1,179 @@
+package mixedemat.operators;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import beast.base.core.Description;
+import beast.base.core.Input;
+import beast.base.core.Input.Validate;
+import beast.base.inference.Operator;
+import beast.base.inference.StateNode;
+import beast.base.util.Randomizer;
+import beast.base.evolution.tree.Tree;                                                                                                                                                   import beast.base.evolution.tree.TreeInterface;
+import mixedemat.mutations.MutationStore;
+
+// this class checks if a root child has a mutation
+// if so, it changes the root state and moves the flipped child mutation to the other child
+
+@Description("moves root child mutation to other child")
+public class RootUniformOperator extends Operator {
+
+	public final Input<Tree> treeInput = new Input<>(
+			"tree", "tree containing mutations for the operator", Validate.REQUIRED);
+
+	public final Input<MutationStore> mutationStoreInput = new Input<>(
+			"mutationStore", "store containing the mutation events", Validate.REQUIRED);
+
+	private boolean lastMoveWasLeftFlip;
+	private boolean debug = true;
+	private int leftFlipAttempts = 0, leftFlipAccepts = 0, rightFlipAttempts = 0, rightFlipAccepts = 0;
+
+	// lets diagnostic tests turn on accept-tally logging without needing an XML Input
+	// for what is otherwise a pure debugging aid
+	public void setDebug(boolean debug) {
+		this.debug = debug;
+	}
+
+	@Override
+	public void initAndValidate() {
+		// TODO Auto-generated method stub
+
+	}
+
+	@Override
+	public double proposal() {
+		MutationStore mutationStore = mutationStoreInput.get();
+		Tree tree = treeInput.get();
+		
+		// for caching
+		mutationStore.clearTouchedSites(); 
+		
+		double logHastingsRatio = 0.0;
+		List<Integer> eligibleBranches = new ArrayList<>();
+		List<Integer> eligibleSites = new ArrayList<>();
+		List<Boolean> leftVsRight = new ArrayList<>(); // true is left, false is right
+		
+		int nSites = mutationStore.getMutationCountsPerSite().length;
+		
+		int leftId = -1;
+		int rightId = -1;
+		
+		// check if either child of root has a mutation and is eligible for this move, across sites
+		for (int site = 0; site < nSites; site++) {
+			leftId = tree.getRoot().getLeft().getNr();
+			rightId = tree.getRoot().getRight().getNr();
+			
+			boolean leftEligible = MutationMoveController.isEligibleForUniformRoot(mutationStore, leftId, rightId,  site);
+			boolean rightEligible = MutationMoveController.isEligibleForUniformRoot(mutationStore, rightId, leftId, site);
+			
+			if (!leftEligible && !rightEligible) {
+				continue; // site is not eligible
+			}
+			if (leftEligible) {
+				eligibleBranches.add(leftId);
+				eligibleSites.add(site);
+				
+			}
+			if (rightEligible) {
+				eligibleBranches.add(rightId);
+				eligibleSites.add(site);
+			}
+		}
+		
+		if (eligibleBranches.size() == 0) {
+			return Double.NEGATIVE_INFINITY; // move is invalid
+		}
+		
+		// choose a random candidate
+		int rand = Randomizer.nextInt(eligibleBranches.size()); // randomizer goes up to but not including the boundary
+		int candidateId = eligibleBranches.get(rand);
+		int otherId = (candidateId == leftId) ? rightId : leftId;
+
+		int site = eligibleSites.get(rand);
+
+		if (debug) {
+			lastMoveWasLeftFlip = (candidateId == leftId);
+			if (lastMoveWasLeftFlip) leftFlipAttempts++; else rightFlipAttempts++;
+
+			if ((leftFlipAttempts + rightFlipAttempts) % 100 == 0) {
+				System.err.println("leftFlip=" + leftFlipAccepts + "/" + leftFlipAttempts
+						+ " rightFlip=" + rightFlipAccepts + "/" + rightFlipAttempts);
+			}
+		}
+		
+		// before making the move, record how many mutations are eligible on each sie
+		boolean chosenSiteLeftEligibleBefore = MutationMoveController.isEligibleForUniformRoot(mutationStore, leftId, rightId, site);
+		boolean chosenSiteRightEligibleBefore = MutationMoveController.isEligibleForUniformRoot(mutationStore, rightId, leftId, site);
+		int siteEligibleCountBefore = (chosenSiteLeftEligibleBefore ? 1 : 0) + (chosenSiteRightEligibleBefore ? 1 : 0);
+
+		// find the earliest mutation on the branch
+		int mutationIndex = MutationMoveController.earliestMutationIndex(mutationStore, candidateId, site);
+		
+		// get mutation start and end state
+		byte startState = mutationStore.getFromState(candidateId, mutationIndex);		
+		byte endState = mutationStore.getToState(candidateId, mutationIndex);
+		
+		// change root state to that start state
+		mutationStore.setRootState(site, endState);
+		
+		// delete mutation
+		mutationStore.releaseRootFlipCompensation(candidateId, mutationIndex);
+		mutationStore.removeMutation(candidateId, mutationIndex);
+		
+		// add reverse mutation to the other child (endState and startState are now reversed)
+		// gap may be bounded by other mutations at this site on this branch
+		double gapEnd = MutationMoveController.gapBeforeEarliestMutation(mutationStore, otherId, site, -1);
+		double t1 = Randomizer.nextDouble() * gapEnd;
+		
+		double gapEndBackward = MutationMoveController.gapBeforeEarliestMutation(mutationStore, candidateId, site, -1);
+		
+		mutationStore.addMutationToNode(otherId, site, endState, startState, t1);
+		
+		int newIndex = mutationStore.getMutationCount(otherId) - 1; // subtract 1 because array starts at 0
+		MutationMoveController.tagIfFormsRoundTrip(mutationStore, otherId, site, endState, startState, t1, newIndex);
+		
+		// qforward =
+		// 1 / num eligible mutations forward - should be max of 2
+		// 1 / gap length of target branch
+		
+		// qbackward =
+		// 1 / num eligible mutations backward - should be max of 2
+		// 1 / gap length of target branch
+		
+		// check how many sites are eligible on each child now
+		boolean chosenSiteLeftEligibleAfter = MutationMoveController.isEligibleForUniformRoot(mutationStore, leftId, rightId, site);
+		boolean chosenSiteRightEligibleAfter = MutationMoveController.isEligibleForUniformRoot(mutationStore, rightId, leftId, site);
+		int siteEligibleCountAfter = (chosenSiteLeftEligibleAfter ? 1 : 0) + (chosenSiteRightEligibleAfter ? 1 : 0);
+		int nEligibleAfter = eligibleBranches.size() - siteEligibleCountBefore + siteEligibleCountAfter;
+		
+		double logQForward = -Math.log(eligibleBranches.size()) - Math.log(gapEnd);
+		double logQBackward = -Math.log(nEligibleAfter) - Math.log(gapEndBackward);
+		
+		logHastingsRatio = logQBackward - logQForward;
+		
+		return logHastingsRatio;
+	}
+
+	@Override
+	public void accept() {
+		super.accept();
+		if (debug) {
+			if (lastMoveWasLeftFlip) {
+				leftFlipAccepts++;
+			}
+			else {
+				rightFlipAccepts++;
+			}
+		}
+	}
+		
+	@Override
+	public List<StateNode> listStateNodes() {
+		List<StateNode> stateNodes = new ArrayList<>();
+		if (mutationStoreInput.get() != null) {
+			stateNodes.add(mutationStoreInput.get());
+		}
+		return stateNodes;
+	}	
+
+}

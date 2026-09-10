@@ -54,7 +54,11 @@
     </substModel>
     
 	<!-- Site Model -->
-    <siteModel id="siteModel" spec="SiteModel" substModel="@substModel"/>
+    <!-- <siteModel id="siteModel" spec="SiteModel" substModel="@substModel"/> -->
+    <!-- Site Model -->
+    <siteModel id="siteModel" spec="SiteModel" substModel="@substModel" gammaCategoryCount="4">
+    <parameter id="gammaShape" spec="parameter.RealParameter" name="shape">0.5</parameter>
+    </siteModel>
     
 	<!-- clock model -->
     <branchRateModel id="strictClock" spec="beast.base.evolution.branchratemodel.StrictClockModel" clock.rate="@clockRate"/>
