@@ -727,6 +727,21 @@ public class MutationStore extends StateNode {
 		
 		changedSinceLastStore = true;
 	}
+	
+	// clears pairPartner tag on mutation and partner
+	// call before retagging another pairing (like 2 pairs in a row) for a mutation that already had a tag
+	// ex. existing pair A -> C C -> A; T -> A gets inserted before the pair; we now have 2 eligible pairs
+	public void releasePairTag(int nodeId, int index) {
+		int partner = pairPartner[nodeId][index];
+		if (partner == -1) {
+			return;
+		}
+		startEditing(null);
+		pairPartner[nodeId][index] = -1;
+		pairPartner[nodeId][partner] = -1;
+		setEverythingDirty(true);
+		changedSinceLastStore = true;
+	}
 
 	// mints a fresh id for tagging a new RootStateOperator compensating pair
 	public long newRootFlipId() {

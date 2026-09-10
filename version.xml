@@ -15,7 +15,8 @@
         <provider classname="mixedemat.operators.MutationMoveController"/>
         <provider classname="mixedemat.operators.MutationTriangleOperator"/>
         <provider classname="mixedemat.operators.MutationDetourOperator"/>
-         <provider classname="mixedemat.operators.RootStateOperator"/>
+        <provider classname="mixedemat.operators.RootStateOperator"/>
+        <provider classname="mixedemat.operators.RootUniformOperator"/>
         
         <provider classname="mixedemat.mutations.MutationStore"/>
         

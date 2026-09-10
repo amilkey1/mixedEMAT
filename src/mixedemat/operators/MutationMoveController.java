@@ -14,6 +14,7 @@ import beast.base.evolution.tree.Node;
 import beast.base.evolution.tree.TreeInterface;
 import beast.base.util.Randomizer;
 import mixedemat.mutations.MutationStore;
+import mixedemat.mutations.MutationStore.Mutation;
 
 // holds functions that handle the mutation branch operator moves
 // helper functions to implement the moves
@@ -407,5 +408,106 @@ public class MutationMoveController {
 			mutationStore.tagAsPair(nodeId, newIndex, nextIndex);
 		}
 	}
+	
+	// check if either child is eligible for uniform root operator
+	static boolean isEligibleForUniformRoot(MutationStore mutationStore, int nodeId, int otherId, int site) {
+	    int earliestIndex = earliestMutationIndex(mutationStore, nodeId, site);
+	    if (earliestIndex == -1) {
+	        return false; // no mutation for this site on this branch
+	    }
+	    if (mutationStore.getFromState(nodeId, earliestIndex) != mutationStore.getRootState(site)) {
+	        return false; // earliest mutation isn't same state as root (shouldn't happen but check)
+	    }
+	    return MutationMoveController.gapBeforeEarliestMutation(mutationStore, otherId, site, -1) > 0.0;
+	}
+	
+	static int earliestMutationIndex(MutationStore mutationStore, int nodeId, int site) {
+	    int bestIndex = -1;
+	    double bestTime = Double.POSITIVE_INFINITY;
+	    int count = mutationStore.getMutationCount(nodeId);
+	    for (int i = 0; i < count; i++) {
+	        if (mutationStore.getSiteIndex(nodeId, i) != site) {
+	            continue;
+	        }
+	        double t = mutationStore.getMutationTimes(nodeId, i);
+	        if (t < bestTime) {
+	            bestTime = t;
+	            bestIndex = i;
+	        }
+	    }
+	    return bestIndex; // -1 if this branch has no mutation for this site
+	}
+	
+	// check if a chain has another untagged mutation that would also make a valid round trip pair
+	static List<int[]> findAlternateRemovablePairs(MutationStore mutationStore, TreeInterface tree) {
+		List<int[]> alternates = new ArrayList<>();
+		for (int [] pair: mutationStore.getAddedMutationPairs()) {
+			int nodeId = pair[0], x = pair[1], y = pair[2];
+			int site = mutationStore.getSiteIndex(nodeId, x);
+			
+	        List<Integer> run = new ArrayList<>();
+	        run.add(x);
+	        run.add(y);
+	        
+	        int cur = x;
+	        while (true) {
+	        	int before = adjacentMutationIndex(mutationStore, nodeId, site, x, true);
+	            if (before == -1 || mutationStore.getPairPartner(nodeId, before) != -1
+	                    || !formsRoundTrip(mutationStore, nodeId, before, cur)) {
+	                break;
+	            }
+	            run.add(0, before);
+	            cur = before;
+	        }
+	        
+	        cur = y;
+	        while (true) {
+	            int after = adjacentMutationIndex(mutationStore, nodeId, site, cur, false);
+	            if (after == -1 || mutationStore.getPairPartner(nodeId, after) != -1
+	                    || !formsRoundTrip(mutationStore, nodeId, cur, after)) {
+	                break;
+	            }
+	            run.add(after);
+	            cur = after;
+	        }
+	        
+	        for (int i = 0; i < run.size() - 1; i++) {
+	            int a = run.get(i), b = run.get(i + 1);
+	            if (a == x && b == y) continue; // already included via getAddedMutationPairs()
+	            alternates.add(new int[] {nodeId, a, b});
+	        }
+	        
+		}
+			return alternates;
+	}
+		
+		// true if q, immediately after p, exactly reverses p
+		private static boolean formsRoundTrip(MutationStore store, int nodeId, int p, int q) {
+			return store.getFromState(nodeId, q) == store.getToState(nodeId, p)
+					&& store.getToState(nodeId, q) == store.getFromState(nodeId, p);
+		}
+		
+		// index of the mutation on nodeId / site just before or after refIndex in time, or -1
+		private static int adjacentMutationIndex(MutationStore mutationStore, int nodeId, int site, int refIndex, boolean earlier) {
+			double refTime = mutationStore.getMutationTimes(nodeId, refIndex);
+			int best = -1;
+			double bestTime = earlier ? Double.NEGATIVE_INFINITY : Double.POSITIVE_INFINITY;
+			int count = mutationStore.getMutationCount(nodeId);
+			for (int i = 0; i < count; i++) {
+				if (i == refIndex || mutationStore.getSiteIndex(nodeId, i) != site) {
+					continue;
+				}
+				double t = mutationStore.getMutationTimes(nodeId, i);
+				if (earlier && t < refTime && t >bestTime) {
+					bestTime = t;
+					best = i;
+				}
+				if (!earlier && t > refTime && t < bestTime) {
+					bestTime = t;
+					best = i;
+				}
+			}
+			return best;
+		}
 
 }

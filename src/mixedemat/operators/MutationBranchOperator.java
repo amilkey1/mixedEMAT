@@ -66,6 +66,7 @@ public class MutationBranchOperator extends Operator {
 		}
 		
 		List<int[]> mutationPairs = mutationStore.getAddedMutationPairs();
+		mutationPairs.addAll(MutationMoveController.findAlternateRemovablePairs(mutationStore, tree));
 		
 		if (debug) {
 			int totalPairs = mutationPairs.size();
@@ -105,8 +106,12 @@ public class MutationBranchOperator extends Operator {
 		// get random site within 2+ class
 		// based on pair count not raw mutation count because remove mutations can only remove pairs
 		// if there's a singleton mutation, it's not removable so the site shouldn't be eligible
-		int[] pairCounts = mutationStore.getPairCountsPerSite();
-		List<Integer> highSites = MutationMoveController.sitesInCountRange(pairCounts, 1, Integer.MAX_VALUE);
+		
+//		int[] pairCounts = mutationStore.getPairCountsPerSite();
+		int[] mutationCounts = mutationStore.getMutationCountsPerSite();
+		List<Integer> highSites = MutationMoveController.sitesInCountRange(mutationCounts, 2, Integer.MAX_VALUE);
+		
+//		List<Integer> highSites = MutationMoveController.sitesInCountRange(pairCounts, 1, Integer.MAX_VALUE);
 		
 		if (highSites.isEmpty()) {
 			return Double.NEGATIVE_INFINITY; // no sites are in class 2+, so no pair can be added under this operator
@@ -150,12 +155,21 @@ public class MutationBranchOperator extends Operator {
 		mutationStore.addMutationPair(nodeId, site, baseState, intermediateState, t1, t2);
 
 		// log Hastings ratio log(q(reverse aka delete proposal)) - log(q(forward aka add proposal))
+//		int[] pairCountsAfter = mutationStore.getPairCountsPerSite();
+
+//		List<int[]> addedPairsAfter = mutationStore.getAddedMutationPairs();
+//		List<int[]> eligiblePairsAfter = MutationMoveController.filterPairsBySiteCountRange(addedPairsAfter, mutationStore,
+//				pairCountsAfter, 2, Integer.MAX_VALUE);
+		
 		int[] pairCountsAfter = mutationStore.getPairCountsPerSite();
-
+		
 		List<int[]> addedPairsAfter = mutationStore.getAddedMutationPairs();
+		addedPairsAfter.addAll(MutationMoveController.findAlternateRemovablePairs(mutationStore, tree));
+		
+		int[] mutationCountsAfter = mutationStore.getMutationCountsPerSite();
 		List<int[]> eligiblePairsAfter = MutationMoveController.filterPairsBySiteCountRange(addedPairsAfter, mutationStore,
-				pairCountsAfter, 2, Integer.MAX_VALUE);
-
+		        mutationCountsAfter, 4, Integer.MAX_VALUE);
+		
 		int totalLocalPairsAfter = 0;
 		for (int[] p : eligiblePairsAfter) {
 			if (p[0] == nodeId && mutationStore.getSiteIndex(p[0], p[1]) == site) totalLocalPairsAfter++;
@@ -200,14 +214,19 @@ public class MutationBranchOperator extends Operator {
 		TreeInterface tree = treeInput.get();
 		int stateCount = 4;
 		
-		int[] pairCounts = mutationStore.getPairCountsPerSite();
-		List<int[]> eligiblePairs = MutationMoveController.filterPairsBySiteCountRange(mutationPairs, mutationStore, pairCounts, 2, Integer.MAX_VALUE);
-
+		int[] mutationCounts = mutationStore.getMutationCountsPerSite();
+//		int[] pairCounts = mutationStore.getPairCountsPerSite();
+//		List<int[]> eligiblePairs = MutationMoveController.filterPairsBySiteCountRange(mutationPairs, mutationStore, pairCounts, 2, Integer.MAX_VALUE);
+		List<int[]> eligiblePairs = MutationMoveController.filterPairsBySiteCountRange(mutationPairs, mutationStore, mutationCounts, 4, Integer.MAX_VALUE);
+		
 		if (eligiblePairs.isEmpty()) {
 			return Double.NEGATIVE_INFINITY	;
 		}
 
-		int nHigh = MutationMoveController.sitesInCountRange(pairCounts, 1, Integer.MAX_VALUE).size();
+//		int nHigh = MutationMoveController.sitesInCountRange(pairCounts, 1, Integer.MAX_VALUE).size();
+		
+//		int nHigh = MutationMoveController.sitesInCountRange(mutationCounts, 1, Integer.MAX_VALUE).size();
+		int nHigh = MutationMoveController.sitesInCountRange(mutationCounts, 2, Integer.MAX_VALUE).size();
 		
 		int[] pair = MutationMoveController.pickPairWeightedByBranchLength(eligiblePairs, tree); // choose from only eligible mutations
 
@@ -224,6 +243,15 @@ public class MutationBranchOperator extends Operator {
 		double[] gapAfterRemoval = MutationMoveController.findGapBoundsExcluding(
 				mutationStore, nodeId, site, gapTime, firstIndex, secondIndex);
 		double gapLengthAfterRemoval = gapAfterRemoval[1] - gapAfterRemoval[0];
+		
+		// retag chosen candidate before removing if it's an alternate (not already tagged)
+		if (!mutationStore.isAddedPair(nodeId, firstIndex, secondIndex)) {
+			// alternate pairing
+			// release whichever of indexA or indexB currently holds a different tag
+		    if (mutationStore.getPairPartner(nodeId, firstIndex) != -1) mutationStore.releasePairTag(nodeId, firstIndex);
+		    if (mutationStore.getPairPartner(nodeId, secondIndex) != -1) mutationStore.releasePairTag(nodeId, secondIndex);
+		    mutationStore.tagAsPair(nodeId, firstIndex, secondIndex);
+		}
 		
 		mutationStore.removeMutationPair(nodeId, firstIndex, secondIndex);
 		
