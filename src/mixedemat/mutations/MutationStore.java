@@ -75,7 +75,8 @@ public class MutationStore extends StateNode {
     public boolean wasTouchedSiteConstant() { return touchedSiteWasConstant; }
     public byte getTouchedSiteOldRootState() { return touchedSiteOldRootState; }
     
-    private boolean changedSinceLastStore = false;
+    // starts true so the very first store() call always takes a real snapshot
+    private boolean changedSinceLastStore = true;
 
     // make a mutation object to hold information about a single mutation event
     public record Mutation(int nodeId, int site, byte fromState, byte toState, double time) {}

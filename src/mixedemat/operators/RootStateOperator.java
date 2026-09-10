@@ -29,7 +29,7 @@ public class RootStateOperator extends Operator {
             "mutationStore", "store containing the mutation events", Validate.REQUIRED);
     
 	private boolean lastMoveWasUp;
-	private boolean debug = false;
+	private boolean debug = true;
 	private int upAttempts = 0, upAccepts = 0, downAttempts = 0, downAccepts = 0;
 
 	// lets diagnostic tests (e.g. RootFlipStrandingCheckTest, RootFlipImbalanceByOperatorGroupTest)

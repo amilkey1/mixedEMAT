@@ -29,7 +29,7 @@ public class MutationTriangleOperator extends Operator {
      public final Input<MutationStore> mutationStoreInput = new Input<>("mutationStore", "store containing mutation events", Validate.REQUIRED);
 
 	private boolean lastMoveWasUp;
-	private boolean debug = false;
+	private boolean debug = true;
 	private int upAttempts = 0, upAccepts = 0, downAttempts = 0, downAccepts = 0;
 
 	@Override
@@ -114,7 +114,12 @@ public class MutationTriangleOperator extends Operator {
 	        mutationStore.removeMutation(tipNodeId, tipFirst);
 	        mutationStore.removeMutation(sisterNodeId, sisterFirst);
 	        mutationStore.addMutationToNode(parentNodeId, site, fromState, toState, newTime);
-	        
+
+	        // if the parent branch already had a mutation immediately following this merged one,
+	        // and it exactly reverses it, tag as pair
+	        int newParentIndex = mutationStore.getMutationCount(parentNodeId) - 1;
+	        MutationMoveController.tagIfFormsRoundTrip(mutationStore, parentNodeId, site, fromState, toState, newTime, newParentIndex);
+
 	        // gap near the parent end (time 0) of each child branch
 	        // find the gap up to the next mutation on each child branch
 	        double[] gapOne = MutationMoveController.findGapBounds(mutationStore, tipNodeId, site, 0.0);

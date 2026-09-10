@@ -1,0 +1,99 @@
+package mixedemat.operators;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotEquals;
+
+import java.lang.reflect.Method;
+
+import org.junit.Test;
+
+import beast.base.evolution.alignment.Alignment;
+import beast.base.evolution.alignment.Sequence;
+import beast.base.evolution.tree.Node;
+import beast.base.evolution.tree.TreeParser;
+import beast.base.util.Randomizer;
+import mixedemat.mutations.MutationStore;
+
+/**
+ * Regression test for a stranding bug in {@link MutationTriangleOperator#pushMutationDown}: unlike
+ * its sibling {@code pushMutationUp} (which correctly tags any round trip its own insertions form,
+ * via {@link MutationMoveController#tagIfFormsRoundTrip}), {@code pushMutationDown}'s merged
+ * mutation was never checked for pairing at all. Worse, even after adding that check, the shared
+ * {@code tagIfFormsRoundTrip} helper only searched FORWARD in time for a reversing neighbor -- but
+ * {@code pushMutationDown} places its merged mutation chronologically AFTER whatever already exists
+ * on the parent branch, so the reversing neighbor sits BEFORE it. Both gaps left the resulting
+ * round trip permanently untagged and hence invisible to
+ * {@code MutationClassOperator}/{@code MutationBranchOperator}'s pair-discovery (which only finds
+ * {@code pairPartner}-tagged pairs) -- confirmed via a live histogram diagnostic showing a chain
+ * that reached S=2 during burn-in never revisited S=0 for the entire remainder of a 4,000,000
+ * iteration run. See {@code mutationstore_changed_since_last_store_default_false_corruption_bug}'s
+ * sibling investigation in memory for the full trace.
+ */
+public class MutationTriangleOperatorPushDownTaggingTest {
+
+    private static final byte A = 0;
+    private static final byte C = 1;
+
+    @Test
+    public void mergedMutationGetsTaggedAsRoundTripPair() throws Exception {
+        Alignment data = new Alignment();
+        data.initByName(
+                "sequence", new Sequence("Taxon1", "A"),
+                "sequence", new Sequence("Taxon2", "A"),
+                "sequence", new Sequence("Taxon3", "A"),
+                "sequence", new Sequence("Taxon4", "A"),
+                "dataType", "nucleotide");
+
+        TreeParser tree = new TreeParser();
+        tree.initByName(
+                "taxa", data,
+                "newick", "(((Taxon1:1.0,Taxon2:1.0):1.0,Taxon3:1.0):1.0,Taxon4:1.0);",
+                "IsLabelledNewick", true,
+                "adjustTipHeights", false);
+
+        MutationStore store = new MutationStore();
+        store.initByName("tree", tree, "data", data);
+
+        int i12Id = -1, taxon1Id = -1, taxon2Id = -1;
+        for (Node n : tree.getInternalNodes()) {
+            if (n.getChildCount() == 2 && n.getChild(0).isLeaf() && n.getChild(1).isLeaf()) {
+                i12Id = n.getNr();
+            }
+        }
+        for (Node n : tree.getExternalNodes()) {
+            if (n.getID().equals("Taxon1")) taxon1Id = n.getNr();
+            if (n.getID().equals("Taxon2")) taxon2Id = n.getNr();
+        }
+
+        // i12 already carries a mutation EARLY on its branch; Taxon1/Taxon2 each carry a matching
+        // reversing mutation that pushMutationDown should merge onto i12, chronologically AFTER
+        // the existing one -- exactly the ordering that exposed the missing-tag bug
+        store.addMutationToNode(i12Id, 0, A, C, 0.2);
+        store.addMutationToNode(taxon1Id, 0, C, A, 0.3);
+        store.addMutationToNode(taxon2Id, 0, C, A, 0.3);
+
+        MutationTriangleOperator op = new MutationTriangleOperator();
+        op.initByName("tree", tree, "mutationStore", store, "weight", 1.0);
+
+        Method pushDown = MutationTriangleOperator.class.getDeclaredMethod("pushMutationDown", double.class);
+        pushDown.setAccessible(true);
+
+        Randomizer.setSeed(1);
+        double logHastings = (double) pushDown.invoke(op, 0.5);
+        assertNotEquals("expected the merge to be a valid move with a matching sister pair present",
+                Double.NEGATIVE_INFINITY, logHastings, 0.0);
+
+        assertEquals("Taxon1's mutation should have been merged away", 0, store.getMutationCount(taxon1Id));
+        assertEquals("Taxon2's mutation should have been merged away", 0, store.getMutationCount(taxon2Id));
+        assertEquals("i12 should now hold both the original and merged mutation", 2, store.getMutationCount(i12Id));
+
+        // the two mutations now on i12 form a genuine round trip (A->C then C->A) -- they must be
+        // tagged as a pair, or MutationClassOperator/MutationBranchOperator can never discover and
+        // remove them, permanently stranding this site above its true baseline mutation count
+        int partner0 = store.getPairPartner(i12Id, 0);
+        int partner1 = store.getPairPartner(i12Id, 1);
+        assertNotEquals("the two round-trip mutations on i12 must be tagged as a pair", -1, partner0);
+        assertEquals(1, partner0);
+        assertEquals(0, partner1);
+    }
+}

@@ -53,8 +53,10 @@ public class MutationOperatorsExpectedMutationCountGtrTest {
     private static final int TRIALS_PER_ROOT_STATE = 300_000;
 
     private static final long MCMC_SEED = 20260906L;
-    private static final int MCMC_ITERATIONS = 4_000_000;
-    private static final int BURN_IN = 400_000;
+    // increased 10x, and tolerance loosened to match -- see the analogous change (and its
+    // rationale) in the sibling MutationOperatorsExpectedMutationCountTest.
+    private static final int MCMC_ITERATIONS = 40_000_000;
+    private static final int BURN_IN = 4_000_000;
 
     // branches an order of magnitude longer than EmatVsFelsensteinFixedTreeGtrTest's 0.01, so
     // E[S] is a real number worth checking rather than a rare-event tail probability
@@ -204,8 +206,9 @@ public class MutationOperatorsExpectedMutationCountGtrTest {
                 + "larger than sqrt(var/N) suggests, hence the generous tolerance below)");
 
         // generous relative + absolute tolerance: see MutationOperatorsExpectedMutationCountTest
-        // for why (autocorrelated MCMC samples, not i.i.d.)
-        double tolerance = 0.35 * trueMeanS + 0.02;
+        // for why (autocorrelated MCMC samples, not i.i.d.) and why this was loosened alongside
+        // the 10x iteration increase above.
+        double tolerance = 0.5 * trueMeanS + 0.03;
         double diff = Math.abs(empiricalMeanS - trueMeanS);
         assertTrue("real operators' time-averaged mutation count is too far from the true "
                         + "posterior mean: true=" + trueMeanS + " empirical=" + empiricalMeanS

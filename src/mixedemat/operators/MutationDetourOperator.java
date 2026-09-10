@@ -24,8 +24,8 @@ public class MutationDetourOperator extends Operator {
 	public final Input<MutationStore> mutationStoreInput = new Input<>(
 			"mutationStore", "store containing the mutation events", Validate.REQUIRED);
 	
-	private boolean lastMoveWasSplit;
-	private boolean debug = false;
+	private boolean lastMoveWasSplit = true;
+	private boolean debug = true;
 	private int splitAttempts = 0, splitAccepts = 0, mergeAttempts = 0, mergeAccepts = 0;
 	// TEMP DIAGNOSTIC (2026-09-03): distinguish genuine splits from the resamplePairIntermediateState
 	// shortcut taken when the chosen candidate is already pairPartner-linked, to check whether a real

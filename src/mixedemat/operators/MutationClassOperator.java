@@ -33,7 +33,7 @@ public class MutationClassOperator extends Operator {
 			"mutationStore", "store contianing the mutation events", Validate.REQUIRED);
 
 	private boolean lastMoveWasUp;
-	private boolean debug = false;
+	private boolean debug = true;
 	private int upAttempts = 0, upAccepts = 0, downAttempts = 0, downAccepts = 0;
 
 	@Override

@@ -192,20 +192,7 @@ public class MutationMoveController {
     		int count = mutationStore.getMutationCount(nodeId);
 
     		for (int i = 0; i < count; i++) {
-    			// RE-ENABLED 2026-09-03: disabling this (as an experiment matching Triangle's)
-    			// caused a severe regression -- MutationOperatorsExploreFixedTreePosteriorTest's
-    			// constant site visited S>=2 ~7000x more often than the true posterior predicts,
-    			// and every expected-mutation-count test overshot true E[S] by 1.6x-39x. Unlike
-    			// Triangle's exclusion (confirmed safe to disable), this one is NOT safe to disable.
-    			// Diagnosed 2026-09-03: with only RootStateOperator+Detour, the joint chain settles
-    			// into a STABLE but WRONG plateau (E[S] ~2.9 vs true ~1.08, bounded max ~6, not
-    			// growing further over 6M iterations). Root cause: releaseRootFlipCompensation is
-    			// called unconditionally the instant a tagged mutation is split -- permanently, even
-    			// if proposeMerge later perfectly reverses the split back to one ordinary mutation.
-    			// Confirmed adding tagIfFormsRoundTrip to proposeSplit does NOT help (identical
-    			// plateau) -- unlike Triangle, which relocates a mutation intact, Detour fragments
-    			// it into two different sub-transitions, neither of which IS the original transition.
-    			// See detour_rootflip_exclusion_confirmed_unsafe memory for details.
+    			// needs to be enabled to reach expected number of mutations
     			if (mutationStore.getRootFlipId(nodeId, i) != -1) {
     				continue;
     			}
@@ -245,10 +232,7 @@ public class MutationMoveController {
     				int firstIndex = indices.get(k);
     				int secondIndex = indices.get(k + 1);
     				
-    				// RE-ENABLED 2026-09-03: see findDetourSplitCandidates above -- disabling this
-    				// caused a severe regression, confirmed via MutationOperatorsExploreFixedTreePosteriorTest
-    				// and the expected-mutation-count tests. Not safe to disable, unlike Triangle's.
-    				// See detour_rootflip_exclusion_confirmed_unsafe memory for the full diagnosis.
+    				// must be enabled to reach expected number of mutations
     				if (mutationStore.getRootFlipId(nodeId, firstIndex) != -1 || mutationStore.getRootFlipId(nodeId, secondIndex) != -1) {
     					continue;
     				}
@@ -334,10 +318,8 @@ public class MutationMoveController {
     	return sites;
     }
     
-    // sites eligible for root state operator's flip down move: finds tagged compensating
-    // mutation pairs by matching rootFlipId, wherever their branches currently sit in the tree
-    // (not by asking which nodes are the root's CURRENT children - a mutation's branch can
-    // move away from the root via WilsonBalding/SubtreeSlide, but its tag travels with it).
+    // sites eligible for root state operator's flip down move
+    // find tagged compensating mutation pairs
     // returns {site, nodeIdA, indexA, nodeIdB, indexB}
     static List<int[]> findRootFlipDownEligibleSites(MutationStore mutationStore, TreeInterface tree) {
     	Map<Long, int[]> firstSeen = new HashMap<>(); // flipId -> {nodeId, index}
@@ -381,6 +363,8 @@ public class MutationMoveController {
 		int count = mutationStore.getMutationCount(nodeId);
 		int nextIndex = -1;
 		double nextTime = Double.POSITIVE_INFINITY;
+		int prevIndex = -1;
+		double prevTime = Double.NEGATIVE_INFINITY;
 
 		for (int i = 0; i < count; i++) {
 			if (i == newIndex || mutationStore.getSiteIndex(nodeId, i) != site) {
@@ -391,21 +375,25 @@ public class MutationMoveController {
 				nextTime = t;
 				nextIndex = i;
 			}
+			if (t < newTime && t > prevTime) {
+				prevTime = t;
+				prevIndex = i;
+			}
 		}
 
-		if (nextIndex == -1) {
-			return; // nothing existing on this branch at this site to pair with
-		}
-
-		if (mutationStore.getPairPartner(nodeId, nextIndex) != -1) {
-			// already tagged as pair with another mutation
-			// do nothing to avoid overwriting that tag
+		// check the next mutation in time, does it reverse the current mutation?
+		if (nextIndex != -1 && mutationStore.getPairPartner(nodeId, nextIndex) == -1
+				&& mutationStore.getFromState(nodeId, nextIndex) == pushedToState
+				&& mutationStore.getToState(nodeId, nextIndex) == pushedFromState) {
+			mutationStore.tagAsPair(nodeId, newIndex, nextIndex);
 			return;
 		}
 
-		if (mutationStore.getFromState(nodeId, nextIndex) == pushedToState
-				&& mutationStore.getToState(nodeId, nextIndex) == pushedFromState) {
-			mutationStore.tagAsPair(nodeId, newIndex, nextIndex);
+		// check the previous mutation in time, does the new one reverse it?
+		if (prevIndex != -1 && mutationStore.getPairPartner(nodeId, prevIndex) == -1
+				&& mutationStore.getFromState(nodeId, prevIndex) == pushedToState
+				&& mutationStore.getToState(nodeId, prevIndex) == pushedFromState) {
+			mutationStore.tagAsPair(nodeId, prevIndex, newIndex);
 		}
 	}
 	

@@ -15,10 +15,10 @@
     <!-- Alignment -->
     <data id="alignment" dataType="nucleotide">
         <sequence id="seq_Taxon1" taxon="Taxon1" totalcount="4">AAAAA</sequence>
-        <sequence id="seq_Taxon2" taxon="Taxon2" totalcount="4">TAAAA</sequence>
-        <sequence id="seq_Taxon3" taxon="Taxon3" totalcount="4">CAAA?</sequence>
-        <sequence id="seq_Taxon4" taxon="Taxon4" totalcount="4">G?AA?</sequence>
-        <sequence id="seq_Taxon5" taxon="Taxon5" totalcount="4">GAA?A</sequence>
+        <sequence id="seq_Taxon2" taxon="Taxon2" totalcount="4">AAAAA</sequence>
+        <sequence id="seq_Taxon3" taxon="Taxon3" totalcount="4">AAAAA</sequence>
+        <sequence id="seq_Taxon4" taxon="Taxon4" totalcount="4">AAAAA</sequence>
+        <sequence id="seq_Taxon5" taxon="Taxon5" totalcount="4">AAAAA</sequence>
 
     </data>
     
@@ -77,7 +77,7 @@
         taxa="@alignment" IsLabelledNewick="true" adjustTipHeights="false"/>
 
     <!-- MCMC settings -->
-    <run id="mcmc" spec="MCMC" chainLength="10000000">
+    <run id="mcmc" spec="MCMC" chainLength="100000">
     
     	<state id="state" storeEvery="1">
     	<stateNode idref="tree"/>
@@ -123,31 +123,31 @@
               spec="mixedemat.operators.MutationTriangleOperator" 
               tree="@tree"
               mutationStore="@mutationStore"
-              weight="0.0"/>
+              weight="1.0"/>
               
 		<operator id="MutationTimeOperator" 
               spec="mixedemat.operators.MutationTimeOperator" 
               tree="@tree"
               mutationStore="@mutationStore"
-              weight="0.0"/>
+              weight="1.0"/>
               
 		<operator id="MutationBranchOperator" 
               spec="mixedemat.operators.MutationBranchOperator" 
               tree="@tree"
               mutationStore="@mutationStore"
-              weight="0.0"/>
+              weight="1.0"/>
               
         <operator id="MutationClassOperator"
       		spec="mixedemat.operators.MutationClassOperator"
       		tree="@tree"
       		mutationStore="@mutationStore"
-      		weight="0.0"/>
+      		weight="1.0"/>
       		
       	<operator id="MutationDetourOperator"
       		spec="mixedemat.operators.MutationDetourOperator"
       		tree="@tree"
       		mutationStore="@mutationStore"
-      		weight="0.0"/>
+      		weight="1.0"/>
       		
 		<operator id="RootStateOperator"
       		spec="mixedemat.operators.RootStateOperator"
@@ -196,7 +196,7 @@
 		</logger>
         
 		<!-- Tree file output-->
-		<logger id="treelog" spec="Logger" fileName="sample.trees" logEvery="1" mode="tree">
+		<logger id="treelog" spec="Logger" fileName="sample.trees" logEvery="100" mode="tree">
 			<log idref="tree"/>
 		</logger>
     </run>
