@@ -17,8 +17,8 @@
         <sequence id="seq_Taxon1" taxon="Taxon1" totalcount="4">AAAAA</sequence>
         <sequence id="seq_Taxon2" taxon="Taxon2" totalcount="4">AAAAA</sequence>
         <sequence id="seq_Taxon3" taxon="Taxon3" totalcount="4">AAAAA</sequence>
-        <sequence id="seq_Taxon4" taxon="Taxon4" totalcount="4">AAAAA</sequence>
-        <sequence id="seq_Taxon5" taxon="Taxon5" totalcount="4">AAAAA</sequence>
+        <sequence id="seq_Taxon4" taxon="Taxon4" totalcount="4">ACAAA</sequence>
+        <sequence id="seq_Taxon5" taxon="Taxon5" totalcount="4">ACAAA</sequence>
 
     </data>
     
@@ -34,14 +34,20 @@
 	<!-- Site Model -->
     <siteModel id="siteModel" spec="SiteModel" substModel="@substModel" gammaCategoryCount="4">
     <parameter id="gammaShape" spec="parameter.RealParameter" name="shape">0.5</parameter>
+    <parameter id="proportionInvariant.s:partition" estimate="true" name="proportionInvariant">0.1</parameter>
+
     </siteModel>
+    
+    <siteModel id="informativeSiteModel" spec="SiteModel" substModel="@substModel"
+               gammaCategoryCount="4" shape="@gammaShape"
+               proportionInvariant="@proportionInvariant.s:partition"/>
     
     <!-- clock model -->
     <branchRateModel id="strictClock" spec="beast.base.evolution.branchratemodel.StrictClockModel" clock.rate="@clockRate"/>
     
     <!-- Parsimony Informative Alignment -->
 
-	<distribution id="informativeLikelihood" spec="TreeLikelihood" tree="@tree" siteModel="@siteModel" implementation="beast.base.evolution.likelihood.TreeLikelihood">
+	<distribution id="informativeLikelihood" spec="TreeLikelihood" tree="@tree" siteModel="@informativeSiteModel" implementation="beast.base.evolution.likelihood.TreeLikelihood">
 		<data id="informativeSites" 
 			spec="mixedemat.alignment.ParsimonyFilteredAlignment" 
 			alignment="@alignment" 
@@ -60,16 +66,6 @@
 			includeConstantSites="true"
 			branchRateModel="@strictClock"/>
 	</distribution>
-	
-	<!-- Constant Site Alignment -->
-	<!-- disabled: N/gap handling in EmatLikelihood's constant-sites path is a known-broken placeholder
-	<distribution id="constantLikelihood" spec="mixedemat.likelihood.EmatLikelihood" tree="@tree" siteModel="@siteModel" substitutionModel="@substModel" mutationStore="@mutationStore" constantSites="true">
-		<data id="constantSites"
-			spec="mixedemat.alignment.ParsimonyFilteredAlignment"
-			alignment="@alignment"
-			keepConstant="false"/>
-	</distribution>
-	-->
 
     <!-- Starting Tree (shared with core-test.xml, now estimated so WilsonBalding can explore) -->
     <tree id="tree" spec="beast.base.evolution.tree.TreeParser"
@@ -82,6 +78,8 @@
     	<state id="state" storeEvery="1">
     	<stateNode idref="tree"/>
     	<stateNode id="clockRate" spec="parameter.RealParameter" value="1.0"/>
+    	<stateNode idref="proportionInvariant.s:partition"/>
+    	<stateNode idref="gammaShape"/>
     	<!--	<stateNode idref="kappa"/>
     		<stateNode idref="freqParameter"/>
     		-->
@@ -108,12 +106,21 @@
 			<distribution id="clockRatePrior" spec="beast.base.inference.distribution.Prior" x="@clockRate">
 				<distr spec="beast.base.inference.distribution.LogNormalDistributionModel" M="0.0" S="1.0"/>
 			</distribution>
+			
+			<!-- gamma shape (alpha) prior: BEAUti-standard Exponential(mean=1) -->
+			<distribution id="gammaShapePrior" spec="beast.base.inference.distribution.Prior" x="@gammaShape">
+				<distr spec="beast.base.inference.distribution.Exponential" mean="1.0"/>
+			</distribution>
+			
+			<!-- pinvar prior -->
+			<distribution id="pinvarPrior" spec="beast.base.inference.distribution.Prior" x="@proportionInvariant.s:partition">
+				<distr spec="beast.base.inference.distribution.Exponential" mean="1.0"/>
+			</distribution>
         	
         	<!-- Likelihood -->
         	<distribution id="likelihood" spec="CompoundDistribution">
-				<!-- <distribution idref="informativeLikelihood"/> -->
+				<distribution idref="informativeLikelihood"/> 
             	<distribution idref="uninformativeLikelihood"/>
-            	<!-- <distribution idref="constantLikelihood"/> -->
         	</distribution>
         	
         </distribution>
@@ -169,6 +176,9 @@
 
 		<!-- scale clock rate operator -->
 		<operator id="ClockRateScaler" spec="ScaleOperator" parameter="@clockRate" scaleFactor="0.75" weight="0.0"/>
+		<operator id="GammaShapeScaler" spec="ScaleOperator" parameter="@gammaShape" scaleFactor="0.75" weight="1.0"/>
+        <operator id="pinvarShapeScaler" spec="ScaleOperator" parameter="@proportionInvariant.s:partition" scaleFactor="0.75" weight="1.0"/>
+
         <!-- Screen Output -->
         <logger id="screenlog" logEvery="100">
         	<log idref="posterior"/>
@@ -191,6 +201,7 @@
     		<!-- <log idref="kappa"/> -->
     		<!-- <log idref="freqParameter"/> -->
     		<log idref="clockRate"/>
+    		<log idref="proportionInvariant.s:partition"/>
     		<log spec="mixedemat.logger.MutationCountLogger" mutationStore="@mutationStore" tree="@tree" mode="total"/>
     		<log id="treeStats" spec="beast.base.evolution.tree.TreeStatLogger" tree="@tree"/>
 		</logger>

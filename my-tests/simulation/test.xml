@@ -61,14 +61,21 @@
     <parameter id="proportionInvariant.s:partition" estimate="true" name="proportionInvariant">0.1</parameter>
 
     </siteModel>
-    
+
+    <!-- informative likelihood must have its own site model for +I
+    required because uninformative likelihood will have an extra rate category for +I
+    informative will never have any invariable sites-->
+    <siteModel id="informativeSiteModel" spec="SiteModel" substModel="@substModel"
+               gammaCategoryCount="4" shape="@gammaShape"
+               proportionInvariant="@proportionInvariant.s:partition"/>
+
 	<!-- clock model -->
     <branchRateModel id="strictClock" spec="beast.base.evolution.branchratemodel.StrictClockModel" clock.rate="@clockRate"/>
 
 
     <!-- Parsimony Informative Alignment -->
-	<distribution id="informativeLikelihood" spec="TreeLikelihood" tree="@tree" siteModel="@siteModel">
-		<data id="informativeSites" 
+	<distribution id="informativeLikelihood" spec="TreeLikelihood" tree="@tree" siteModel="@informativeSiteModel">
+		<data id="informativeSites"
 			spec="mixedemat.alignment.ParsimonyFilteredAlignment" 
 			alignment="@alignment" 
 			keepInformative="true"
@@ -136,6 +143,7 @@
     		<stateNode idref="rateGT"/>
     		<stateNode idref="freqParameter"/>
     		<stateNode idref="gammaShape"/>
+    		<stateNode idref="proportionInvariant.s:partition"/>
 
             <!-- call MutationStore -->
             <stateNode id="mutationStore"
@@ -181,6 +189,11 @@
 
 			<!-- gamma shape (alpha) prior: BEAUti-standard Exponential(mean=1) -->
 			<distribution id="gammaShapePrior" spec="beast.base.inference.distribution.Prior" x="@gammaShape">
+				<distr spec="beast.base.inference.distribution.Exponential" mean="1.0"/>
+			</distribution>
+			
+			<!-- pinvar prior -->
+			<distribution id="pinvarPrior" spec="beast.base.inference.distribution.Prior" x="@proportionInvariant.s:partition">
 				<distr spec="beast.base.inference.distribution.Exponential" mean="1.0"/>
 			</distribution>
 
@@ -250,6 +263,7 @@
         <operator id="RateCGScaler" spec="ScaleOperator" parameter="@rateCG" scaleFactor="0.75" weight="1.0"/>
         <operator id="RateGTScaler" spec="ScaleOperator" parameter="@rateGT" scaleFactor="0.75" weight="1.0"/>
         <operator id="GammaShapeScaler" spec="ScaleOperator" parameter="@gammaShape" scaleFactor="0.75" weight="1.0"/>
+        <operator id="pinvarShapeScaler" spec="ScaleOperator" parameter="@proportionInvariant.s:partition" scaleFactor="0.75" weight="1.0"/>
 
 		<!-- state frequency parameter operator -->
         <operator id="FrequenciesExchanger" spec="beast.base.inference.operator.DeltaExchangeOperator" parameter="@freqParameter" delta="0.01" weight="1.0"/>
@@ -296,6 +310,7 @@
     		<log idref="clockRate"/>
     		<log idref="geneticDistance"/>
     		<log idref="gammaShape"/>
+    		<log idref="proportionInvariant.s:partition"/>
     		<!-- <log id="treeStats" spec="beast.base.evolution.tree.TreeStatLogger" tree="@tree"/> -->
     		<log spec="mixedemat.logger.MutationCountLogger" mutationStore="@mutationStore" tree="@tree" mode="total"/>
 		</logger>

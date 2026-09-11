@@ -114,7 +114,7 @@ public class EmatLikelihood extends TreeLikelihood {
 	@Override
     public void initAndValidate() {
         super.initAndValidate();
-        
+
         m_siteModel.setPropInvariantIsCategory(true); // set +I, will default to 0.0 if not provided in xml
         // super.initAndValidate() leaves branchRateModel unset when it finds a usable
         // Beagle instance and returns early, but EmatLikelihood always needs it directly.
@@ -240,6 +240,7 @@ public class EmatLikelihood extends TreeLikelihood {
 	@Override
     public double calculateLogP() {
 		SubstitutionModel substModel = substModelInput.get();
+		m_siteModel.setPropInvariantIsCategory(true); // make sure pinvar 0 category is true; even if no pinvar, this will still work
 		
         // If alignment has 0 sites, return 0.0
         if (dataInput.get() == null || 
@@ -1033,27 +1034,27 @@ public class EmatLikelihood extends TreeLikelihood {
 		int numCat = cachedCategoryRates.length;
 		double[] categRates = cachedCategoryRates;
 		double[] categProportions = cachedCategoryProportions;
-		
+
 		for (int s = 0; s < 4; s++) {
 			int nonUnknownCount = countAtState[s] - unknownCountAtState[s];
-			
+
 			double max = Double.NEGATIVE_INFINITY; // account for underflow; should happen rarely but just in case
 			double[] mixtureModelTerms = new double[numCat];
-			
+
 			for (int c = 0; c < numCat; c++) {
 				mixtureModelTerms[c] += Math.log(categProportions[c]) + (-exitRate[s] * totalBranchLength * categRates[c]); // TODO: can possibly simplify this at some point
 				if (mixtureModelTerms[c] > max) {
 					max = mixtureModelTerms[c];
 				}
 			}
-			
+
 			double sumExp = 0.0;
 			for (int c = 0; c < numCat; c++) {
 				sumExp += Math.exp(mixtureModelTerms[c] - max);
 			}
-			
+
 			double mixtureModelTerm = max + Math.log(sumExp);
-			
+
 			logP += mixtureModelTerm * nonUnknownCount;
 			logP += Math.log(freq[s]) * countAtState[s];
 		}
@@ -1071,28 +1072,28 @@ public class EmatLikelihood extends TreeLikelihood {
 				
 				int site = unknownConstantSites.get(k);
 				byte state = currentState[site];
-				
+
 //				int numCat = cachedCategoryRates.length;
 //				double[] categRates = cachedCategoryRates;
 //				double[] categProportions = cachedCategoryProportions;
-				
+
 				double max = Double.NEGATIVE_INFINITY;
 				double[] mixtureModelTerms = new double[numCat];
-				
+
 				for (int c = 0; c < numCat; c++) {
 					mixtureModelTerms[c] = Math.log(categProportions[c]) + (-exitRate[state] * effectiveLengths[k] * categRates[c]);
 					if (mixtureModelTerms[c] > max) {
 						max = mixtureModelTerms[c];
 					}
 				}
-				
+
 				double sumExp = 0.0;
 				for (int c = 0; c < numCat; c++) {
 					sumExp += Math.exp(mixtureModelTerms[c] - max);
 				}
-				
+
 				double mixtureModelTerm = max + Math.log(sumExp);
-				
+
 				logP += mixtureModelTerm;
 			}
 		}
@@ -1260,24 +1261,24 @@ public class EmatLikelihood extends TreeLikelihood {
 	        int numCat = cachedCategoryRates.length;
 	        double[] categRates = cachedCategoryRates;
 	        double[] categProportions = cachedCategoryProportions;
-	        
+
 	        double max = Double.NEGATIVE_INFINITY; // account for underflow; should happen rarely but just in case
 	        double[] mixtureModelTerms = new double[numCat];
-	        
+
 	        for (int c = 0; c < numCat; c++) {
 	        	mixtureModelTerms[c] = Math.log(categProportions[c]) + (-exitRate[oldRoot] * branchLengthNoUnknowns * categRates[c]);
 	        	if (mixtureModelTerms[c] > max) {
 	        		max = mixtureModelTerms[c];
 	        	}
 	        }
-	        
+
 	        double sumExp = 0.0;
 	        for (int c = 0; c < numCat; c++) {
 	        	sumExp += Math.exp(mixtureModelTerms[c] - max);
 	        }
-	        
+
 	        double mixtureModelTerm = max + Math.log(sumExp);
-	        
+
 	        cachedConstantLogP -= (mixtureModelTerm + Math.log(freq[oldRoot]));
 	        
 	        cachedZeroMutationSites = withoutSite(cachedZeroMutationSites, touched);
@@ -1301,24 +1302,24 @@ public class EmatLikelihood extends TreeLikelihood {
 	        int numCat = cachedCategoryRates.length;
 	        double[] categRates = cachedCategoryRates;
 	        double[] categProportions = cachedCategoryProportions;
-	        
+
 	        double max = Double.NEGATIVE_INFINITY;
 	        double[] mixtureModelTerms = new double[numCat];
-	        
+
 	        for (int c = 0; c < numCat; c++) {
 	        	mixtureModelTerms[c] = Math.log(categProportions[c]) + (-exitRate[newRoot] * branchLengthNoUnknowns * categRates[c]);
 	        	if (mixtureModelTerms[c] > max) {
 	        		max = mixtureModelTerms[c];
 	        	}
 	        }
-	        
+
 	        double sumExp = 0.0;
 	        for (int c = 0; c < numCat; c++) {
 	        	sumExp += Math.exp(mixtureModelTerms[c] - max);
 	        }
-	        
+
 	        double mixtureModelTerm = max + Math.log(sumExp);
-	        
+
 	        cachedConstantLogP += mixtureModelTerm + Math.log(freq[newRoot]);
 	        
 	        cachedZeroMutationSites = withSite(cachedZeroMutationSites, touched);
