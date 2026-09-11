@@ -1057,9 +1057,23 @@ public class EmatLikelihood extends TreeLikelihood {
 		// if skipConsistencyCheck = true, constant sites are known to be valid
 		// non-mutation operators can't break tip consistency (this was set already)
 		if (!skipConsistencyCheck) {
+			Integer touched = (cacheMutationLikelihoodInput.get() && constantSiteConsistencyVerified) 
+					? mutationStore.getTouchedSite() : null; 
+			// make sure touched site has no mutations
+			if (touched != null && mutationStore.getMutationCountAtSite(touched) == 0) {
+				int[] onlyTouched = {touched};
 			for (Node tip : tree.getExternalNodes()) {
-				if (!checkTipConsistency(tip, currentState, nConstantSites)) {
+				// only check tip consistency for the single touched site
+				if (!checkTipConsistency(tip, currentState, onlyTouched)) {
 					return Double.NEGATIVE_INFINITY;
+				}
+			}
+			} else {
+				for (Node tip : tree.getExternalNodes()) {
+					// check consistency for all the constant sites
+					if (!checkTipConsistency(tip, currentState, nConstantSites)) {
+						return Double.NEGATIVE_INFINITY;
+					}
 				}
 			}
 			constantSiteConsistencyVerified = true;

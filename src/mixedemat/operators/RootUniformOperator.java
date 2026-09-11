@@ -25,7 +25,7 @@ public class RootUniformOperator extends Operator {
 			"mutationStore", "store containing the mutation events", Validate.REQUIRED);
 
 	private boolean lastMoveWasLeftFlip;
-	private boolean debug = true;
+	private boolean debug = false;
 	private int leftFlipAttempts = 0, leftFlipAccepts = 0, rightFlipAttempts = 0, rightFlipAccepts = 0;
 
 	// lets diagnostic tests turn on accept-tally logging without needing an XML Input
@@ -90,6 +90,7 @@ public class RootUniformOperator extends Operator {
 		int otherId = (candidateId == leftId) ? rightId : leftId;
 
 		int site = eligibleSites.get(rand);
+		mutationStore.markTouchedSite(site);
 
 		if (debug) {
 			lastMoveWasLeftFlip = (candidateId == leftId);
