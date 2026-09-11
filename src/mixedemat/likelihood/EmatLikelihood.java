@@ -105,6 +105,19 @@ public class EmatLikelihood extends TreeLikelihood {
 	private double[] storedCachedCategoryRates;
 	private double[] storedCachedCategoryProportions;
 	private boolean storedCategoryCacheValid;
+	
+	// root state caching
+	private byte[] cachedConstantSiteRootState;
+	private int[] cachedConstantSiteCountAtState;
+	private int[] cachedConstantSiteUnknownCountAtState;
+	private List<Integer> cachedConstantSiteUnknownList;
+	private boolean constantSiteRootStateCacheValid;
+	
+	private byte[] storedCachedConstantSiteRootState;
+	private int[] storedCachedConstantSiteCountAtState;
+	private int[] storedCachedConstantSiteUnknownCountAtState;
+	private List<Integer> storedCachedConstantSiteUnknownList;
+	private boolean storedConstantSiteRootStateCacheValid;
 
 	// save exit states for caching to avoid resorting mutations
 	private int[][][] cachedBranchExitSites;   // [buf][nodeId] -> distinct site indices touched
@@ -386,7 +399,7 @@ public class EmatLikelihood extends TreeLikelihood {
 				&& constantSiteConsistencyVerified
 				&& !mutationStore.somethingIsDirty();
 		double logP = computeConstantLogP(exitRate, zeroMutationSites, cachedFreq,
-				skipConsistencyCheck);
+				skipConsistencyCheck, reuseClassification);
 		
 		// slow likelihood for sites with active mutations
 		if (activeSites.length != 0) {
@@ -1004,7 +1017,7 @@ public class EmatLikelihood extends TreeLikelihood {
 
 
 	private double computeConstantLogP(double[] exitRate, int[] nConstantSites, double[] freq,
-			boolean skipConsistencyCheck) {
+			boolean skipConsistencyCheck, boolean reuseClassification) {
 		boolean unknowns = true;
 		if (unknowns) {
 			// do tree traversal to update which sites are known on each branch, uses caching to avoid recomputing things
@@ -1028,29 +1041,47 @@ public class EmatLikelihood extends TreeLikelihood {
 		}
 		
 		// split unknown sites off
-		int[] countAtState = new int[4];
-		int[] unknownCountAtState = new int[4];
-		byte[] currentState = new byte[dataInput.get().getSiteCount()];
-		List<Integer> unknownConstantSites = new ArrayList<>();
+		int[] countAtState;
+		int[] unknownCountAtState;
+		byte[] currentState;
+		List<Integer> unknownConstantSites;
 		
 //		int numCat = cachedCategoryRates.length;
 //		double[] categoryRates = cachedCategoryRates;
 //		int[][] countAtStateAndCategory = new int[4][numCat];
 //		int[][] unknownCountAtStateAndCategory = new int[4][numCat];
 		
-		for (int site : nConstantSites) {
-			byte rootState = mutationStore.getRootState(site);
-			byte category = mutationStore.getSiteCategory(site);
+		// reuse cached states
+		if (reuseClassification && constantSiteRootStateCacheValid) {
+			countAtState = cachedConstantSiteCountAtState;
+			unknownCountAtState = cachedConstantSiteUnknownCountAtState;
+			currentState = cachedConstantSiteRootState;
+			unknownConstantSites = cachedConstantSiteUnknownList;
+		}
+		else {
+			countAtState = new int[4];
+			unknownCountAtState = new int[4];
+			// allocate this every time
+			// can't reuse the existing array because rejected proposal could persist
+			// need this for store / restore
+			currentState = new byte[dataInput.get().getSiteCount()];
+			unknownConstantSites = new ArrayList<>();
 			
-			countAtState[rootState]++;
-//			countAtStateAndCategory[rootState][category]++;
-			currentState[site] = rootState;
-			
-			if (siteUnknownIndex[site] >= 0) {
-				unknownConstantSites.add(site);
-				unknownCountAtState[rootState]++;
-//				unknownCountAtStateAndCategory[rootState][category]++;
+			for (int site : nConstantSites) {
+				byte rootState = mutationStore.getRootState(site);
+				countAtState[rootState]++;
+				currentState[site] = rootState;
+				if (siteUnknownIndex[site] >= 0) {
+					unknownConstantSites.add(site);
+					unknownCountAtState[rootState]++;
+				}
 			}
+			
+			cachedConstantSiteCountAtState = countAtState;
+			cachedConstantSiteUnknownCountAtState = unknownCountAtState;
+			cachedConstantSiteRootState = currentState;
+			cachedConstantSiteUnknownList = unknownConstantSites;
+			constantSiteRootStateCacheValid = true;
 		}
 
 		// need to check if tips' observed states match root state
@@ -1251,7 +1282,6 @@ public class EmatLikelihood extends TreeLikelihood {
 			}
 		}
 
-//	    double[] freq = substModel.getFrequencies();
 		double[] freq = cachedFreq;
 
 	    int nSites = dataInput.get().getSiteCount();
@@ -1330,11 +1360,13 @@ public class EmatLikelihood extends TreeLikelihood {
 	        double mixtureModelTerm = max + Math.log(sumExp);
 
 	        cachedConstantLogP -= (mixtureModelTerm + Math.log(freq[oldRoot]));
-	        
+
 	        cachedZeroMutationSites = withoutSite(cachedZeroMutationSites, touched);
 	        cachedActiveSites = withSite(cachedActiveSites, touched);
 	        activeSites = cachedActiveSites;
-	    } 
+	        // constantSiteRootStateCacheValid belongs to computeConstantLogP so false here
+	        constantSiteRootStateCacheValid = false;
+	    }
 	    else if (!wasConstant && isConstantNow) {
 	    	// site entered the constant class
 	    	// add its contribution but first verify its consistency (don't trust the operator got this right)
@@ -1371,10 +1403,13 @@ public class EmatLikelihood extends TreeLikelihood {
 	        double mixtureModelTerm = max + Math.log(sumExp);
 
 	        cachedConstantLogP += mixtureModelTerm + Math.log(freq[newRoot]);
-	        
+
 	        cachedZeroMutationSites = withSite(cachedZeroMutationSites, touched);
 	        cachedActiveSites = withoutSite(cachedActiveSites, touched);
 	        activeSites = cachedActiveSites;
+	        // same reasoning as the other branch: this site just entered cachedZeroMutationSites,
+	        // which computeConstantLogP's classification cache doesn't know about.
+	        constantSiteRootStateCacheValid = false;
 	    }
 	    // else: touched site's class didn't change; cachedConstantLogP untouched; don't need to verify this
 
@@ -1472,6 +1507,12 @@ public class EmatLikelihood extends TreeLikelihood {
 		storedCachedCategoryRates = cachedCategoryRates;
 		storedCachedCategoryProportions = cachedCategoryProportions;
 		storedCategoryCacheValid = categoryCacheValid;
+		
+		storedCachedConstantSiteRootState = cachedConstantSiteRootState;
+		storedCachedConstantSiteCountAtState = cachedConstantSiteCountAtState;
+		storedCachedConstantSiteUnknownCountAtState = cachedConstantSiteUnknownCountAtState;
+		storedCachedConstantSiteUnknownList = cachedConstantSiteUnknownList;
+		storedConstantSiteRootStateCacheValid = constantSiteRootStateCacheValid;
 
 		// currentBranchCacheIndex mutated in place (like BeerLikelihoodCore.store())
 		System.arraycopy(currentBranchCacheIndex, 0, storedBranchCacheIndex, 0, currentBranchCacheIndex.length);
@@ -1493,6 +1534,12 @@ public class EmatLikelihood extends TreeLikelihood {
 		cachedQ = storedCachedQ;
 		cachedExitRate = storedCachedExitRate;
 		substModelCacheValid = storedSubstModelCacheValid;
+		
+		cachedConstantSiteRootState = storedCachedConstantSiteRootState;
+		cachedConstantSiteCountAtState = storedCachedConstantSiteCountAtState;
+		cachedConstantSiteUnknownCountAtState = storedCachedConstantSiteUnknownCountAtState;
+		cachedConstantSiteUnknownList = storedCachedConstantSiteUnknownList;
+		constantSiteRootStateCacheValid = storedConstantSiteRootStateCacheValid;
 		
 		cachedFreq = storedCachedFreq;
 
