@@ -605,9 +605,25 @@ public class EmatLikelihood extends TreeLikelihood {
 		return true;
 	}
 	
+	// Fixed-capacity, unboxed replacement for List<Integer> divergedSites: capacity is
+	// activeSites.length (every diverged site's local index is added at most once), avoiding
+	// both Integer autoboxing and ArrayList's growable-backing-array reallocation -- both showed
+	// up as real allocation hotspots (java.lang.Integer, java.lang.Object[], ArrayList) in JFR
+	// profiling of computeLogPForMutationsWithGamma/traverseWithGamma.
+	private static final class LocalSiteSet {
+		final int[] sites;
+		int count = 0;
+		LocalSiteSet(int capacity) {
+			sites = new int[capacity];
+		}
+		void add(int local) {
+			sites[count++] = local;
+		}
+	}
+
 	private boolean traverseWithGamma(Node node, byte[] currentState, int[] stateCounts,
 			boolean[] diverged, double[][] groupTotal, double[][] siteTotal,
-			List<Integer> divergedSites, boolean[] mutatingThisBranch, MutationStore mutationStore,
+			LocalSiteSet divergedSites, boolean[] mutatingThisBranch, MutationStore mutationStore,
 			double[][] Q, double[] exitRate, double[] categRates, int numCat, int[] activeSites) {
 		
 		int nodeId = node.getNr();
@@ -622,17 +638,18 @@ public class EmatLikelihood extends TreeLikelihood {
 				}
 				}
 				
-				for (int site : divergedSites) {
-					byte s = currentState[site];
+				for (int i = 0; i < divergedSites.count; i++) {
+					int local = divergedSites.sites[i];
+					byte s = currentState[activeSites[local]];
 					for (int c = 0; c < numCat; c++) {
-						siteTotal[site][c] += -exitRate[s] * branchTime * categRates[c];
+						siteTotal[local][c] += -exitRate[s] * branchTime * categRates[c];
 					}
 				}
-				
+
 				if (node.isLeaf() && !checkTipConsistency(node, currentState, activeSites)) {
 					return false;
 				}
-				
+
 				for (Node child : node.getChildren()) {
 					if (!traverseWithGamma(child, currentState, stateCounts, diverged, groupTotal, siteTotal,
 							divergedSites, mutatingThisBranch, mutationStore, Q, exitRate, categRates, numCat, activeSites)) {
@@ -670,24 +687,33 @@ public class EmatLikelihood extends TreeLikelihood {
 			
 			// track the branch's start state pre-mutations
 			int[] distinctSites = new int[nMutationsOnBranch];
+			int[] distinctLocalSites = new int[nMutationsOnBranch];
 			byte[] enteringStates = new byte[nMutationsOnBranch];
 			int distinctCount = 0;
 			boolean[] wasAlreadyDiverged = new boolean[nMutationsOnBranch];
-			
+
 		    for (int k = 0; k < nMutationsOnBranch; k++) {
 		        if (k == 0 || siteOf[order[k]] != siteOf[order[k - 1]]) {
 		            int site = siteOf[order[k]];
+		            // local < 0 means branch has a mutation record for site that
+		            // activeSite cached classification doesn't currently list as active
+		            // don't touch siteTotal or mutatingThisBranch here
+		            // so this will get silently dropped later since only active sites will be dealt with here
+		            int local = Arrays.binarySearch(activeSites, site);
 		            distinctSites[distinctCount] = site;
+		            distinctLocalSites[distinctCount] = local;
 		            enteringStates[distinctCount] = currentState[site];
-		            wasAlreadyDiverged[distinctCount] = diverged[site];
-		            mutatingThisBranch[site] = true;
-		            if (!diverged[site]) {
-		                // first-ever divergence: check this site's individual total out of the group
-		                byte s = enteringStates[distinctCount];
-		                System.arraycopy(groupTotal[s], 0, siteTotal[site], 0, numCat);
-		                diverged[site] = true;
-		                divergedSites.add(site);
-		                stateCounts[s]--;
+		            if (local >= 0) {
+		                wasAlreadyDiverged[distinctCount] = diverged[local];
+		                mutatingThisBranch[local] = true;
+		                if (!diverged[local]) {
+		                    // first-ever divergence: check this site's individual total out of the group
+		                    byte s = enteringStates[distinctCount];
+		                    System.arraycopy(groupTotal[s], 0, siteTotal[local], 0, numCat);
+		                    diverged[local] = true;
+		                    divergedSites.add(local);
+		                    stateCounts[s]--;
+		                }
 		            }
 		            distinctCount++;
 		        }
@@ -704,13 +730,14 @@ public class EmatLikelihood extends TreeLikelihood {
 			}
 			
 			// already diverged sites not mutating on this branch need to get updated here
-			for (int site : divergedSites) {
-				if (mutatingThisBranch[site]) {
+			for (int i = 0; i < divergedSites.count; i++) {
+				int local = divergedSites.sites[i];
+				if (mutatingThisBranch[local]) {
 					continue; // walk below will deal with it
 				}
-				byte s = currentState[site];
+				byte s = currentState[activeSites[local]];
 				for (int c = 0; c < numCat; c++) {
-					siteTotal[site][c] += -exitRate[s] * branchTime * categRates[c];
+					siteTotal[local][c] += -exitRate[s] * branchTime * categRates[c];
 				}
 			}
 			
@@ -718,22 +745,24 @@ public class EmatLikelihood extends TreeLikelihood {
 			int k = 0;
 			while (k < nMutationsOnBranch) {
 				int site = siteOf[order[k]];
+				// okay for local < 0 because only active sites touched here
+				int local = Arrays.binarySearch(activeSites, site);
 				byte state = currentState[site];
 				double lastFraction = 0.0;
 				int mutationsForThisSite = 0;
-				
+
 				while (k < nMutationsOnBranch && siteOf[order[k]] == site) {
 					int index = order[k];
 					double fraction = timeOf[index];
 					double fractionDelta = fraction - lastFraction;
-					
+
 					byte toState = mutationStore.getToState(nodeId, index);
 
 					if (fractionDelta < 0.0) {
 						rejectedOutOfOrderOnBranch++;
 						return false;
 					}
-					
+
 				     double q_ij = Q[state][toState];
 				     if (q_ij <= 0.0) {
 //				    	    System.err.println("visitBranch FAILED: nodeId=" + nodeId + " site=" + site
@@ -741,31 +770,35 @@ public class EmatLikelihood extends TreeLikelihood {
 				             rejectedImpossibleSubstitution++;
 				             return false; // negative infinity
 				     }
-				     
+
 				     double logQij = Math.log(q_ij);
-				     
-				     for (int c = 0; c < numCat; c++) {
-				    	 double delta_c = fractionDelta * branchTime * categRates[c];
-				    	 siteTotal[site][c] += -exitRate[state] * delta_c + logQij;
+
+				     if (local >= 0) {
+				    	 for (int c = 0; c < numCat; c++) {
+				    		 double delta_c = fractionDelta * branchTime * categRates[c];
+				    		 siteTotal[local][c] += -exitRate[state] * delta_c + logQij;
+				    	 }
 				     }
-				
+
 				     state = toState;
 				     lastFraction = fraction;
 				     mutationsForThisSite++;
 				     k++;
 				}
-				
+
 				double finalFractionDelta = 1.0 - lastFraction;
 				if (finalFractionDelta < 0.0) {
 					rejectedBranchTimeOverflow++;
 					return false;
 				}
-				
-				for (int c = 0; c < numCat; c++) {
-					double categoryBranchTime = branchTime * categRates[c];
-					siteTotal[site][c] += -exitRate[state] * (finalFractionDelta * categoryBranchTime);
-					if (mutationsForThisSite > 0) {
-						siteTotal[site][c] += mutationsForThisSite * Math.log(categoryBranchTime); // add the jacobian, scaled by rate
+
+				if (local >= 0) {
+					for (int c = 0; c < numCat; c++) {
+						double categoryBranchTime = branchTime * categRates[c];
+						siteTotal[local][c] += -exitRate[state] * (finalFractionDelta * categoryBranchTime);
+						if (mutationsForThisSite > 0) {
+							siteTotal[local][c] += mutationsForThisSite * Math.log(categoryBranchTime); // add the jacobian, scaled by rate
+						}
 					}
 				}
 				currentState[site] = state;
@@ -785,12 +818,15 @@ public class EmatLikelihood extends TreeLikelihood {
 		// backtrack: restore currentState/stateCounts so siblings see the correct entering state
 	    for (int d = 0; d < distinctCount; d++) {
 	        int site = distinctSites[d];
-	        mutatingThisBranch[site] = false;
+	        int local = distinctLocalSites[d];
+	        if (local >= 0) {
+	            mutatingThisBranch[local] = false;
+	        }
 	        currentState[site] = enteringStates[d];
 //	        if (!wasAlreadyDiverged[d]) {
 //	        	// divergence local to this branch, undo it
-//	        	diverged[site] = false;
-//	        	divergedSites.remove(Integer.valueOf(site));
+//	        	diverged[local] = false;
+//	        	divergedSites.remove(local); // LocalSiteSet has no remove(); this whole undo block is dead code
 //	        	stateCounts[enteringStates[d]]++;
 //	        }
 	    }
@@ -915,39 +951,39 @@ public class EmatLikelihood extends TreeLikelihood {
 		int numCat = cachedCategoryRates.length;
 	    double[] categRates = cachedCategoryRates;
 	    double[] categProportions = cachedCategoryProportions;
-		
-		int nSites = dataInput.get().getSiteCount();
-		boolean[] diverged = new boolean[nSites];
+
+		int nActiveSites = activeSites.length;
+		boolean[] diverged = new boolean[nActiveSites];
 		double[][] groupTotal = new double[4][numCat]; // running total per state per category
-		double[][] siteTotal = new double[nSites][numCat];
-		
-		List<Integer> divergedSites = new ArrayList<>();
-		boolean[] mutatingThisBranch = new boolean[nSites]; // clear after every branch has used it
-		
+		double[][] siteTotal = new double[nActiveSites][numCat];
+
+		LocalSiteSet divergedSites = new LocalSiteSet(nActiveSites);
+		boolean[] mutatingThisBranch = new boolean[nActiveSites]; // clear after every branch has used it
+
 		double freqLogPSum = 0.0;
-		
+
 		for (int site : activeSites) {
 			byte s = mutationStore.getRootState(site);
 			currentState[site] = s;
 			stateCounts[s]++;
 			freqLogPSum += Math.log(freq[s]);
 		}
-		
+
 		for (Node child : root.getChildren()) {
 			if (!traverseWithGamma(child, currentState, stateCounts, diverged, groupTotal, siteTotal,
 					divergedSites, mutatingThisBranch, mutationStore, Q, exitRate, categRates, numCat, activeSites)) {
 				return Double.NEGATIVE_INFINITY;
 			}
 		}
-		
+
 		// every active site has diverged by now
 		double activeLogP = freqLogPSum;
-		for (int site : activeSites) {
+		for (int local = 0; local < nActiveSites; local++) {
 			double max = Double.NEGATIVE_INFINITY;
 			double[] mixtureModelTerms = new double[numCat];
-			
+
 			for (int c = 0; c < numCat; c++) {
-				mixtureModelTerms[c] = Math.log(categProportions[c]) + siteTotal[site][c];
+				mixtureModelTerms[c] = Math.log(categProportions[c]) + siteTotal[local][c];
 				if (mixtureModelTerms[c] > max) {
 					max = mixtureModelTerms[c];
 				}
@@ -955,7 +991,7 @@ public class EmatLikelihood extends TreeLikelihood {
 			if (max == Double.NEGATIVE_INFINITY) {
 				return Double.NEGATIVE_INFINITY;
 			}
-			
+
 			double sumExp = 0.0;
 			for (int c = 0; c < numCat; c++) {
 				sumExp += Math.exp(mixtureModelTerms[c] - max);
@@ -1331,10 +1367,7 @@ public class EmatLikelihood extends TreeLikelihood {
 	    double total = cachedConstantLogP;
 	    if (activeSites.length != 0) {
 	        // reached only when !super.requiresRecalculation(), so Q/exitRate/branch-rate are
-	        // guaranteed unchanged this call -- but the number of gamma categories can still be
-	        // >1, so this must branch exactly like computeEMATLogP() does, or +G's active-site
-	        // contribution is silently computed without rate heterogeneity whenever this cache
-	        // shortcut fires (only visible once +G is actually in use)
+	        // guaranteed unchanged this call
 	        int numCat = cachedCategoryRates.length;
 	        double activeLogP = (numCat == 1) ? computeLogPForMutations(Q, exitRate, activeSites, freq, false /* ratesChangedThisCall */)
 	                : computeLogPForMutationsWithGamma(Q, exitRate, activeSites, freq);
@@ -1357,9 +1390,16 @@ public class EmatLikelihood extends TreeLikelihood {
 		return copy;
 	}
 	
+	// makes sure sites stay sorted
 	private static int[] withSite(int[] sites, int site) {
-		int[] copy = Arrays.copyOf(sites, sites.length + 1);
-		copy[sites.length] = site; 
+		int[] copy = new int[sites.length + 1];
+		int insertPos = 0;
+		while (insertPos < sites.length && sites[insertPos] < site) {
+			copy[insertPos] = sites[insertPos];
+			insertPos++;
+		}
+		copy[insertPos] = site;
+		System.arraycopy(sites, insertPos, copy, insertPos + 1, sites.length - insertPos);
 		return copy;
 	}
 	
