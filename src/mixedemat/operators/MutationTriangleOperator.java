@@ -228,13 +228,11 @@ public class MutationTriangleOperator extends Operator {
         // prob choosing down move = 1 - pUp
         // prob choosing this pair to move = 2 / n eligible pairs (2 because eligible pairs counts every pair twice ex. AB and BA)
         // prob choosing a new time = 1 / gap len
-        // multiply gap len by branch len to get absolute time of mutation
         
         // Q(forward) =
         // prob choosing up move = pUp
         // prob choosing this mutation to push up = 1 / eligible up moves
         // prob choosing 2 new times = 1 / gap len 1 ^ 2 * 1 / gap len 2 ^ 2
-        // multiply gap len by branch len to get absolute time of mutation
 		
 //		double qForward = Math.log(pUp) - Math.log(eligibleCandidates.size()) - Math.log(gapLength_one * tip.getLength()) - Math.log(gapLength_two * sister.getLength());
 //		double qReverse = Math.log(1 - pUp) - Math.log(eligiblePairsAfter) + Math.log(2) - Math.log(gapLength * parent.getLength());

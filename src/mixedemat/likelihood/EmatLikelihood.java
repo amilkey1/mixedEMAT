@@ -114,6 +114,8 @@ public class EmatLikelihood extends TreeLikelihood {
 	@Override
     public void initAndValidate() {
         super.initAndValidate();
+        
+        m_siteModel.setPropInvariantIsCategory(true); // set +I, will default to 0.0 if not provided in xml
         // super.initAndValidate() leaves branchRateModel unset when it finds a usable
         // Beagle instance and returns early, but EmatLikelihood always needs it directly.
         beagle = null;

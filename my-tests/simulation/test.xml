@@ -57,7 +57,9 @@
     <!-- <siteModel id="siteModel" spec="SiteModel" substModel="@substModel"/> -->
     <!-- Site Model -->
     <siteModel id="siteModel" spec="SiteModel" substModel="@substModel" gammaCategoryCount="4">
-    <parameter id="gammaShape" spec="parameter.RealParameter" name="shape">0.5</parameter>
+    <parameter id="gammaShape" spec="parameter.RealParameter" estimate="true" name="shape">0.5</parameter>
+    <parameter id="proportionInvariant.s:partition" estimate="true" name="proportionInvariant">0.1</parameter>
+
     </siteModel>
     
 	<!-- clock model -->
@@ -133,7 +135,8 @@
     		<stateNode idref="rateCG"/>
     		<stateNode idref="rateGT"/>
     		<stateNode idref="freqParameter"/>
-            
+    		<stateNode idref="gammaShape"/>
+
             <!-- call MutationStore -->
             <stateNode id="mutationStore"
             	spec="mixedemat.mutations.MutationStore" 
@@ -174,6 +177,11 @@
 			<!-- flat Dirichlet prior over the base frequency simplex -->
 			<distribution id="freqParameterPrior" spec="beast.base.inference.distribution.Prior" x="@freqParameter">
 				<distr spec="beast.base.inference.distribution.Dirichlet" alpha="1.0 1.0 1.0 1.0"/>
+			</distribution>
+
+			<!-- gamma shape (alpha) prior: BEAUti-standard Exponential(mean=1) -->
+			<distribution id="gammaShapePrior" spec="beast.base.inference.distribution.Prior" x="@gammaShape">
+				<distr spec="beast.base.inference.distribution.Exponential" mean="1.0"/>
 			</distribution>
 
         	<!-- Likelihood -->
@@ -241,6 +249,7 @@
         <operator id="RateATScaler" spec="ScaleOperator" parameter="@rateAT" scaleFactor="0.75" weight="1.0"/>
         <operator id="RateCGScaler" spec="ScaleOperator" parameter="@rateCG" scaleFactor="0.75" weight="1.0"/>
         <operator id="RateGTScaler" spec="ScaleOperator" parameter="@rateGT" scaleFactor="0.75" weight="1.0"/>
+        <operator id="GammaShapeScaler" spec="ScaleOperator" parameter="@gammaShape" scaleFactor="0.75" weight="1.0"/>
 
 		<!-- state frequency parameter operator -->
         <operator id="FrequenciesExchanger" spec="beast.base.inference.operator.DeltaExchangeOperator" parameter="@freqParameter" delta="0.01" weight="1.0"/>
@@ -286,6 +295,7 @@
     		<log idref="freqParameter"/>
     		<log idref="clockRate"/>
     		<log idref="geneticDistance"/>
+    		<log idref="gammaShape"/>
     		<!-- <log id="treeStats" spec="beast.base.evolution.tree.TreeStatLogger" tree="@tree"/> -->
     		<log spec="mixedemat.logger.MutationCountLogger" mutationStore="@mutationStore" tree="@tree" mode="total"/>
 		</logger>
