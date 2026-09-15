@@ -137,6 +137,7 @@ public class RootStateOperator extends Operator {
 		mutationStore.tagRootFlipCompensation(rightId, mutationStore.getMutationCount(rightId) - 1, flipId);
 
 		int nEligibleDownAfter = MutationMoveController.findRootFlipDownEligibleSites(mutationStore, tree).size();
+		if (debug) System.err.println("DIAG nEligibleDownAfter=" + nEligibleDownAfter);
 		
 		// Qup = 
 		// prob choosing to move up (pUp)
@@ -186,6 +187,14 @@ public class RootStateOperator extends Operator {
         mutationStore.markTouchedSite(site);
 
         byte restoredRoot = mutationStore.getToState(nodeIdA, indexA); // shared toState of both compensating mutations
+
+        if (debug) {
+            long flipA = mutationStore.getRootFlipId(nodeIdA, indexA);
+            long flipB = mutationStore.getRootFlipId(nodeIdB, indexB);
+            boolean genuine = flipA != -1 && flipA == flipB;
+            System.err.println("DIAG proposeDown nEligible=" + nEligible + " genuineTagMatch=" + genuine
+                    + " flipA=" + flipA + " flipB=" + flipB);
+        }
 
         // gap bounds as they'll be AFTER removal - needed for the reverse move's Hastings term
         double gapAAfter = MutationMoveController.gapBeforeEarliestMutation(

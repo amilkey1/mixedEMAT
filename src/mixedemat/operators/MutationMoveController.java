@@ -193,9 +193,9 @@ public class MutationMoveController {
 
     		for (int i = 0; i < count; i++) {
     			// needs to be enabled to reach expected number of mutations
-    			if (mutationStore.getRootFlipId(nodeId, i) != -1) {
-    				continue;
-    			}
+//    			if (mutationStore.getRootFlipId(nodeId, i) != -1) {
+//    				continue;
+//    			}
     			candidates.add(new int[]{nodeId, i});
     		}
     	}
@@ -233,9 +233,9 @@ public class MutationMoveController {
     				int secondIndex = indices.get(k + 1);
     				
     				// must be enabled to reach expected number of mutations
-    				if (mutationStore.getRootFlipId(nodeId, firstIndex) != -1 || mutationStore.getRootFlipId(nodeId, secondIndex) != -1) {
-    					continue;
-    				}
+//    				if (mutationStore.getRootFlipId(nodeId, firstIndex) != -1 || mutationStore.getRootFlipId(nodeId, secondIndex) != -1) {
+//    					continue;
+//    				}
 
     				byte toFirst = mutationStore.getToState(nodeId, firstIndex);
     				byte fromSecond = mutationStore.getFromState(nodeId, secondIndex);
@@ -319,11 +319,13 @@ public class MutationMoveController {
     }
     
     // sites eligible for root state operator's flip down move
-    // find tagged compensating mutation pairs
+    // need to check the entire tree, not just children of root, because of topology-changing operators
     // returns {site, nodeIdA, indexA, nodeIdB, indexB}
     static List<int[]> findRootFlipDownEligibleSites(MutationStore mutationStore, TreeInterface tree) {
-    	Map<Long, int[]> firstSeen = new HashMap<>(); // flipId -> {nodeId, index}
-    	List<int[]> eligible = new ArrayList<>();
+    	int stateCount = 4;
+    	
+    	// bucket key: site * stateCount + toState -> candidates {nodeId, index}
+    	Map<Integer, List<int[]>> buckets = new HashMap<>();
 
     	for (int nodeId = 0; nodeId < tree.getNodeCount(); nodeId++) {
     		if (tree.getNode(nodeId).isRoot()) {
@@ -331,26 +333,61 @@ public class MutationMoveController {
     		}
     		int count = mutationStore.getMutationCount(nodeId);
     		for (int i = 0; i < count; i++) {
-    			long flipId = mutationStore.getRootFlipId(nodeId, i);
-    			if (flipId == -1) {
-    				continue;
-    			}
-
-    			int[] partner = firstSeen.get(flipId);
-    			if (partner == null) {
-    				firstSeen.put(flipId, new int[] {nodeId, i});
-    				continue;
-    			}
-
-    			int otherNodeId = partner[0];
-    			int otherIndex = partner[1];
     			int site = mutationStore.getSiteIndex(nodeId, i);
-    			if (mutationStore.getToState(nodeId, i) == mutationStore.getToState(otherNodeId, otherIndex)) {
-    				eligible.add(new int[] {site, otherNodeId, otherIndex, nodeId, i});
+    			if (i != earliestMutationIndex(mutationStore, nodeId, site)) {
+    				continue; // not eligible for root flip if not earliest mutation (closest to parent)
+    			}
+    			
+    			byte toState = mutationStore.getToState(nodeId, i);
+    			int key = site * stateCount + toState;
+    			buckets.computeIfAbsent(key, k -> new ArrayList<>()).add(new int[] {nodeId, i}); // looks up key, if key is absent, creates a new ArrayList to insert
     			}
     		}
+    		
+	    	// look through buckets
+	    	List<int[]> eligible = new ArrayList<>();
+	    	for (Map.Entry<Integer, List<int[]>> entry : buckets.entrySet()) {
+	    		int site = entry.getKey() / stateCount; // get back to site component
+	    		List<int[]> candidates = entry.getValue();
+	    		for (int a = 0; a < candidates.size(); a++) {
+	    			for (int b = a + 1; b < candidates.size(); b++) {
+	    				int[] first = candidates.get(a);
+	    				int[] second = candidates.get(b);
+	    				if (first[0] == second[0]) {
+	    					continue; // candidates can't be on the same branch
+	    			}
+	    				eligible.add(new int[] {site, first[0], first[1], second[0], second[1]});
+	    		}
+	    		}
+	    	}
+	    	return eligible;
+    
+    }
+
+    // check if removing mutation index i would change what this branch tells children
+    // ex. it's the last mutation on this site / branch and something else comes before it
+    private static boolean isLatestButNotOnlyMutation(MutationStore mutationStore, int nodeId, int site, int i) {
+    	if (i != latestMutationIndex(mutationStore, nodeId, site)) {
+    		return false; // not the latest at all -- always safe to remove
     	}
-    	return eligible;
+    	return i != earliestMutationIndex(mutationStore, nodeId, site); // false only if it's also the sole mutation
+    }
+
+    static int latestMutationIndex(MutationStore mutationStore, int nodeId, int site) {
+    	int bestIndex = -1;
+    	double bestTime = Double.NEGATIVE_INFINITY;
+    	int count = mutationStore.getMutationCount(nodeId);
+    	for (int i = 0; i < count; i++) {
+    		if (mutationStore.getSiteIndex(nodeId, i) != site) {
+    			continue;
+    		}
+    		double t = mutationStore.getMutationTimes(nodeId, i);
+    		if (t > bestTime) {
+    			bestTime = t;
+    			bestIndex = i;
+    		}
+    	}
+    	return bestIndex; // -1 if this branch has no mutation for this site
     }
     
 	// check whether the mutation just placed at (nodeId, newIndex) and pushedFromState --> pushedtoState
@@ -432,26 +469,28 @@ public class MutationMoveController {
 		for (int [] pair: mutationStore.getAddedMutationPairs()) {
 			int nodeId = pair[0], x = pair[1], y = pair[2];
 			int site = mutationStore.getSiteIndex(nodeId, x);
-			
+
 	        List<Integer> run = new ArrayList<>();
 	        run.add(x);
 	        run.add(y);
-	        
+
 	        int cur = x;
 	        while (true) {
 	        	int before = adjacentMutationIndex(mutationStore, nodeId, site, x, true);
 	            if (before == -1 || mutationStore.getPairPartner(nodeId, before) != -1
+//	                    || mutationStore.getRootFlipId(nodeId, before) != -1
 	                    || !formsRoundTrip(mutationStore, nodeId, before, cur)) {
 	                break;
 	            }
 	            run.add(0, before);
 	            cur = before;
 	        }
-	        
+
 	        cur = y;
 	        while (true) {
 	            int after = adjacentMutationIndex(mutationStore, nodeId, site, cur, false);
 	            if (after == -1 || mutationStore.getPairPartner(nodeId, after) != -1
+//	                    || mutationStore.getRootFlipId(nodeId, after) != -1
 	                    || !formsRoundTrip(mutationStore, nodeId, cur, after)) {
 	                break;
 	            }

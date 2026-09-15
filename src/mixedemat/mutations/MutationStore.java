@@ -241,7 +241,7 @@ public class MutationStore extends StateNode {
         toStates = new byte[maxNodes][initialCapacityPerBranch];
         mutationCounts = new int[maxNodes];
         mutationTimes = new double[maxNodes][initialCapacityPerBranch];
-        pairPartner = new int[maxNodes][dataInput.get().getSiteCount()];
+        pairPartner = new int[maxNodes][initialCapacityPerBranch];
         for (int[] row : pairPartner) Arrays.fill(row, -1); // TODO: probably dont need to do this but should become irrelevant when we get to optimization and not reserving arrays like this
 
         int siteCount = dataInput.get().getSiteCount();
@@ -259,7 +259,7 @@ public class MutationStore extends StateNode {
         storedToStates = new byte[maxNodes][initialCapacityPerBranch];
         storedMutationCounts = new int[maxNodes];
         storedMutationTimes = new double[maxNodes][initialCapacityPerBranch];
-        storedPairPartner = new int[maxNodes][dataInput.get().getSiteCount()];
+        storedPairPartner = new int[maxNodes][initialCapacityPerBranch];
         for (int[] row : storedPairPartner) Arrays.fill(row, -1); // TODO: probably dont need to do this but should become irrelevant when we get to optimization and not reserving arrays like this
         
         rootFlipId = new long[maxNodes][initialCapacityPerBranch];
@@ -626,18 +626,11 @@ public class MutationStore extends StateNode {
 	
 	public int[] getMutationCountsPerSite() {
 		return Arrays.copyOf(mutationCountsPerSiteCache, mutationCountsPerSiteCache.length);
-//		int siteCount = dataInput.get().getSiteCount();
-//		int[] counts = new int[siteCount];
-//		TreeInterface tree = treeInput.get();
-//		
-//		for (int nd=0; nd < tree.getNodeCount(); nd++) {
-//			if (tree.getNode(nd).isRoot()) continue;
-//			int c = mutationCounts[nd];
-//			for (int i = 0; i < c; i++) {
-//				counts[siteIndices[nd][i]]++;
-//			}
-//		}
-//		return counts;
+	}
+
+	// just get the cached value, don't change anything
+	public int[] getMutationCountsPerSiteReadOnly() {
+		return mutationCountsPerSiteCache;
 	}
 	
 	// this method returns number of tagged pairPartners per site
@@ -823,14 +816,16 @@ public class MutationStore extends StateNode {
 	        if (rootFlipId[i].length != storedRootFlipId[i].length) {
 	        	storedRootFlipId[i] = new long[rootFlipId[i].length];
 	        }
-	        System.arraycopy(siteIndices[i], 0, storedSiteIndices[i], 0, siteIndices[i].length);
-	        System.arraycopy(fromStates[i], 0, storedFromStates[i], 0, fromStates[i].length);
-	        System.arraycopy(toStates[i], 0, storedToStates[i], 0, toStates[i].length);
-	        System.arraycopy(mutationTimes[i], 0, storedMutationTimes[i], 0, mutationTimes[i].length);
-	        System.arraycopy(pairPartner[i], 0, storedPairPartner[i], 0, pairPartner[i].length);
-	        System.arraycopy(rootFlipId[i], 0, storedRootFlipId[i], 0, rootFlipId[i].length);
-	        System.arraycopy(siteCategory, 0, storedSiteCategory, 0, siteCategory.length);
+	        
+	        // only need to copy through number of mutations
+	        System.arraycopy(siteIndices[i], 0, storedSiteIndices[i], 0, mutationCounts[i]);
+	        System.arraycopy(fromStates[i], 0, storedFromStates[i], 0, mutationCounts[i]);
+	        System.arraycopy(toStates[i], 0, storedToStates[i], 0, mutationCounts[i]);
+	        System.arraycopy(mutationTimes[i], 0, storedMutationTimes[i], 0, mutationCounts[i]);
+	        System.arraycopy(pairPartner[i], 0, storedPairPartner[i], 0, mutationCounts[i]);
+	        System.arraycopy(rootFlipId[i], 0, storedRootFlipId[i], 0, mutationCounts[i]);
 	    }
+	    System.arraycopy(siteCategory, 0, storedSiteCategory, 0, siteCategory.length);
 	    System.arraycopy(mutationCountsPerSiteCache, 0, storedMutationCountsPerSiteCache, 0, mutationCountsPerSiteCache.length);
 	    
 	    changedSinceLastStore = false;
@@ -857,14 +852,16 @@ public class MutationStore extends StateNode {
 	        if (rootFlipId[i].length != storedRootFlipId[i].length) {
 	        	rootFlipId[i] = new long[storedRootFlipId[i].length];
 	        }
-	        System.arraycopy(storedSiteIndices[i], 0, siteIndices[i], 0, siteIndices[i].length);
-	        System.arraycopy(storedFromStates[i], 0, fromStates[i], 0, fromStates[i].length);
-	        System.arraycopy(storedToStates[i], 0, toStates[i], 0, toStates[i].length);
-	        System.arraycopy(storedMutationTimes[i], 0, mutationTimes[i], 0, mutationTimes[i].length);
-	        System.arraycopy(storedPairPartner[i], 0, pairPartner[i], 0, pairPartner[i].length);
-	        System.arraycopy(storedRootFlipId[i], 0, rootFlipId[i], 0, rootFlipId[i].length);
-	        System.arraycopy(storedSiteCategory, 0, siteCategory, 0, siteCategory.length);
+	        
+	        // only need to copy through number of mutations
+	        System.arraycopy(storedSiteIndices[i], 0, siteIndices[i], 0, storedMutationCounts[i]);
+	        System.arraycopy(storedFromStates[i], 0, fromStates[i], 0, storedMutationCounts[i]);
+	        System.arraycopy(storedToStates[i], 0, toStates[i], 0, storedMutationCounts[i]);
+	        System.arraycopy(storedMutationTimes[i], 0, mutationTimes[i], 0, storedMutationCounts[i]);
+	        System.arraycopy(storedPairPartner[i], 0, pairPartner[i], 0, storedMutationCounts[i]);
+	        System.arraycopy(storedRootFlipId[i], 0, rootFlipId[i], 0, storedMutationCounts[i]);
 	    }
+        System.arraycopy(storedSiteCategory, 0, siteCategory, 0, storedSiteCategory.length);
 	    System.arraycopy(storedMutationCountsPerSiteCache, 0, mutationCountsPerSiteCache, 0, mutationCountsPerSiteCache.length);
 	    
 	    changedSinceLastStore = false;

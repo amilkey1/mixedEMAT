@@ -10,8 +10,13 @@ import org.junit.Test;
 
 import beast.base.evolution.alignment.Alignment;
 import beast.base.evolution.alignment.Sequence;
+import beast.base.evolution.branchratemodel.StrictClockModel;
+import beast.base.evolution.sitemodel.SiteModel;
+import beast.base.evolution.substitutionmodel.JukesCantor;
 import beast.base.evolution.tree.Node;
 import beast.base.evolution.tree.TreeParser;
+import beast.base.inference.parameter.RealParameter;
+import mixedemat.likelihood.EmatLikelihood;
 import mixedemat.mutations.MutationStore;
 
 /**
@@ -25,13 +30,16 @@ import mixedemat.mutations.MutationStore;
  * a compensating mutation became permanently unreachable once WilsonBalding/SubtreeSlide moved
  * its branch away from the root.
  *
- * <p>Detour and Triangle both exclude root-flip-tagged mutations from their own eligible-move
- * candidates entirely (see {@code findDetourSplitCandidatesExcludesRootFlipTaggedMutations}
- * below, and the matching checks in {@code MutationTriangleOperator}) -- confirmed, via a real
- * MCMC run, that letting them touch one side of a tagged pair permanently strands the other
- * side (releaseRootFlipCompensation frees both tags, but the root-state change that created the
- * pair has no other way to be reversed), producing an irreversible, monotonically growing
- * mutation count.
+ * <p>Detour and Triangle are both now allowed to touch root-flip-tagged mutations (see
+ * {@code findDetourSplitCandidatesIncludesRootFlipTaggedMutations} below, and the matching
+ * checks in {@code MutationTriangleOperator}). This used to be unsafe: {@code
+ * releaseRootFlipCompensation} frees both tags the instant either side is touched, and the
+ * root-state change that created the pair had no other way to be reversed, producing an
+ * irreversible, monotonically growing mutation count (confirmed via a real MCMC run). That's no
+ * longer true because {@code findRootFlipDownEligibleSites} no longer depends on the tag
+ * surviving -- it rediscovers a removable pair structurally (matching {@code toState}, each side
+ * independently the earliest mutation for its own {@code (nodeId, site)}), so a pair split apart
+ * by Detour and later merged back together becomes eligible again on its own, tag or no tag.
  */
 public class MutationMoveControllerRootFlipTest {
 
@@ -144,12 +152,13 @@ public class MutationMoveControllerRootFlipTest {
     }
 
     @Test
-    public void findDetourSplitCandidatesExcludesRootFlipTaggedMutations() {
-        // root-flip compensations are NOT eligible for Detour: releaseRootFlipCompensation()
-        // frees BOTH sides of the tag when only one side is touched, but the root-state change
-        // that created the pair (MutationStore.setRootState) has no other path back once that
-        // happens -- unlike a round-trip pair, a root-flip pair carries state outside the two
-        // mutation events themselves, so breaking it silently strands the other side forever
+    public void findDetourSplitCandidatesIncludesRootFlipTaggedMutations() {
+        // root-flip compensations ARE now eligible for Detour: findRootFlipDownEligibleSites no
+        // longer depends on the rootFlipId tag surviving to find a removable pair -- it matches
+        // structurally (same toState, each side independently the earliest mutation for its own
+        // (nodeId, site)) -- so releaseRootFlipCompensation freeing both tags when Detour splits
+        // one side no longer strands the other: a pair split apart and later merged back together
+        // is rediscovered on its own, tag or no tag. see the class-level javadoc above.
         Alignment data = alignment("A", "A", "A", "A");
         TreeParser tree = tree("((t1:0.1,t2:0.1):0.1,(t3:0.1,t4:0.1):0.1):0.0", data);
         MutationStore store = mutationStore(data, tree);
@@ -160,7 +169,7 @@ public class MutationMoveControllerRootFlipTest {
         long flipId = store.newRootFlipId();
         store.tagRootFlipCompensation(t1, 0, flipId);
 
-        assertFalse(containsNodeIndex(MutationMoveController.findDetourSplitCandidates(store, tree), t1, 0));
+        assertTrue(containsNodeIndex(MutationMoveController.findDetourSplitCandidates(store, tree), t1, 0));
     }
 
     @Test
@@ -183,6 +192,96 @@ public class MutationMoveControllerRootFlipTest {
 
         assertEquals(-1, store.getRootFlipId(t1, 0));
         assertEquals(-1, store.getRootFlipId(t3, 0));
+    }
+
+    private double calculateLogP(Alignment data, TreeParser tree, MutationStore store) {
+        JukesCantor jc = new JukesCantor();
+        jc.initAndValidate();
+        SiteModel siteModel = new SiteModel();
+        siteModel.initByName("substModel", jc);
+        StrictClockModel clock = new StrictClockModel();
+        clock.initByName("clock.rate", new RealParameter("1.0"));
+
+        EmatLikelihood likelihood = new EmatLikelihood();
+        likelihood.initByName(
+                "data", data,
+                "tree", tree,
+                "siteModel", siteModel,
+                "branchRateModel", clock,
+                "mutationStore", store,
+                "substitutionModel", jc);
+        return likelihood.calculateLogP();
+    }
+
+    @Test
+    public void rootFlipDownOnNonSisterBranchesStaysTipConsistent() {
+        // a genuine (not hand-waved) root-flip pair on t1/t3, which are NOT siblings (t1's
+        // sibling is t2, t3's sibling is t4) and NOT the root's current children (i12/i34 are).
+        // the alignment stays fully constant (all A) throughout -- t1/t3's mutations flip back
+        // to the TRUE observed value (A), not to some other derived state, which is what keeps
+        // this site parsimony-uninformative (the kind MutationStore/EmatLikelihood actually
+        // handles) rather than the informative 2/2 split an earlier, wrong version of this
+        // scenario produced by mistakenly using a different toState for t1/t3 than for t2/t4.
+        // t2/t4 each carry their own "insulating" mutation (toState=A) so their observed state
+        // doesn't depend on rootStates[0] at all -- realistic in that ordinary operators
+        // routinely add invisible mutation history to constant sites over a real MCMC run.
+        Alignment data = alignment("A", "A", "A", "A");
+        TreeParser tree = tree("((t1:0.1,t2:0.1):0.1,(t3:0.1,t4:0.1):0.1):0.0", data);
+        MutationStore store = mutationStore(data, tree);
+
+        int t1 = nodeIdByLabel(tree, "t1");
+        int t2 = nodeIdByLabel(tree, "t2");
+        int t3 = nodeIdByLabel(tree, "t3");
+        int t4 = nodeIdByLabel(tree, "t4");
+
+        store.setRootState(0, (byte) 1); // C -- the hypothetical "flipped" root state
+
+        store.addMutationToNode(t1, 0, (byte) 1, (byte) 0, 0.5); // C -> A
+        store.addMutationToNode(t3, 0, (byte) 1, (byte) 0, 0.5); // C -> A
+        // t2/t4 need to stay insulated from rootStates[0] regardless of whether it's currently
+        // C (before) or A (after) -- a single mutation straight to A would become a degenerate
+        // A->A self-transition once rootStates[0] itself becomes A (found via the
+        // rejectedImpossibleSubstitution counter: a single-mutation version of this test failed
+        // with exactly that). A two-step chain through a third state (G, matching neither C nor
+        // A) keeps every step valid regardless of what's upstream.
+        store.addMutationToNode(t2, 0, (byte) 0, (byte) 2, 0.05); // (anything) -> G, always valid
+        store.addMutationToNode(t2, 0, (byte) 2, (byte) 0, 0.15); // G -> A, always valid
+        store.addMutationToNode(t4, 0, (byte) 0, (byte) 2, 0.05);
+        store.addMutationToNode(t4, 0, (byte) 2, (byte) 0, 0.15);
+
+        long flipId = store.newRootFlipId();
+        store.tagRootFlipCompensation(t1, 0, flipId);
+        store.tagRootFlipCompensation(t3, 0, flipId);
+
+        // structural eligibility: t1/t3 found as a pair despite not being siblings or root
+        // children. t2/t4's own insulating mutations ALSO end in toState=A (they have to, to
+        // match the constant alignment), so they correctly join the same bucket too -- this
+        // isn't restricted to "genuine" flip pairs, so check t1/t3 is PRESENT, not that it's
+        // the only eligible pair (with 4 same-toState candidates there are C(4,2)=6 total).
+        List<int[]> eligible = MutationMoveController.findRootFlipDownEligibleSites(store, tree);
+        boolean foundT1T3Pair = false;
+        for (int[] pair : eligible) {
+            if (pair[0] != 0) continue; // site
+            boolean matchesForward = pair[1] == t1 && pair[2] == 0 && pair[3] == t3 && pair[4] == 0;
+            boolean matchesBackward = pair[1] == t3 && pair[2] == 0 && pair[3] == t1 && pair[4] == 0;
+            if (matchesForward || matchesBackward) foundT1T3Pair = true;
+        }
+        assertTrue("expected the non-sister t1/t3 pair to be eligible", foundT1T3Pair);
+
+        double logPBefore = calculateLogP(data, tree, store);
+        assertTrue("expected a finite logP before the down-move", Double.isFinite(logPBefore));
+
+        // replicate RootStateOperator.proposeDown's exact removal logic directly
+        // (t1/t3 are different branches, so removal order between them doesn't matter)
+        byte restoredRoot = store.getToState(t1, 0); // A
+        store.removeMutation(t1, 0);
+        store.removeMutation(t3, 0);
+        store.setRootState(0, restoredRoot);
+
+        double logPAfter = calculateLogP(data, tree, store);
+        assertTrue("expected a finite logP after the down-move -- t2/t4 stay consistent via their "
+                + "own insulating mutations, t1/t3 inherit the restored root state directly",
+                Double.isFinite(logPAfter));
     }
 
     @Test

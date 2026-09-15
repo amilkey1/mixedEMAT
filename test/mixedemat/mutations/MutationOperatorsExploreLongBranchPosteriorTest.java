@@ -158,6 +158,7 @@ public class MutationOperatorsExploreLongBranchPosteriorTest {
         triangleOp.initByName("tree", tree, "mutationStore", mutationStore, "weight", 1.0);
         RootStateOperator rootStateOp = new RootStateOperator();
         rootStateOp.initByName("tree", tree, "mutationStore", mutationStore, "weight", 1.0);
+        rootStateOp.setDebug(true); // TEMP DIAGNOSTIC: print nEligibleDownAfter, will revert
         MutationTimeOperator timeOp = new MutationTimeOperator();
         timeOp.initByName("tree", tree, "mutationStore", mutationStore, "weight", 1.0);
 
@@ -168,9 +169,12 @@ public class MutationOperatorsExploreLongBranchPosteriorTest {
         long postBurnInSamples = 0;
 
         double currentLogP = likelihood.calculateLogP();
+        long rsAttempts = 0, rsAutoRejected = 0, rsAccepted = 0, rsRejected = 0;
         for (int iter = 1; iter <= MCMC_ITERATIONS; iter++) {
             mutationStore.store();
             int opIndex = Randomizer.nextInt(operators.length);
+            boolean isRootState = opIndex == 4;
+            if (isRootState) rsAttempts++;
             double logHastings = operators[opIndex].proposal();
 
             if (!Double.isInfinite(logHastings)) {
@@ -178,11 +182,18 @@ public class MutationOperatorsExploreLongBranchPosteriorTest {
                 double logAlpha = (proposedLogP - currentLogP) + logHastings;
                 if (Math.log(Randomizer.nextDouble()) < logAlpha) {
                     currentLogP = proposedLogP; // accept
+                    if (isRootState) rsAccepted++;
                 } else {
                     mutationStore.restore();
+                    if (isRootState) rsRejected++;
                 }
             } else {
                 mutationStore.restore();
+                if (isRootState) rsAutoRejected++;
+            }
+            if (isRootState && rsAttempts % 20000 == 0) {
+                System.err.println("DIAG rootState attempts=" + rsAttempts + " autoRejected=" + rsAutoRejected
+                        + " accepted=" + rsAccepted + " rejected=" + rsRejected);
             }
 
             if (iter > BURN_IN) {

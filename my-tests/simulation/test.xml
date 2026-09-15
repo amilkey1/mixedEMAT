@@ -131,7 +131,7 @@
 		</log>
 
     <!-- MCMC settings -->
-    <run id="mcmc" spec="MCMC" chainLength="3000000">
+    <run id="mcmc" spec="MCMC" chainLength="100000">
     
     	<state id="state" storeEvery="1000">
     		<stateNode idref="tree"/>

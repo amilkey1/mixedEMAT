@@ -60,7 +60,7 @@ public class EmatLikelihood extends TreeLikelihood {
 	private long rejectedOutOfOrderOnBranch = 0; // delta < 0.0: mutation times out of order on a branch
 	private long rejectedImpossibleSubstitution = 0; // q_ij <= 0.0
 	private long rejectedTipMismatch = 0; // checkTipConsistency() failed
-	
+
 	private double cachedConstantLogP;
 	private double storedCachedConstantLogP;
 
@@ -97,6 +97,16 @@ public class EmatLikelihood extends TreeLikelihood {
 	// only one call "live" at a time
 	private byte[] scratchCurrentState;
 	private int[] scratchStateCounts;
+
+	// use these scratch buffers for traverse() active mutation case
+	// avoid reallocating new nMutationsOnBranch-sized arrays for each branch visit
+	private int[][] scratchSiteOf;
+	private double[][] scratchTimeOf;
+	private int[][] scratchOrder;
+	private int[][] scratchDistinctSites;
+	private byte[][] scratchEnteringStates;
+	// can reuse mutatedCountByState because always size 4 and does not need to survive recursion
+	private int[] scratchMutatedCountByState;
 
 	// per branch cache of the branch's log likelihood contribute
 	// only use when no mutation or length changes and ancestral state has not changed
@@ -233,7 +243,14 @@ public class EmatLikelihood extends TreeLikelihood {
 		  
 		  scratchCurrentState = new byte[data.getSiteCount()];
 		  scratchStateCounts = new int[4];
-		  
+
+		  scratchSiteOf = new int[nodeCount][];
+		  scratchTimeOf = new double[nodeCount][];
+		  scratchOrder = new int[nodeCount][];
+		  scratchDistinctSites = new int[nodeCount][];
+		  scratchEnteringStates = new byte[nodeCount][];
+		  scratchMutatedCountByState = new int[4];
+
 		  setStates(treeInput.get().getRoot(), patternCount);
 		  hasDirt = Tree.IS_FILTHY;
 	}
@@ -379,8 +396,7 @@ public class EmatLikelihood extends TreeLikelihood {
 		}
 		
         int nSites = dataInput.get().getSiteCount();
-        int[] mutationCountsPerSite = mutationStore.getMutationCountsPerSite();
-        
+
         // figure out which sites have 0 mutations
         // because this can change as sites move between classes
         // only mutation operators can move a site zero <-> active, so check if reclassification is necessary
@@ -389,15 +405,19 @@ public class EmatLikelihood extends TreeLikelihood {
         		&& !mutationStore.somethingIsDirty();
         int[] zeroMutationSites;
         int[] activeSites;
-        
+
         if (reuseClassification) {
         	zeroMutationSites = cachedZeroMutationSites;
         	activeSites = cachedActiveSites;
         }
         else {
+        	// read-only: this loop only ever reads mutationCountsPerSite, so the defensive-copy
+        	// variant would be pure overhead here -- and fetching it only in this branch (not
+        	// unconditionally above) also skips the call entirely on the common reuse path
+        	int[] mutationCountsPerSite = mutationStore.getMutationCountsPerSiteReadOnly();
         	int zeroCount = 0;
         	int activeCount = 0;
-        	
+
         	for (int site = 0; site < nSites; site++) {
         		if (mutationCountsPerSite[site] == 0) {
         			zeroCount++;
@@ -460,10 +480,14 @@ public class EmatLikelihood extends TreeLikelihood {
 		// height change only (IS_DIRTY) only changes length
 		boolean thisNodeTopologyChanged = !node.isRoot() && node.isDirty() >= Tree.IS_FILTHY;
 
-		// mutation operators never touch Node.isDirty() so also check mutationStore isDirty;
-		// ancestorDirty also carries a rates-changed-this-call signal from computeLogPForMutations
-		// (Q/exitRate/branch-rate model changes touch neither Node nor MutationStore)
+		// check if mutation store is dirty along with node
+		// ancestorDirty deals with rates, so check that too
 		boolean trustworthy = branchCacheInitialized && !ancestorDirty && !thisNodeDirty && !mutationStore.somethingIsDirty();
+
+		// if only height is changed, likelihood needs to be recalculated but tip consistency can't be broken, so don't check that again
+		boolean discreteOutcomeUnchanged = branchCacheInitialized && !ancestorDirty
+				&& thisNodeDirty && !thisNodeTopologyChanged
+				&& !mutationStore.somethingIsDirty();
 
 		if (trustworthy) {
 			// branch's length and ancestor's identity unchanged
@@ -506,7 +530,8 @@ public class EmatLikelihood extends TreeLikelihood {
 			for (int s = 0; s < 4; s++) {
 				logPHolder[0] += -exitRate[s] * branchTime * stateCounts[s];
 			}
-			if (node.isLeaf() && !checkTipConsistency(node, currentState, activeSites)) {
+			if (node.isLeaf() && !discreteOutcomeUnchanged
+					&& !checkTipConsistency(node, currentState, activeSites)) {
 				return false;
 			}
 
@@ -525,16 +550,24 @@ public class EmatLikelihood extends TreeLikelihood {
 			return true;
 		}
 		
-		// access branch's mutations by site
-		int[] siteOf = new int[nMutationsOnBranch];
-		double[] timeOf = new double[nMutationsOnBranch];
+		// access branch's mutation by site
+		// scratch, reuse ,grow as needed to avoid new allocation for every branch
+		if (scratchSiteOf[nodeId] == null || scratchSiteOf[nodeId].length < nMutationsOnBranch) {
+			scratchSiteOf[nodeId] = new int[nMutationsOnBranch];
+			scratchTimeOf[nodeId] = new double[nMutationsOnBranch];
+			scratchOrder[nodeId] = new int[nMutationsOnBranch];
+			scratchDistinctSites[nodeId] = new int[nMutationsOnBranch];
+			scratchEnteringStates[nodeId] = new byte[nMutationsOnBranch];
+		}
+		int[] siteOf = scratchSiteOf[nodeId];
+		double[] timeOf = scratchTimeOf[nodeId];
 		for (int i = 0; i < nMutationsOnBranch; i++) {
 			siteOf[i] = mutationStore.getSiteIndex(nodeId, i);
 			timeOf[i] = mutationStore.getMutationTimes(nodeId, i);
 		}
-		
+
 		// sort them by time
-	    int[] order = new int[nMutationsOnBranch];
+	    int[] order = scratchOrder[nodeId];
 	    for (int i = 0; i < nMutationsOnBranch; i++) order[i] = i;
 	    for (int i = 1; i < nMutationsOnBranch; i++) {
 	        int key = order[i];
@@ -551,8 +584,8 @@ public class EmatLikelihood extends TreeLikelihood {
 		
 		
 		// track the branch's start state pre-mutations
-		int[] distinctSites = new int[nMutationsOnBranch];
-		byte[] enteringStates = new byte[nMutationsOnBranch];
+		int[] distinctSites = scratchDistinctSites[nodeId];
+		byte[] enteringStates = scratchEnteringStates[nodeId];
 		int distinctCount = 0;
 		for (int k = 0; k < nMutationsOnBranch; k++) {
 			if (k == 0 || siteOf[order[k]] != siteOf[order[k-1]]) {
@@ -562,8 +595,12 @@ public class EmatLikelihood extends TreeLikelihood {
 				distinctCount++;
 			}
 		}
-		
-		int[] mutatedCountByState = new int[4];
+
+		int[] mutatedCountByState = scratchMutatedCountByState;
+		mutatedCountByState[0] = 0;
+		mutatedCountByState[1] = 0;
+		mutatedCountByState[2] = 0;
+		mutatedCountByState[3] = 0;
 		for (int d = 0; d < distinctCount; d++) {
 			mutatedCountByState[enteringStates[d]]++;
 		}
@@ -616,8 +653,9 @@ public class EmatLikelihood extends TreeLikelihood {
 			logPHolder[0] += -exitRate[state] * finalDelta;
 			currentState[site] = state;
 		}
-		
-		if (node.isLeaf() && !checkTipConsistency(node, currentState, activeSites)) {
+
+		if (node.isLeaf() && !discreteOutcomeUnchanged
+				&& !checkTipConsistency(node, currentState, activeSites)) {
 			return false;
 		}
 
@@ -1312,8 +1350,8 @@ public class EmatLikelihood extends TreeLikelihood {
 		// if skipConsistencyCheck = true, constant sites are known to be valid
 		// non-mutation operators can't break tip consistency (this was set already)
 		if (!skipConsistencyCheck) {
-			Integer touched = (cacheMutationLikelihoodInput.get() && constantSiteConsistencyVerified) 
-					? mutationStore.getTouchedSite() : null; 
+			Integer touched = (cacheMutationLikelihoodInput.get() && constantSiteConsistencyVerified)
+					? mutationStore.getTouchedSite() : null;
 			// make sure touched site has no mutations
 			if (touched != null && mutationStore.getMutationCountAtSite(touched) == 0) {
 				int[] onlyTouched = {touched};
@@ -1333,7 +1371,6 @@ public class EmatLikelihood extends TreeLikelihood {
 			}
 			constantSiteConsistencyVerified = true;
 		}
-		
 		// sites with no unknowns can just use the total branch length
 		// sites with unknowns have to remove branch lengths that don't contribute to the likelihood
 		int numCat = cachedCategoryRates.length;
@@ -1518,10 +1555,10 @@ public class EmatLikelihood extends TreeLikelihood {
 	    	touchedCount = mutationStore.getMutationCountAtSite(touched);
 	    }
 	    else {
-	    	int[] mutationCountsPerSite = mutationStore.getMutationCountsPerSite();
+	    	int[] mutationCountsPerSite = mutationStore.getMutationCountsPerSiteReadOnly();
 	    	int zeroCount = 0;
 	    	int activeCount = 0;
-	    	
+
 	    	// shouldn't get here but just in case, initialize active sites one by one
 	    	
 		    for (int site = 0; site < nSites; site++) {
@@ -1741,8 +1778,6 @@ public class EmatLikelihood extends TreeLikelihood {
 		// currentBranchCacheIndex mutated in place (like BeerLikelihoodCore.store())
 		System.arraycopy(currentBranchCacheIndex, 0, storedBranchCacheIndex, 0, currentBranchCacheIndex.length);
 
-		// currentGammaCacheIndex is lazily allocated (see computeLogPForMutationsWithGamma()),
-		// so it may still be null if +G was never actually exercised before this store()
 		if (currentGammaCacheIndex != null) {
 			System.arraycopy(currentGammaCacheIndex, 0, storedGammaCacheIndex, 0, currentGammaCacheIndex.length);
 		}
