@@ -79,7 +79,7 @@ public class MutationClassOperator extends Operator {
 
 		int[] pairCounts = mutationStore.getPairCountsPerSite();
 //		List<Integer> lowSites = MutationMoveController.sitesInCountRange(pairCounts, 0, 0);
-		int[] mutationCounts = mutationStore.getMutationCountsPerSite();
+		int[] mutationCounts = mutationStore.getMutationCountsPerSiteReadOnly();
 		List<Integer> lowSites = MutationMoveController.sitesInCountRange(mutationCounts, 0, 1);
 		
 		if (lowSites.isEmpty()) {
@@ -125,7 +125,7 @@ public class MutationClassOperator extends Operator {
 
 //		List<int[]> boundaryPairsAfter = MutationMoveController.filterPairsBySiteCountRange(addedPairsAfter, mutationStore, pairCountsAfter, 1, 1);
 		
-		int[] mutationCountsAfter = mutationStore.getMutationCountsPerSite();
+		int[] mutationCountsAfter = mutationStore.getMutationCountsPerSiteReadOnly();
 //		List<int[]> addedPairsAfter = mutationStore.getAddedMutationPairs();
 //		addedPairsAfter.addAll(MutationMoveController.findAlternateRemovablePairs(mutationStore, tree));
 		List<int[]> boundaryPairsAfter = MutationMoveController.filterPairsBySiteCountRange(addedPairsAfter, mutationStore, mutationCountsAfter, 2, 3);
@@ -160,7 +160,7 @@ public class MutationClassOperator extends Operator {
 		
 		int[] pairCounts = mutationStore.getPairCountsPerSite();
 		
-		int[] mutationCounts = mutationStore.getMutationCountsPerSite();
+		int[] mutationCounts = mutationStore.getMutationCountsPerSiteReadOnly();
 		
 		List<int[]> addedPairs = mutationStore.getAddedMutationPairs();
 		addedPairs.addAll(MutationMoveController.findAlternateRemovablePairs(mutationStore, tree));
@@ -206,7 +206,7 @@ public class MutationClassOperator extends Operator {
 		mutationStore.removeMutationPair(nodeId, firstIndex, secondIndex);
 		
 		// site's pair count goes back down to 0 (low site)
-		int[] mutationCountsAfter = mutationStore.getMutationCountsPerSite();
+		int[] mutationCountsAfter = mutationStore.getMutationCountsPerSiteReadOnly();
 		int nLowAfter = 0;
 		for (int c : mutationCountsAfter) {
 			if (c == 0 || c == 1) nLowAfter++;

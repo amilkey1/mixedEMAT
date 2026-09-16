@@ -108,7 +108,7 @@ public class MutationBranchOperator extends Operator {
 		// if there's a singleton mutation, it's not removable so the site shouldn't be eligible
 		
 //		int[] pairCounts = mutationStore.getPairCountsPerSite();
-		int[] mutationCounts = mutationStore.getMutationCountsPerSite();
+		int[] mutationCounts = mutationStore.getMutationCountsPerSiteReadOnly();
 		List<Integer> highSites = MutationMoveController.sitesInCountRange(mutationCounts, 2, Integer.MAX_VALUE);
 		
 //		List<Integer> highSites = MutationMoveController.sitesInCountRange(pairCounts, 1, Integer.MAX_VALUE);
@@ -166,7 +166,7 @@ public class MutationBranchOperator extends Operator {
 		List<int[]> addedPairsAfter = mutationStore.getAddedMutationPairs();
 		addedPairsAfter.addAll(MutationMoveController.findAlternateRemovablePairs(mutationStore, tree));
 		
-		int[] mutationCountsAfter = mutationStore.getMutationCountsPerSite();
+		int[] mutationCountsAfter = mutationStore.getMutationCountsPerSiteReadOnly();
 		List<int[]> eligiblePairsAfter = MutationMoveController.filterPairsBySiteCountRange(addedPairsAfter, mutationStore,
 		        mutationCountsAfter, 4, Integer.MAX_VALUE);
 		
@@ -214,7 +214,7 @@ public class MutationBranchOperator extends Operator {
 		TreeInterface tree = treeInput.get();
 		int stateCount = 4;
 		
-		int[] mutationCounts = mutationStore.getMutationCountsPerSite();
+		int[] mutationCounts = mutationStore.getMutationCountsPerSiteReadOnly();
 //		int[] pairCounts = mutationStore.getPairCountsPerSite();
 //		List<int[]> eligiblePairs = MutationMoveController.filterPairsBySiteCountRange(mutationPairs, mutationStore, pairCounts, 2, Integer.MAX_VALUE);
 		List<int[]> eligiblePairs = MutationMoveController.filterPairsBySiteCountRange(mutationPairs, mutationStore, mutationCounts, 4, Integer.MAX_VALUE);

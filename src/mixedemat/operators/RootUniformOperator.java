@@ -53,7 +53,7 @@ public class RootUniformOperator extends Operator {
 		List<Integer> eligibleSites = new ArrayList<>();
 		List<Boolean> leftVsRight = new ArrayList<>(); // true is left, false is right
 		
-		int nSites = mutationStore.getMutationCountsPerSite().length;
+		int nSites = mutationStore.getMutationCountsPerSiteReadOnly().length;
 		
 		int leftId = -1;
 		int rightId = -1;

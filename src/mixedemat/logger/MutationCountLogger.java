@@ -79,7 +79,7 @@ public class MutationCountLogger extends BEASTObject implements Loggable {
 
     private int countTotalMutations() {
         int total = 0;
-        for (int count : mutationStore.getMutationCountsPerSite()) {
+        for (int count : mutationStore.getMutationCountsPerSiteReadOnly()) {
             total += count;
         }
         return total;

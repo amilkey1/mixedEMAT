@@ -83,14 +83,14 @@ public class EmatLikelihood extends TreeLikelihood {
 	private int nUnknownPatterns;
 	private int[] siteUnknownIndex;
 	
-	private double[][] cachedQ;
+	private double[][] cachedLogQ;
 	private double[] cachedExitRate;
-	private double[] cachedFreq;
+	private double[] cachedLogFreq;
 	private boolean substModelCacheValid; // initialize to false
 	
-	private double[][] storedCachedQ;
+	private double[][] storedCachedLogQ;
 	private double[] storedCachedExitRate;
-	private double[] storedCachedFreq;
+	private double[] storedCachedLogFreq;
 	private boolean storedSubstModelCacheValid;
 
 	// reused scratch buffers for computeLogPForMutations()
@@ -312,6 +312,7 @@ public class EmatLikelihood extends TreeLikelihood {
 		
 		// calculate Q_ij = sum_k (V_ik & E_k * Vinv_kj)
 		double[][] Q = new double[4][4];
+		double[][] logQ = new double[4][4];
 		double[] exitRate = new double[4];
 		
 		// per branch mutation cache doesn't know if subst model params changed (Q)
@@ -337,19 +338,30 @@ public class EmatLikelihood extends TreeLikelihood {
 				}
 			}
 			
+			for (int i = 0; i < 4; i++) {
+				for (int j = 0; j < 4; j++) {
+					logQ[i][j] = Math.log(Q[i][j]);
+				}
+			}
+			
 			// exit rate for state s = total rate of leaving s = -Q[s][s]
 			for (int s = 0; s < 4; s++) {
 				exitRate[s] = -Q[s][s];
 			}
 		
 			// save the existing Q matrix and frequencies
-			cachedQ = Q;
+			cachedLogQ = logQ;
 			cachedExitRate = exitRate;
-			cachedFreq = substModel.getFrequencies();
+			double[] freqs = substModel.getFrequencies();
+			double[] logFreq = new double[4];
+			for (int s = 0; s < 4; s++) {
+				logFreq[s] = Math.log(freqs[s]);
+			}
+			cachedLogFreq = logFreq;
 			substModelCacheValid = true;
 		}
 		else {
-			Q = cachedQ;
+			logQ = cachedLogQ;
 			exitRate = cachedExitRate;
 		}
 		
@@ -364,7 +376,7 @@ public class EmatLikelihood extends TreeLikelihood {
                 && mutationStore.somethingIsDirty()) {
             Integer touched = mutationStore.getTouchedSite();
             if (touched != null) {
-                logP = computeEMATLogPWithConstantSiteCache(exitRate, Q, touched);
+                logP = computeEMATLogPWithConstantSiteCache(exitRate, logQ, touched);
                 return logP;
             }
         }
@@ -372,11 +384,11 @@ public class EmatLikelihood extends TreeLikelihood {
         logP = 0.0;
 
         // otherwise, calculate EMAT likelihood across all sites
-        logP = computeEMATLogP(Q, exitRate, ratesChangedThisCall, siteModelChangedThisCall);
+        logP = computeEMATLogP(logQ, exitRate, ratesChangedThisCall, siteModelChangedThisCall);
         return logP;
     }
 
-	private double computeEMATLogP(double[][] Q, double[] exitRate, boolean ratesChangedThisCall,
+	private double computeEMATLogP(double[][] logQ, double[] exitRate, boolean ratesChangedThisCall,
 			boolean categoriesChangedThisCall) {
 		MutationStore mutationStore = mutationStoreInput.get();
 
@@ -452,14 +464,14 @@ public class EmatLikelihood extends TreeLikelihood {
 		boolean skipConsistencyCheck = cacheMutationLikelihoodInput.get()
 				&& constantSiteConsistencyVerified
 				&& !mutationStore.somethingIsDirty();
-		double logP = computeConstantLogP(exitRate, zeroMutationSites, cachedFreq,
+		double logP = computeConstantLogP(exitRate, zeroMutationSites, cachedLogFreq,
 				skipConsistencyCheck, reuseClassification);
 		
 		// slow likelihood for sites with active mutations
 		if (activeSites.length != 0) {
 			int numCat = cachedCategoryRates.length;
-			double activeLogP = (numCat == 1) ? computeLogPForMutations(Q, exitRate, activeSites, cachedFreq, ratesChangedThisCall)
-					: computeLogPForMutationsWithGamma(Q, exitRate, activeSites, cachedFreq,
+			double activeLogP = (numCat == 1) ? computeLogPForMutations(logQ, exitRate, activeSites, cachedLogFreq, ratesChangedThisCall)
+					: computeLogPForMutationsWithGamma(logQ, exitRate, activeSites, cachedLogFreq,
 							ratesChangedThisCall || categoriesChangedThisCall);
 			if (activeLogP == Double.NEGATIVE_INFINITY) {
 				return Double.NEGATIVE_INFINITY;
@@ -470,7 +482,7 @@ public class EmatLikelihood extends TreeLikelihood {
 	}
 	
 	private boolean traverse(Node node, byte[] currentState, int[] stateCounts,
-            MutationStore mutationStore, double[][] Q, double[] exitRate,
+            MutationStore mutationStore, double[][] logQ, double[] exitRate,
 		            double[] logPHolder, int[] activeSites, boolean ancestorDirty) {
 		int nodeId = node.getNr();
 
@@ -499,7 +511,7 @@ public class EmatLikelihood extends TreeLikelihood {
 			BranchStateSnapshot snapshot = applyCachedBranchStateTransition(nodeId, currentState, stateCounts);
 
 			for (Node child : node.getChildren()) {
-				if (!traverse(child, currentState, stateCounts, mutationStore, Q, exitRate, logPHolder, activeSites, false /* ancestorDirty */) ) {
+				if (!traverse(child, currentState, stateCounts, mutationStore, logQ, exitRate, logPHolder, activeSites, false /* ancestorDirty */) ) {
 					return false;
 				}
 			}
@@ -543,7 +555,7 @@ public class EmatLikelihood extends TreeLikelihood {
 
 			boolean zeroChildAncestorDirty = ancestorDirty || thisNodeTopologyChanged;
 			for (Node child : node.getChildren()) {
-				if (!traverse(child, currentState, stateCounts, mutationStore, Q, exitRate, logPHolder, activeSites, zeroChildAncestorDirty)) {
+				if (!traverse(child, currentState, stateCounts, mutationStore, logQ, exitRate, logPHolder, activeSites, zeroChildAncestorDirty)) {
 					return false;
 				}
 			}
@@ -628,15 +640,15 @@ public class EmatLikelihood extends TreeLikelihood {
 					return false;
 				}
 				
-			     double q_ij = Q[state][toState];
-			     if (q_ij <= 0.0) {
+			     double logQij = logQ[state][toState];
+			     if (logQij == Double.NEGATIVE_INFINITY) {
 //			    	    System.err.println("visitBranch FAILED: nodeId=" + nodeId + " site=" + site
 //			    	            + " fromState=" + state + " toState=" + toState + " q_ij=" + q_ij);
 			             rejectedImpossibleSubstitution++;
 			             return false; // negative infinity
 			     }
 			     
-			     logPHolder[0] += -exitRate[state] * delta + Math.log(q_ij);
+			     logPHolder[0] += -exitRate[state] * delta + logQij;
 			     stateCounts[state]--;
 			     stateCounts[toState]++;
 			
@@ -673,7 +685,7 @@ public class EmatLikelihood extends TreeLikelihood {
 
 	    boolean childAncestorDirty = ancestorDirty || thisNodeTopologyChanged;
 	    for (Node child : node.getChildren()) {
-	    	if (!traverse(child, currentState, stateCounts, mutationStore, Q, exitRate, logPHolder, activeSites, childAncestorDirty)) {
+	    	if (!traverse(child, currentState, stateCounts, mutationStore, logQ, exitRate, logPHolder, activeSites, childAncestorDirty)) {
 	    		return false;
 	    	}
 	    }
@@ -706,7 +718,7 @@ public class EmatLikelihood extends TreeLikelihood {
 	private boolean traverseWithGamma(Node node, byte[] currentState, int[] stateCounts,
 			boolean[] diverged, double[][] groupTotal, double[][] siteTotal,
 			LocalSiteSet divergedSites, boolean[] mutatingThisBranch, MutationStore mutationStore,
-			double[][] Q, double[] exitRate, double[] categRates, int numCat, int[] activeSites,
+			double[][] logQ, double[] exitRate, double[] categRates, int numCat, int[] activeSites,
 			boolean ancestorDirty) {
 
 		int nodeId = node.getNr();
@@ -757,7 +769,7 @@ public class EmatLikelihood extends TreeLikelihood {
 				// don't need to check tip consistency here b/c trustworthy
 				for (Node child : node.getChildren()) {
 					if (!traverseWithGamma(child, currentState, stateCounts, diverged, groupTotal, siteTotal,
-							divergedSites, mutatingThisBranch, mutationStore, Q, exitRate, categRates, numCat, activeSites,
+							divergedSites, mutatingThisBranch, mutationStore, logQ, exitRate, categRates, numCat, activeSites,
 							false /* ancestorDirty */)) {
 						return false;
 					}
@@ -826,7 +838,7 @@ public class EmatLikelihood extends TreeLikelihood {
 			// don't need to check tip consistency bc trustworthy
 			for (Node child : node.getChildren()) {
 				if (!traverseWithGamma(child, currentState, stateCounts, diverged, groupTotal, siteTotal,
-						divergedSites, mutatingThisBranch, mutationStore, Q, exitRate, categRates, numCat, activeSites,
+						divergedSites, mutatingThisBranch, mutationStore, logQ, exitRate, categRates, numCat, activeSites,
 						false /* ancestorDirty */)) {
 					return false;
 				}
@@ -850,6 +862,7 @@ public class EmatLikelihood extends TreeLikelihood {
 			// need to recompute delta and cache it
 			int writeBuf = 1 - gammaBuf;
 			double[][] delta = cachedGammaGroupDelta[writeBuf][nodeId];
+			// preemptively calculate all possible bases for caching use later
 			for (int s = 0; s < 4; s++) {
 				for (int c = 0; c < numCat; c++) {
 					delta[s][c] = -exitRate[s] * branchTime * categRates[c];
@@ -863,7 +876,7 @@ public class EmatLikelihood extends TreeLikelihood {
 				for (int c = 0; c < numCat; c++) {
 					groupTotal[s][c] += delta[s][c];
 				}
-				}
+			}
 
 				for (int i = 0; i < divergedSites.count; i++) {
 					int local = divergedSites.sites[i];
@@ -880,7 +893,7 @@ public class EmatLikelihood extends TreeLikelihood {
 				boolean zeroChildAncestorDirty = ancestorDirty || thisNodeTopologyChanged;
 				for (Node child : node.getChildren()) {
 					if (!traverseWithGamma(child, currentState, stateCounts, diverged, groupTotal, siteTotal,
-							divergedSites, mutatingThisBranch, mutationStore, Q, exitRate, categRates, numCat, activeSites,
+							divergedSites, mutatingThisBranch, mutationStore, logQ, exitRate, categRates, numCat, activeSites,
 							zeroChildAncestorDirty)) {
 						return false;
 					}
@@ -888,7 +901,8 @@ public class EmatLikelihood extends TreeLikelihood {
 				return true;
 			}
 
-			// 0 mutations on this branch
+			// this branch has mutations but only for some sites
+			// for the sites that don't have mutations, precalculate delta gain
 			int writeBuf = 1 - gammaBuf;
 			double[][] delta = cachedGammaGroupDelta[writeBuf][nodeId];
 			for (int s = 0; s < 4; s++) {
@@ -947,10 +961,12 @@ public class EmatLikelihood extends TreeLikelihood {
 		                if (!diverged[local]) {
 		                    // first-ever divergence: check this site's individual total out of the group
 		                    byte s = enteringStates[distinctCount];
-		                    System.arraycopy(groupTotal[s], 0, siteTotal[local], 0, numCat);
+		                    System.arraycopy(groupTotal[s], 0, siteTotal[local], 0, numCat); // start from groupTotal
+		                    // groupTotal now becomes an artefact because the site must have a mutation to enter this path
+		                    // so any values left in groupTotal are discarded
 		                    diverged[local] = true;
 		                    divergedSites.add(local);
-		                    stateCounts[s]--;
+		                    stateCounts[s]--; // remove from state counts - state counts only 0 mutation sites
 		                }
 		            }
 		            distinctCount++;
@@ -1005,15 +1021,13 @@ public class EmatLikelihood extends TreeLikelihood {
 						return false;
 					}
 
-				     double q_ij = Q[state][toState];
-				     if (q_ij <= 0.0) {
+				     double logQij = logQ[state][toState];
+				     if (logQij == Double.NEGATIVE_INFINITY) {
 //				    	    System.err.println("visitBranch FAILED: nodeId=" + nodeId + " site=" + site
 //				    	            + " fromState=" + state + " toState=" + toState + " q_ij=" + q_ij);
 				             rejectedImpossibleSubstitution++;
 				             return false; // negative infinity
 				     }
-
-				     double logQij = Math.log(q_ij);
 
 				     for (int c = 0; c < numCat; c++) {
 				    	 double delta_c = fractionDelta * branchTime * categRates[c];
@@ -1064,7 +1078,7 @@ public class EmatLikelihood extends TreeLikelihood {
 		boolean childAncestorDirty = ancestorDirty || thisNodeTopologyChanged;
 		for (Node child : node.getChildren()) {
 			if (!traverseWithGamma(child, currentState, stateCounts, diverged, groupTotal, siteTotal,
-					divergedSites, mutatingThisBranch, mutationStore, Q, exitRate, categRates, numCat, activeSites,
+					divergedSites, mutatingThisBranch, mutationStore, logQ, exitRate, categRates, numCat, activeSites,
 					childAncestorDirty)) {
 				return false;
 			}
@@ -1142,7 +1156,7 @@ public class EmatLikelihood extends TreeLikelihood {
 	}
 	
 	// this function calculates logP for a site with at least one mutation
-	private double computeLogPForMutations(double[][] Q, double[] exitRate, int[] activeSites, double[] freq,
+	private double computeLogPForMutations(double[][] logQ, double[] exitRate, int[] activeSites, double[] logFreq,
 			boolean ratesChangedThisCall) {
 		MutationStore mutationStore = mutationStoreInput.get();
 		final TreeInterface tree = treeInput.get();
@@ -1163,13 +1177,13 @@ public class EmatLikelihood extends TreeLikelihood {
 			byte s = mutationStore.getRootState(site);
 			currentState[site] = s;
 			stateCounts[s]++;
-			logPHolder[0] += Math.log(freq[s]);
+			logPHolder[0] += logFreq[s];
 		}
 		
 		for (Node child : root.getChildren()) {
 			// seed ancestorDirty with ratesChangedThisCall
 			// if subst model params change, every branch must recompute instead of using cached value under old model params
-			if (!traverse(child, currentState, stateCounts, mutationStore, Q, exitRate,
+			if (!traverse(child, currentState, stateCounts, mutationStore, logQ, exitRate,
 					logPHolder, activeSites, ratesChangedThisCall /* ancestorDirty */)) {
 				return Double.NEGATIVE_INFINITY;
 			}
@@ -1183,7 +1197,7 @@ public class EmatLikelihood extends TreeLikelihood {
 	}
 	
 	// use instead of computeLogPForMutations when > 1 gamma rate cat
-	private double computeLogPForMutationsWithGamma(double[][] Q, double[] exitRate, int[] activeSites, double[] freq,
+	private double computeLogPForMutationsWithGamma(double[][] logQ, double[] exitRate, int[] activeSites, double[] logFreq,
 			boolean ratesOrCategoriesChangedThisCall) {
 		MutationStore mutationStore = mutationStoreInput.get();
 		final TreeInterface tree = treeInput.get();
@@ -1232,7 +1246,7 @@ public class EmatLikelihood extends TreeLikelihood {
 			byte s = mutationStore.getRootState(site);
 			currentState[site] = s;
 			stateCounts[s]++;
-			freqLogPSum += Math.log(freq[s]);
+			freqLogPSum += logFreq[s];
 		}
 
 		for (Node child : root.getChildren()) {
@@ -1240,7 +1254,7 @@ public class EmatLikelihood extends TreeLikelihood {
 			// rate, or site model (gamma shape/pInvar) params change, every branch's cached delta
 			// is stale (categRates/exitRate feed every branch's delta table) and must recompute
 			if (!traverseWithGamma(child, currentState, stateCounts, diverged, groupTotal, siteTotal,
-					divergedSites, mutatingThisBranch, mutationStore, Q, exitRate, categRates, numCat, activeSites,
+					divergedSites, mutatingThisBranch, mutationStore, logQ, exitRate, categRates, numCat, activeSites,
 					ratesOrCategoriesChangedThisCall /* ancestorDirty */)) {
 				return Double.NEGATIVE_INFINITY;
 			}
@@ -1278,7 +1292,7 @@ public class EmatLikelihood extends TreeLikelihood {
 	}
 
 
-	private double computeConstantLogP(double[] exitRate, int[] nConstantSites, double[] freq,
+	private double computeConstantLogP(double[] exitRate, int[] nConstantSites, double[] logFreq,
 			boolean skipConsistencyCheck, boolean reuseClassification) {
 		boolean unknowns = true;
 		if (unknowns) {
@@ -1398,7 +1412,7 @@ public class EmatLikelihood extends TreeLikelihood {
 			double mixtureModelTerm = max + Math.log(sumExp);
 
 			logP += mixtureModelTerm * nonUnknownCount;
-			logP += Math.log(freq[s]) * countAtState[s];
+			logP += logFreq[s] * countAtState[s];
 		}
 
 		if (!unknownConstantSites.isEmpty()) {
@@ -1531,7 +1545,7 @@ public class EmatLikelihood extends TreeLikelihood {
 	}
 	
 	// caches constant sites that didn't get modified in the proposal
-	private double computeEMATLogPWithConstantSiteCache(double[] exitRate, double[][] Q, int touched) {
+	private double computeEMATLogPWithConstantSiteCache(double[] exitRate, double[][] logQ, int touched) {
 	    SubstitutionModel substModel = substModelInput.get();
 	    MutationStore mutationStore = mutationStoreInput.get();
 	    final TreeInterface tree = treeInput.get();
@@ -1543,7 +1557,7 @@ public class EmatLikelihood extends TreeLikelihood {
 			}
 		}
 
-		double[] freq = cachedFreq;
+		double[] logFreq = cachedLogFreq;
 
 	    int nSites = dataInput.get().getSiteCount();
 	    
@@ -1620,7 +1634,7 @@ public class EmatLikelihood extends TreeLikelihood {
 
 	        double mixtureModelTerm = max + Math.log(sumExp);
 
-	        cachedConstantLogP -= (mixtureModelTerm + Math.log(freq[oldRoot]));
+	        cachedConstantLogP -= (mixtureModelTerm + logFreq[oldRoot]);
 
 	        cachedZeroMutationSites = withoutSite(cachedZeroMutationSites, touched);
 	        cachedActiveSites = withSite(cachedActiveSites, touched);
@@ -1663,7 +1677,7 @@ public class EmatLikelihood extends TreeLikelihood {
 
 	        double mixtureModelTerm = max + Math.log(sumExp);
 
-	        cachedConstantLogP += mixtureModelTerm + Math.log(freq[newRoot]);
+	        cachedConstantLogP += mixtureModelTerm + logFreq[newRoot];
 
 	        cachedZeroMutationSites = withSite(cachedZeroMutationSites, touched);
 	        cachedActiveSites = withoutSite(cachedActiveSites, touched);
@@ -1679,8 +1693,8 @@ public class EmatLikelihood extends TreeLikelihood {
 	        // reached only when !super.requiresRecalculation(), so Q/exitRate/branch-rate are
 	        // guaranteed unchanged this call
 	        int numCat = cachedCategoryRates.length;
-	        double activeLogP = (numCat == 1) ? computeLogPForMutations(Q, exitRate, activeSites, freq, false /* ratesChangedThisCall */)
-	                : computeLogPForMutationsWithGamma(Q, exitRate, activeSites, freq, false /* ratesOrCategoriesChangedThisCall */);
+	        double activeLogP = (numCat == 1) ? computeLogPForMutations(logQ, exitRate, activeSites, logFreq, false /* ratesChangedThisCall */)
+	                : computeLogPForMutationsWithGamma(logQ, exitRate, activeSites, logFreq, false /* ratesOrCategoriesChangedThisCall */);
 	        if (Double.isInfinite(activeLogP)) {
 	            return Double.NEGATIVE_INFINITY;
 	        }
@@ -1759,11 +1773,11 @@ public class EmatLikelihood extends TreeLikelihood {
 		storedCachedActiveSites = cachedActiveSites;
 		storedSiteClassificationValid = siteClassificationValid;
 		
-		storedCachedQ = cachedQ;
+		storedCachedLogQ = cachedLogQ;
 		storedCachedExitRate = cachedExitRate;
 		storedSubstModelCacheValid = substModelCacheValid;
 		
-		storedCachedFreq = cachedFreq;
+		storedCachedLogFreq = cachedLogFreq;
 		
 		storedCachedCategoryRates = cachedCategoryRates;
 		storedCachedCategoryProportions = cachedCategoryProportions;
@@ -1796,7 +1810,7 @@ public class EmatLikelihood extends TreeLikelihood {
 		cachedActiveSites = storedCachedActiveSites;
 		siteClassificationValid = storedSiteClassificationValid;
 		
-		cachedQ = storedCachedQ;
+		cachedLogQ = storedCachedLogQ;
 		cachedExitRate = storedCachedExitRate;
 		substModelCacheValid = storedSubstModelCacheValid;
 		
@@ -1806,7 +1820,7 @@ public class EmatLikelihood extends TreeLikelihood {
 		cachedConstantSiteUnknownList = storedCachedConstantSiteUnknownList;
 		constantSiteRootStateCacheValid = storedConstantSiteRootStateCacheValid;
 		
-		cachedFreq = storedCachedFreq;
+		cachedLogFreq = storedCachedLogFreq;
 
 		// pointer swap, not a copy: the buffer slot currentBranchCacheIndex pointed away from
 		// during this (rejected) proposal was never overwritten (writes always go to the OTHER

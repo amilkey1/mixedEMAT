@@ -196,6 +196,11 @@ public class MutationMoveController {
 //    			if (mutationStore.getRootFlipId(nodeId, i) != -1) {
 //    				continue;
 //    			}
+    			
+    			if (mutationStore.getPairPartner(nodeId, i) != -1) {
+    				continue; // TODO: adding this exclusion, may not matter much in the long run but keep in mind
+    				// TODO: if added back, should probably also allow resampling of detour pairs
+    			}
     			candidates.add(new int[]{nodeId, i});
     		}
     	}
@@ -301,7 +306,7 @@ public class MutationMoveController {
     	int leftId = leftChild.getNr();
     	int rightId = rightChild.getNr();
 
-    	int nSites = mutationStore.getMutationCountsPerSite().length;
+    	int nSites = mutationStore.getMutationCountsPerSiteReadOnly().length;
     	List<Integer> sites = new ArrayList<>();
 
     	for (int site = 0; site < nSites; site++) {

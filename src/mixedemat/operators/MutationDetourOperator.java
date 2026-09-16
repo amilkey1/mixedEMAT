@@ -31,6 +31,11 @@ public class MutationDetourOperator extends Operator {
 	// shortcut taken when the chosen candidate is already pairPartner-linked, to check whether a real
 	// dataset's high Detour acceptance rate is mostly this cheap, near-neutral resample move.
 	private int genuineSplitCount = 0, resampleShortcutCount = 0;
+	// TEMP DIAGNOSTIC: how many split candidates in the pool are pairPartner-tagged vs not,
+	// sampled every time proposeSplit runs -- to check whether paired mutations are rare in the
+	// candidate pool at all (as opposed to just rarely getting randomly selected)
+	private long totalCandidatesSeen = 0, totalPairedCandidatesSeen = 0;
+	private int candidatePoolSamples = 0;
 
 	public void setDebug(boolean debug) {
 		this.debug = debug;
@@ -82,6 +87,23 @@ public class MutationDetourOperator extends Operator {
 
 		if (splitCandidates.isEmpty()) {
 			return Double.NEGATIVE_INFINITY; // no eligible mutations, can't split anything
+		}
+
+		if (debug) {
+			int pairedCount = 0;
+			for (int[] c : splitCandidates) {
+				if (mutationStore.getPairPartner(c[0], c[1]) != -1) {
+					pairedCount++;
+				}
+			}
+			totalCandidatesSeen += splitCandidates.size();
+			totalPairedCandidatesSeen += pairedCount;
+			candidatePoolSamples++;
+			if (candidatePoolSamples % 100 == 0) {
+				System.err.println("candidatePool paired=" + totalPairedCandidatesSeen
+						+ "/" + totalCandidatesSeen
+						+ " (this call: " + pairedCount + "/" + splitCandidates.size() + ")");
+			}
 		}
 
 		int nSplitCandidates = splitCandidates.size();
