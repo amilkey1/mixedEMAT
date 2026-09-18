@@ -6,6 +6,7 @@ import beast.base.core.Input;
 import beast.base.evolution.alignment.Alignment;
 import beast.base.evolution.branchratemodel.StrictClockModel;
 import beast.base.evolution.likelihood.TreeLikelihood;
+import beast.base.evolution.sitemodel.SiteModel;
 import beast.base.evolution.tree.Node;
 import beast.base.evolution.tree.Tree;
 import beast.base.evolution.tree.TreeInterface;
@@ -61,6 +62,30 @@ public class EmatLikelihood extends TreeLikelihood {
 	private long rejectedImpossibleSubstitution = 0; // q_ij <= 0.0
 	private long rejectedTipMismatch = 0; // checkTipConsistency() failed
 
+	// TEMPORARY line-level timing instrumentation for traverse()'s active-mutation-path, remove before finalizing
+	private long traverseActiveCalls = 0;
+	private long traverseReadNanos = 0;      // reading siteOf/timeOf from MutationStore
+	private long traverseSortNanos = 0;      // insertion sort by (site, time)
+	private long traverseDistinctSetupNanos = 0; // distinctSites/enteringStates/mutatedCountByState bookkeeping
+	private long traverseMutationLoopNanos = 0;  // chronological per-mutation logQ/exitRate accumulation
+	private long traverseCacheBookkeepingNanos = 0; // exitStates alloc + Arrays.copyOf for branch-state caching
+
+	// TEMPORARY line-level timing instrumentation for traverseWithGamma()'s active-mutation-path
+	private long traverseGammaActiveCalls = 0;
+	private long traverseGammaReadNanos = 0;
+	private long traverseGammaSortNanos = 0;
+	private long traverseGammaDistinctSetupNanos = 0;
+	private long traverseGammaMutationLoopNanos = 0;
+	private long traverseGammaCacheBookkeepingNanos = 0;
+
+	// TEMPORARY diagnostic: estimate how much of the tree a per-branch mutation-dirty cache could
+	// keep trustworthy, by measuring how many nodes (touched branches + descendants) get
+	// invalidated on iterations where a mutation-changing operator actually fired. Remove before
+	// finalizing -- see MutationStore.diagMutationTracking.
+	private long diagMutationProposalCount = 0;
+	private long diagMutationInvalidatedSum = 0;
+	private long diagMutationTotalNodeCountSum = 0;
+
 	private double cachedConstantLogP;
 	private double storedCachedConstantLogP;
 
@@ -83,12 +108,12 @@ public class EmatLikelihood extends TreeLikelihood {
 	private int nUnknownPatterns;
 	private int[] siteUnknownIndex;
 	
-	private double[][] cachedLogQ;
+	private double[] cachedLogQ;
 	private double[] cachedExitRate;
 	private double[] cachedLogFreq;
 	private boolean substModelCacheValid; // initialize to false
 	
-	private double[][] storedCachedLogQ;
+	private double[] storedCachedLogQ;
 	private double[] storedCachedExitRate;
 	private double[] storedCachedLogFreq;
 	private boolean storedSubstModelCacheValid;
@@ -102,11 +127,24 @@ public class EmatLikelihood extends TreeLikelihood {
 	// avoid reallocating new nMutationsOnBranch-sized arrays for each branch visit
 	private int[][] scratchSiteOf;
 	private double[][] scratchTimeOf;
+	private byte[][] scratchToState;
 	private int[][] scratchOrder;
 	private int[][] scratchDistinctSites;
 	private byte[][] scratchEnteringStates;
 	// can reuse mutatedCountByState because always size 4 and does not need to survive recursion
 	private int[] scratchMutatedCountByState;
+
+	// use these scratch buffers for traverseWithGamma()'s active mutation case (mirrors the
+	// scratch* buffers above for traverse(), kept separate since the two methods are never both
+	// active for the same model -- numCat is fixed for the life of an EmatLikelihood instance)
+	private int[][] scratchGammaSiteOf;
+	private double[][] scratchGammaTimeOf;
+	private byte[][] scratchGammaToState;
+	private int[][] scratchGammaOrder;
+	private int[][] scratchGammaDistinctSites;
+	private int[][] scratchGammaDistinctLocalSites;
+	private byte[][] scratchGammaEnteringStates;
+	private boolean[][] scratchGammaWasAlreadyDiverged;
 
 	// per branch cache of the branch's log likelihood contribute
 	// only use when no mutation or length changes and ancestral state has not changed
@@ -137,9 +175,10 @@ public class EmatLikelihood extends TreeLikelihood {
 	private boolean storedConstantSiteRootStateCacheValid;
 
 	// save exit states for caching to avoid resorting mutations
+	// buf is first index (0 or 1) - which slot is current for MCMC accept / reject store / restore
 	private int[][][] cachedBranchExitSites;   // [buf][nodeId] -> distinct site indices touched
 	private byte[][][] cachedBranchExitStates; // [buf][nodeId] -> exit state, parallel to the above
-	private static final int[] EMPTY_SITES = new int[0];
+	private int[][] cachedBranchExitCount;
 
 	// per branch delta cache for traverseWithGamma()
 	private static final byte GAMMA_MODE_NONE = 0;     // no valid cache at this buffer slot
@@ -165,10 +204,16 @@ public class EmatLikelihood extends TreeLikelihood {
     public void initAndValidate() {
         super.initAndValidate();
 
-        m_siteModel.setPropInvariantIsCategory(true); // set +I, will default to 0.0 if not provided in xml
-        // super.initAndValidate() leaves branchRateModel unset when it finds a usable
-        // Beagle instance and returns early, but EmatLikelihood always needs it directly.
+        // super.initAndValidate() leaves m_siteModel and branchRateModel unset when it finds a
+        // usable Beagle instance and returns early (Beagle handles the site model internally in
+        // that path), but EmatLikelihood never uses Beagle -- it always needs both directly for
+        // its own mutation-history traversal. Recover them the same way TreeLikelihood itself
+        // would have, had it not returned early.
         beagle = null;
+        if (m_siteModel == null) {
+            m_siteModel = (SiteModel.Base) siteModelInput.get();
+        }
+        m_siteModel.setPropInvariantIsCategory(true); // set +I, will default to 0.0 if not provided in xml
         if (branchRateModel == null) {
             branchRateModel = branchRateModelInput.get() != null ? branchRateModelInput.get() : new StrictClockModel();
         }
@@ -239,6 +284,7 @@ public class EmatLikelihood extends TreeLikelihood {
 		  storedBranchCacheIndex = new int[nodeCount];
 		  cachedBranchExitSites = new int[2][nodeCount][];
 		  cachedBranchExitStates = new byte[2][nodeCount][];
+		  cachedBranchExitCount = new int[2][nodeCount];
 		  branchCacheInitialized = false;
 		  
 		  scratchCurrentState = new byte[data.getSiteCount()];
@@ -246,10 +292,20 @@ public class EmatLikelihood extends TreeLikelihood {
 
 		  scratchSiteOf = new int[nodeCount][];
 		  scratchTimeOf = new double[nodeCount][];
+		  scratchToState = new byte[nodeCount][];
 		  scratchOrder = new int[nodeCount][];
 		  scratchDistinctSites = new int[nodeCount][];
 		  scratchEnteringStates = new byte[nodeCount][];
 		  scratchMutatedCountByState = new int[4];
+
+		  scratchGammaSiteOf = new int[nodeCount][];
+		  scratchGammaTimeOf = new double[nodeCount][];
+		  scratchGammaToState = new byte[nodeCount][];
+		  scratchGammaOrder = new int[nodeCount][];
+		  scratchGammaDistinctSites = new int[nodeCount][];
+		  scratchGammaDistinctLocalSites = new int[nodeCount][];
+		  scratchGammaEnteringStates = new byte[nodeCount][];
+		  scratchGammaWasAlreadyDiverged = new boolean[nodeCount][];
 
 		  setStates(treeInput.get().getRoot(), patternCount);
 		  hasDirt = Tree.IS_FILTHY;
@@ -307,12 +363,26 @@ public class EmatLikelihood extends TreeLikelihood {
         }
         
         MutationStore mutationStore = mutationStoreInput.get();
-        
+
+        if (debug && MutationStore.diagMutationTracking) {
+            int invalidated = mutationStore.diagReadAndClearInvalidatedNodeCount();
+            if (invalidated > 0) {
+                int totalNodes = treeInput.get().getNodeCount();
+                diagMutationProposalCount++;
+                diagMutationInvalidatedSum += invalidated;
+                diagMutationTotalNodeCountSum += totalNodes;
+                if (diagMutationProposalCount % 200 == 0) {
+                    System.err.println("DIAG mutation-invalidation: proposals=" + diagMutationProposalCount
+                            + " avgInvalidatedFraction=" + (diagMutationInvalidatedSum / (double) diagMutationTotalNodeCountSum));
+                }
+            }
+        }
+
 		EigenDecomposition eigen = substModel.getEigenDecomposition(null);
 		
 		// calculate Q_ij = sum_k (V_ik & E_k * Vinv_kj)
-		double[][] Q = new double[4][4];
-		double[][] logQ = new double[4][4];
+		double[] Q = new double[16];
+		double[] logQ = new double[16];
 		double[] exitRate = new double[4];
 		
 		// per branch mutation cache doesn't know if subst model params changed (Q)
@@ -334,19 +404,19 @@ public class EmatLikelihood extends TreeLikelihood {
 					for (int k = 0; k < 4; k++) {
 						sum += V[i * 4 + k] * E[k] * Vinv[k * 4 + j];
 					}
-					Q[i][j] = sum;
+					Q[i*4 + j] = sum;
 				}
 			}
 			
 			for (int i = 0; i < 4; i++) {
 				for (int j = 0; j < 4; j++) {
-					logQ[i][j] = Math.log(Q[i][j]);
+					logQ[i*4 + j] = Math.log(Q[i*4 + j]);
 				}
 			}
 			
 			// exit rate for state s = total rate of leaving s = -Q[s][s]
 			for (int s = 0; s < 4; s++) {
-				exitRate[s] = -Q[s][s];
+				exitRate[s] = -Q[s*5];
 			}
 		
 			// save the existing Q matrix and frequencies
@@ -388,7 +458,7 @@ public class EmatLikelihood extends TreeLikelihood {
         return logP;
     }
 
-	private double computeEMATLogP(double[][] logQ, double[] exitRate, boolean ratesChangedThisCall,
+	private double computeEMATLogP(double[] logQ, double[] exitRate, boolean ratesChangedThisCall,
 			boolean categoriesChangedThisCall) {
 		MutationStore mutationStore = mutationStoreInput.get();
 
@@ -405,6 +475,30 @@ public class EmatLikelihood extends TreeLikelihood {
 					+ " diagMissThisNodeDirty=" + diagMissThisNodeDirty
 					+ " diagMissMutationDirty=" + diagMissMutationDirty
 					+ " diagMissNeverCached=" + diagMissNeverCached);
+			long traverseTotalNanos = traverseReadNanos + traverseSortNanos + traverseDistinctSetupNanos
+					+ traverseMutationLoopNanos + traverseCacheBookkeepingNanos;
+			if (traverseTotalNanos > 0) {
+				System.err.println(String.format(
+						"  traverse active-path breakdown (n=%d calls, total=%.1fms): read=%.1fms(%.1f%%) sort=%.1fms(%.1f%%) distinctSetup=%.1fms(%.1f%%) mutationLoop=%.1fms(%.1f%%) cacheBookkeeping=%.1fms(%.1f%%)",
+						traverseActiveCalls, traverseTotalNanos / 1e6,
+						traverseReadNanos / 1e6, 100.0 * traverseReadNanos / traverseTotalNanos,
+						traverseSortNanos / 1e6, 100.0 * traverseSortNanos / traverseTotalNanos,
+						traverseDistinctSetupNanos / 1e6, 100.0 * traverseDistinctSetupNanos / traverseTotalNanos,
+						traverseMutationLoopNanos / 1e6, 100.0 * traverseMutationLoopNanos / traverseTotalNanos,
+						traverseCacheBookkeepingNanos / 1e6, 100.0 * traverseCacheBookkeepingNanos / traverseTotalNanos));
+			}
+			long traverseGammaTotalNanos = traverseGammaReadNanos + traverseGammaSortNanos + traverseGammaDistinctSetupNanos
+					+ traverseGammaMutationLoopNanos + traverseGammaCacheBookkeepingNanos;
+			if (traverseGammaTotalNanos > 0) {
+				System.err.println(String.format(
+						"  traverseWithGamma active-path breakdown (n=%d calls, total=%.1fms): read=%.1fms(%.1f%%) sort=%.1fms(%.1f%%) distinctSetup=%.1fms(%.1f%%) mutationLoop=%.1fms(%.1f%%) cacheBookkeeping=%.1fms(%.1f%%)",
+						traverseGammaActiveCalls, traverseGammaTotalNanos / 1e6,
+						traverseGammaReadNanos / 1e6, 100.0 * traverseGammaReadNanos / traverseGammaTotalNanos,
+						traverseGammaSortNanos / 1e6, 100.0 * traverseGammaSortNanos / traverseGammaTotalNanos,
+						traverseGammaDistinctSetupNanos / 1e6, 100.0 * traverseGammaDistinctSetupNanos / traverseGammaTotalNanos,
+						traverseGammaMutationLoopNanos / 1e6, 100.0 * traverseGammaMutationLoopNanos / traverseGammaTotalNanos,
+						traverseGammaCacheBookkeepingNanos / 1e6, 100.0 * traverseGammaCacheBookkeepingNanos / traverseGammaTotalNanos));
+			}
 		}
 		
         int nSites = dataInput.get().getSiteCount();
@@ -461,6 +555,8 @@ public class EmatLikelihood extends TreeLikelihood {
 		
 		// fast likelihood for constant sites (constant = currently have 0 mutations).
 		// only mutation operators can break tip consistency, so constantSiteConsistencyVerified can skip that check
+
+		int numCat = cachedCategoryRates.length;
 		boolean skipConsistencyCheck = cacheMutationLikelihoodInput.get()
 				&& constantSiteConsistencyVerified
 				&& !mutationStore.somethingIsDirty();
@@ -469,7 +565,7 @@ public class EmatLikelihood extends TreeLikelihood {
 		
 		// slow likelihood for sites with active mutations
 		if (activeSites.length != 0) {
-			int numCat = cachedCategoryRates.length;
+			
 			double activeLogP = (numCat == 1) ? computeLogPForMutations(logQ, exitRate, activeSites, cachedLogFreq, ratesChangedThisCall)
 					: computeLogPForMutationsWithGamma(logQ, exitRate, activeSites, cachedLogFreq,
 							ratesChangedThisCall || categoriesChangedThisCall);
@@ -480,9 +576,9 @@ public class EmatLikelihood extends TreeLikelihood {
 		}
 		return logP;
 	}
-	
+
 	private boolean traverse(Node node, byte[] currentState, int[] stateCounts,
-            MutationStore mutationStore, double[][] logQ, double[] exitRate,
+            MutationStore mutationStore, double[] logQ, double[] exitRate,
 		            double[] logPHolder, int[] activeSites, boolean ancestorDirty) {
 		int nodeId = node.getNr();
 
@@ -519,12 +615,12 @@ public class EmatLikelihood extends TreeLikelihood {
 			undoBranchStateTransition(currentState, stateCounts, snapshot);
 			return true;
 		}
-		
+
 		double branchLogPBefore = logPHolder[0];
-		
-		double branchRate = branchRateModel.getRateForBranch(node);		
+
+		double branchRate = branchRateModel.getRateForBranch(node);
 		double branchTime = node.getLength() * branchRate;
-		
+
 		int nMutationsOnBranch = mutationStore.getMutationCount(nodeId);
 
 		// Jacobian correction because mutation times are stored as fractions of branch length [0,1] rather than absolute time
@@ -532,7 +628,7 @@ public class EmatLikelihood extends TreeLikelihood {
 		// t = m * l
 		// dt_i / dm_i = l
 		// full Jacobian accounts for all mutations = l^n
-		
+
 		if (nMutationsOnBranch > 0) {
 			logPHolder[0] += nMutationsOnBranch * Math.log(branchTime);
 		}
@@ -551,7 +647,7 @@ public class EmatLikelihood extends TreeLikelihood {
 			double zeroBranchLogP = logPHolder[0] - branchLogPBefore;
 			currentBranchCacheIndex[nodeId] = 1 - currentBranchCacheIndex[nodeId];
 			cachedBranchLogP[currentBranchCacheIndex[nodeId]][nodeId] = zeroBranchLogP;
-			cachedBranchExitSites[currentBranchCacheIndex[nodeId]][nodeId] = EMPTY_SITES;
+			cachedBranchExitCount[currentBranchCacheIndex[nodeId]][nodeId] = 0;
 
 			boolean zeroChildAncestorDirty = ancestorDirty || thisNodeTopologyChanged;
 			for (Node child : node.getChildren()) {
@@ -561,22 +657,30 @@ public class EmatLikelihood extends TreeLikelihood {
 			}
 			return true;
 		}
-		
+
+		traverseActiveCalls++;
+		long ts0 = debug ? System.nanoTime() : 0;
+
 		// access branch's mutation by site
 		// scratch, reuse ,grow as needed to avoid new allocation for every branch
 		if (scratchSiteOf[nodeId] == null || scratchSiteOf[nodeId].length < nMutationsOnBranch) {
 			scratchSiteOf[nodeId] = new int[nMutationsOnBranch];
 			scratchTimeOf[nodeId] = new double[nMutationsOnBranch];
+			scratchToState[nodeId] = new byte[nMutationsOnBranch];
 			scratchOrder[nodeId] = new int[nMutationsOnBranch];
 			scratchDistinctSites[nodeId] = new int[nMutationsOnBranch];
 			scratchEnteringStates[nodeId] = new byte[nMutationsOnBranch];
 		}
 		int[] siteOf = scratchSiteOf[nodeId];
 		double[] timeOf = scratchTimeOf[nodeId];
+		byte[] toStateOf = scratchToState[nodeId];
 		for (int i = 0; i < nMutationsOnBranch; i++) {
 			siteOf[i] = mutationStore.getSiteIndex(nodeId, i);
 			timeOf[i] = mutationStore.getMutationTimes(nodeId, i);
+			toStateOf[i] = mutationStore.getToState(nodeId, i);
 		}
+
+		if (debug) { long ts1 = System.nanoTime(); traverseReadNanos += ts1 - ts0; ts0 = ts1; }
 
 		// sort them by time
 	    int[] order = scratchOrder[nodeId];
@@ -593,8 +697,9 @@ public class EmatLikelihood extends TreeLikelihood {
 	        }
 	        order[j + 1] = key;
 	    }
-		
-		
+
+		if (debug) { long ts1 = System.nanoTime(); traverseSortNanos += ts1 - ts0; ts0 = ts1; }
+
 		// track the branch's start state pre-mutations
 		int[] distinctSites = scratchDistinctSites[nodeId];
 		byte[] enteringStates = scratchEnteringStates[nodeId];
@@ -616,12 +721,13 @@ public class EmatLikelihood extends TreeLikelihood {
 		for (int d = 0; d < distinctCount; d++) {
 			mutatedCountByState[enteringStates[d]]++;
 		}
-		
+
 		for (int s = 0; s < 4; s++) {
 			logPHolder[0] += -exitRate[s] * branchTime * (stateCounts[s] - mutatedCountByState[s]);
 		}
-		
-		
+
+		if (debug) { long ts1 = System.nanoTime(); traverseDistinctSetupNanos += ts1 - ts0; ts0 = ts1; }
+
 		// next deal with the mutations chronologically
 		int k = 0;
 		while (k < nMutationsOnBranch) {
@@ -632,31 +738,31 @@ public class EmatLikelihood extends TreeLikelihood {
 			while (k < nMutationsOnBranch && siteOf[order[k]] == site) {
 				int index = order[k];
 				double mutationTime = timeOf[index] * branchTime;
-				byte toState = mutationStore.getToState(nodeId, index);
+				byte toState = toStateOf[index];
 				
 				double delta = mutationTime - lastTime;
 				if (delta < 0.0) {
 					rejectedOutOfOrderOnBranch++;
 					return false;
 				}
-				
-			     double logQij = logQ[state][toState];
+
+			     double logQij = logQ[state*4 + toState];
 			     if (logQij == Double.NEGATIVE_INFINITY) {
 //			    	    System.err.println("visitBranch FAILED: nodeId=" + nodeId + " site=" + site
 //			    	            + " fromState=" + state + " toState=" + toState + " q_ij=" + q_ij);
 			             rejectedImpossibleSubstitution++;
 			             return false; // negative infinity
 			     }
-			     
+
 			     logPHolder[0] += -exitRate[state] * delta + logQij;
 			     stateCounts[state]--;
 			     stateCounts[toState]++;
-			
+
 			     state = toState;
 			     lastTime = mutationTime;
 			     k++;
 			}
-			
+
 			double finalDelta = branchTime - lastTime;
 			if (finalDelta < 0.0) {
 				rejectedBranchTimeOverflow++;
@@ -665,6 +771,8 @@ public class EmatLikelihood extends TreeLikelihood {
 			logPHolder[0] += -exitRate[state] * finalDelta;
 			currentState[site] = state;
 		}
+
+		if (debug) { long ts1 = System.nanoTime(); traverseMutationLoopNanos += ts1 - ts0; ts0 = ts1; }
 
 		if (node.isLeaf() && !discreteOutcomeUnchanged
 				&& !checkTipConsistency(node, currentState, activeSites)) {
@@ -675,13 +783,23 @@ public class EmatLikelihood extends TreeLikelihood {
 	    double branchLogP = logPHolder[0]  - branchLogPBefore;
 	    currentBranchCacheIndex[nodeId] = 1 - currentBranchCacheIndex[nodeId];
 	    cachedBranchLogP[currentBranchCacheIndex[nodeId]][nodeId] = branchLogP;
-
-	    byte[] exitStates = new byte[distinctCount];
-	    for (int d = 0; d < distinctCount; d++) {
-	    	exitStates[d] = currentState[distinctSites[d]];
+	    
+	    int buf = currentBranchCacheIndex[nodeId];
+	    if (cachedBranchExitSites[buf][nodeId] == null || cachedBranchExitSites[buf][nodeId].length < distinctCount) {
+	    	cachedBranchExitSites[buf][nodeId] = new int[distinctCount];
+	    	cachedBranchExitStates[buf][nodeId] = new byte[distinctCount];
 	    }
-	    cachedBranchExitSites[currentBranchCacheIndex[nodeId]][nodeId] = Arrays.copyOf(distinctSites, distinctCount);
-	    cachedBranchExitStates[currentBranchCacheIndex[nodeId]][nodeId] = exitStates;
+	    
+	    int[] exitSitesBuf = cachedBranchExitSites[buf][nodeId];
+	    byte[] exitStatesBuf = cachedBranchExitStates[buf][nodeId];
+	    for (int d = 0; d < distinctCount; d++) {
+	    	exitSitesBuf[d] = distinctSites[d];
+	    	exitStatesBuf[d] = currentState[distinctSites[d]];
+	    }
+	    
+	    cachedBranchExitCount[buf][nodeId] = distinctCount;
+
+		if (debug) { traverseCacheBookkeepingNanos += System.nanoTime() - ts0; }
 
 	    boolean childAncestorDirty = ancestorDirty || thisNodeTopologyChanged;
 	    for (Node child : node.getChildren()) {
@@ -689,8 +807,8 @@ public class EmatLikelihood extends TreeLikelihood {
 	    		return false;
 	    	}
 	    }
-	    
-		
+
+
 		// backtrack: restore currentState/stateCounts so siblings see the correct entering state
 	    for (int d = 0; d < distinctCount; d++) {
 	        int site = distinctSites[d];
@@ -715,10 +833,420 @@ public class EmatLikelihood extends TreeLikelihood {
 		}
 	}
 
+//	private boolean traverseWithGamma(Node node, byte[] currentState, int[] stateCounts,
+//			boolean[] diverged, double[][] groupTotal, double[][] siteTotal,
+//			LocalSiteSet divergedSites, boolean[] mutatingThisBranch, MutationStore mutationStore,
+//			double[] logQ, double[] exitRate, double[] categRates, int numCat, int[] activeSites,
+//			boolean ancestorDirty) {
+//
+//		int nodeId = node.getNr();
+//
+//		boolean thisNodeDirty = !node.isRoot() && node.isDirty() != Tree.IS_CLEAN;
+//
+//		// check if topology changed
+//		boolean thisNodeTopologyChanged = !node.isRoot() && node.isDirty() >= Tree.IS_FILTHY;
+//
+//		// groupTotal and siteTotal are tree-wide
+//		// for caching, can skip recomputing this branch but not walking through the tree
+//		int gammaBuf = currentGammaCacheIndex[nodeId];
+//		byte gammaMode = cachedGammaBranchMode[gammaBuf][nodeId];
+//		boolean trustworthy = gammaBranchCacheInitialized && !ancestorDirty && !thisNodeDirty
+//				&& !mutationStore.somethingIsDirty()
+//				&& gammaMode != GAMMA_MODE_NONE;
+//
+//		if (debug) {
+//			if (!gammaBranchCacheInitialized) diagMissNotInit++;
+//			else if (ancestorDirty) diagMissAncestorDirty++;
+//			else if (thisNodeDirty) diagMissThisNodeDirty++;
+//			else if (mutationStore.somethingIsDirty()) diagMissMutationDirty++;
+//			else if (gammaMode == GAMMA_MODE_NONE) diagMissNeverCached++;
+//			else diagHit++;
+//		}
+//
+//		if (trustworthy) {
+//			double[][] delta = cachedGammaGroupDelta[gammaBuf][nodeId];
+//
+//			if (gammaMode == GAMMA_MODE_ZERO_MUT) {
+//				// no divergence happens for branch with 0 mutations
+//				// so group delta can be applied to the live pool immediately
+//				for (int s = 0; s < 4; s++) {
+//					if (stateCounts[s] == 0) continue;
+//					for (int c = 0; c < numCat; c++) {
+//						groupTotal[s][c] += delta[s][c];
+//					}
+//				}
+//
+//				for (int i = 0; i < divergedSites.count; i++) {
+//					int local = divergedSites.sites[i];
+//					byte s = currentState[activeSites[local]];
+//					for (int c = 0; c < numCat; c++) {
+//						siteTotal[local][c] += delta[s][c];
+//					}
+//				}
+//
+//				// don't need to check tip consistency here b/c trustworthy
+//				for (Node child : node.getChildren()) {
+//					if (!traverseWithGamma(child, currentState, stateCounts, diverged, groupTotal, siteTotal,
+//							divergedSites, mutatingThisBranch, mutationStore, logQ, exitRate, categRates, numCat, activeSites,
+//							false /* ancestorDirty */)) {
+//						return false;
+//					}
+//				}
+//				return true;
+//			}
+//
+//			// GAMMA_MODE_WITH_MUT
+//			// reconstruct mutations from cache
+//			// first stateCounts bookkeeping, then group delta, then each site's cached contribution
+//			// then sites that diverged somewhere but not mutating on this branch
+//			int[] mutSiteIndices = cachedGammaMutSiteIndices[gammaBuf][nodeId];
+//			byte[] mutExitStates = cachedGammaMutExitStates[gammaBuf][nodeId];
+//			double[][] mutSiteDelta = cachedGammaMutSiteDelta[gammaBuf][nodeId];
+//			int distinctCount = mutSiteIndices.length;
+//			byte[] enteringStates = new byte[distinctCount];
+//			int[] localIndices = new int[distinctCount];
+//
+//			for (int d = 0; d < distinctCount; d++) {
+//				int site = mutSiteIndices[d];
+//				int local = Arrays.binarySearch(activeSites, site);
+//				localIndices[d] = local;
+//				enteringStates[d] = currentState[site];
+//				if (local >= 0) {
+//					mutatingThisBranch[local] = true;
+//					// reread which sites are diverged
+//					// this depends on tree traversal so don't cache and reread it to be safe
+//					if (!diverged[local]) {
+//						byte s = enteringStates[d];
+//						System.arraycopy(groupTotal[s], 0, siteTotal[local], 0, numCat);
+//						diverged[local] = true;
+//						divergedSites.add(local);
+//						stateCounts[s]--;
+//					}
+//				}
+//				currentState[site] = mutExitStates[d];
+//			}
+//
+//			for (int s = 0; s < 4; s++) {
+//				if (stateCounts[s] == 0) continue;
+//				for (int c = 0; c < numCat; c++) {
+//					groupTotal[s][c] += delta[s][c];
+//				}
+//			}
+//
+//			for (int d = 0; d < distinctCount; d++) {
+//				int local = localIndices[d];
+//				if (local < 0) continue;
+//				double[] dvec = mutSiteDelta[d];
+//				for (int c = 0; c < numCat; c++) {
+//					siteTotal[local][c] += dvec[c];
+//				}
+//			}
+//
+//			for (int i = 0; i < divergedSites.count; i++) {
+//				int local = divergedSites.sites[i];
+//				if (mutatingThisBranch[local]) {
+//					continue;
+//				}
+//				byte s = currentState[activeSites[local]];
+//				for (int c = 0; c < numCat; c++) {
+//					siteTotal[local][c] += delta[s][c];
+//				}
+//			}
+//
+//			// don't need to check tip consistency bc trustworthy
+//			for (Node child : node.getChildren()) {
+//				if (!traverseWithGamma(child, currentState, stateCounts, diverged, groupTotal, siteTotal,
+//						divergedSites, mutatingThisBranch, mutationStore, logQ, exitRate, categRates, numCat, activeSites,
+//						false /* ancestorDirty */)) {
+//					return false;
+//				}
+//			}
+//
+//			for (int d = 0; d < distinctCount; d++) {
+//				int site = mutSiteIndices[d];
+//				int local = localIndices[d];
+//				if (local >= 0) {
+//					mutatingThisBranch[local] = false;
+//				}
+//				currentState[site] = enteringStates[d];
+//			}
+//			return true;
+//		}
+//
+//		double branchTime = node.getLength() * branchRateModel.getRateForBranch(node);
+//		int nMutationsOnBranch = mutationStore.getMutationCount(nodeId);
+//
+//		if (nMutationsOnBranch == 0) {
+//			// need to recompute delta and cache it
+//			int writeBuf = 1 - gammaBuf;
+//			double[][] delta = cachedGammaGroupDelta[writeBuf][nodeId];
+//			// preemptively calculate all possible bases for caching use later
+//			for (int s = 0; s < 4; s++) {
+//				for (int c = 0; c < numCat; c++) {
+//					delta[s][c] = -exitRate[s] * branchTime * categRates[c];
+//				}
+//			}
+//			cachedGammaBranchMode[writeBuf][nodeId] = GAMMA_MODE_ZERO_MUT;
+//			currentGammaCacheIndex[nodeId] = writeBuf;
+//
+//			for (int s = 0; s < 4; s++) {
+//				if (stateCounts[s] == 0) continue;
+//				for (int c = 0; c < numCat; c++) {
+//					groupTotal[s][c] += delta[s][c];
+//				}
+//			}
+//
+//				for (int i = 0; i < divergedSites.count; i++) {
+//					int local = divergedSites.sites[i];
+//					byte s = currentState[activeSites[local]];
+//					for (int c = 0; c < numCat; c++) {
+//						siteTotal[local][c] += delta[s][c];
+//					}
+//				}
+//
+//				if (node.isLeaf() && !checkTipConsistency(node, currentState, activeSites)) {
+//					return false;
+//				}
+//
+//				boolean zeroChildAncestorDirty = ancestorDirty || thisNodeTopologyChanged;
+//				for (Node child : node.getChildren()) {
+//					if (!traverseWithGamma(child, currentState, stateCounts, diverged, groupTotal, siteTotal,
+//							divergedSites, mutatingThisBranch, mutationStore, logQ, exitRate, categRates, numCat, activeSites,
+//							zeroChildAncestorDirty)) {
+//						return false;
+//					}
+//				}
+//				return true;
+//			}
+//
+//			// this branch has mutations but only for some sites
+//			// for the sites that don't have mutations, precalculate delta gain
+//			int writeBuf = 1 - gammaBuf;
+//			double[][] delta = cachedGammaGroupDelta[writeBuf][nodeId];
+//			for (int s = 0; s < 4; s++) {
+//				for (int c = 0; c < numCat; c++) {
+//					delta[s][c] = -exitRate[s] * branchTime * categRates[c];
+//				}
+//			}
+//
+//			traverseGammaActiveCalls++;
+//			long tg0 = debug ? System.nanoTime() : 0;
+//
+//			// sort mutations by time
+//			// access branch's mutations by site
+//			// scratch, reuse, grow as needed to avoid new allocation for every branch
+//			if (scratchGammaSiteOf[nodeId] == null || scratchGammaSiteOf[nodeId].length < nMutationsOnBranch) {
+//				scratchGammaSiteOf[nodeId] = new int[nMutationsOnBranch];
+//				scratchGammaTimeOf[nodeId] = new double[nMutationsOnBranch];
+//				scratchGammaToState[nodeId] = new byte[nMutationsOnBranch];
+//				scratchGammaOrder[nodeId] = new int[nMutationsOnBranch];
+//				scratchGammaDistinctSites[nodeId] = new int[nMutationsOnBranch];
+//				scratchGammaDistinctLocalSites[nodeId] = new int[nMutationsOnBranch];
+//				scratchGammaEnteringStates[nodeId] = new byte[nMutationsOnBranch];
+//				scratchGammaWasAlreadyDiverged[nodeId] = new boolean[nMutationsOnBranch];
+//			}
+//			int[] siteOf = scratchGammaSiteOf[nodeId];
+//			double[] timeOf = scratchGammaTimeOf[nodeId];
+//			byte[] toStateOf = scratchGammaToState[nodeId];
+//			for (int i = 0; i < nMutationsOnBranch; i++) {
+//				siteOf[i] = mutationStore.getSiteIndex(nodeId, i);
+//				timeOf[i] = mutationStore.getMutationTimes(nodeId, i);
+//				toStateOf[i] = mutationStore.getToState(nodeId, i);
+//			}
+//
+//			if (debug) { long tg1 = System.nanoTime(); traverseGammaReadNanos += tg1 - tg0; tg0 = tg1; }
+//
+//			// sort them by time
+//		    int[] order = scratchGammaOrder[nodeId];
+//		    for (int i = 0; i < nMutationsOnBranch; i++) order[i] = i;
+//		    for (int i = 1; i < nMutationsOnBranch; i++) {
+//		        int key = order[i];
+//		        int keySite = siteOf[key];
+//		        double keyTime = timeOf[key];
+//		        int j = i - 1;
+//		        while (j >= 0 && (siteOf[order[j]] > keySite
+//		                || (siteOf[order[j]] == keySite && timeOf[order[j]] > keyTime))) {
+//		            order[j + 1] = order[j];
+//		            j--;
+//		        }
+//		        order[j + 1] = key;
+//		    }
+//
+//			if (debug) { long tg1 = System.nanoTime(); traverseGammaSortNanos += tg1 - tg0; tg0 = tg1; }
+//
+//			// track the branch's start state pre-mutations
+//			int[] distinctSites = scratchGammaDistinctSites[nodeId];
+//			int[] distinctLocalSites = scratchGammaDistinctLocalSites[nodeId];
+//			byte[] enteringStates = scratchGammaEnteringStates[nodeId];
+//			int distinctCount = 0;
+//			boolean[] wasAlreadyDiverged = scratchGammaWasAlreadyDiverged[nodeId];
+//
+//		    for (int k = 0; k < nMutationsOnBranch; k++) {
+//		        if (k == 0 || siteOf[order[k]] != siteOf[order[k - 1]]) {
+//		            int site = siteOf[order[k]];
+//		            // local < 0 means branch has a mutation record for site that
+//		            // activeSite cached classification doesn't currently list as active
+//		            // don't touch siteTotal or mutatingThisBranch here
+//		            // so this will get silently dropped later since only active sites will be dealt with here
+//		            int local = Arrays.binarySearch(activeSites, site);
+//		            distinctSites[distinctCount] = site;
+//		            distinctLocalSites[distinctCount] = local;
+//		            enteringStates[distinctCount] = currentState[site];
+//		            if (local >= 0) {
+//		                wasAlreadyDiverged[distinctCount] = diverged[local];
+//		                mutatingThisBranch[local] = true;
+//		                if (!diverged[local]) {
+//		                    // first-ever divergence: check this site's individual total out of the group
+//		                    byte s = enteringStates[distinctCount];
+//		                    System.arraycopy(groupTotal[s], 0, siteTotal[local], 0, numCat); // start from groupTotal
+//		                    // groupTotal now becomes an artefact because the site must have a mutation to enter this path
+//		                    // so any values left in groupTotal are discarded
+//		                    diverged[local] = true;
+//		                    divergedSites.add(local);
+//		                    stateCounts[s]--; // remove from state counts - state counts only 0 mutation sites
+//		                }
+//		            }
+//		            distinctCount++;
+//		        }
+//		    }
+//			
+//			// add sites with 0 mutations, not diverged here
+//			for (int s = 0; s < 4; s++) {
+//				if (stateCounts[s] == 0) {
+//					continue;
+//				}
+//				for (int c = 0; c < numCat; c++) {
+//					groupTotal[s][c] += delta[s][c];
+//				}
+//			}
+//
+//			// already diverged sites not mutating on this branch need to get updated here
+//			for (int i = 0; i < divergedSites.count; i++) {
+//				int local = divergedSites.sites[i];
+//				if (mutatingThisBranch[local]) {
+//					continue; // walk below will deal with it
+//				}
+//				byte s = currentState[activeSites[local]];
+//				for (int c = 0; c < numCat; c++) {
+//					siteTotal[local][c] += delta[s][c];
+//				}
+//			}
+//
+//			if (debug) { long tg1 = System.nanoTime(); traverseGammaDistinctSetupNanos += tg1 - tg0; tg0 = tg1; }
+//
+//			// deal with mutations chronologically
+//			// use scratch vector mutSiteDelta[dIdx] for likelihoods instead of siteTotal directly
+//			double[][] mutSiteDelta = new double[distinctCount][numCat];
+//			byte[] mutExitStates = new byte[distinctCount];
+//			int k = 0;
+//			int dIdx = 0;
+//			while (k < nMutationsOnBranch) {
+//				int site = siteOf[order[k]];
+//				int local = distinctLocalSites[dIdx];
+//				byte state = currentState[site];
+//				double lastFraction = 0.0;
+//				int mutationsForThisSite = 0;
+//				double[] dvec = mutSiteDelta[dIdx];
+//
+//				while (k < nMutationsOnBranch && siteOf[order[k]] == site) {
+//					int index = order[k];
+//					double fraction = timeOf[index];
+//					double fractionDelta = fraction - lastFraction;
+//
+//					byte toState = toStateOf[index];
+//
+//					if (fractionDelta < 0.0) {
+//						rejectedOutOfOrderOnBranch++;
+//						return false;
+//					}
+//
+//				     double logQij = logQ[state*4 + toState];
+//				     if (logQij == Double.NEGATIVE_INFINITY) {
+////				    	    System.err.println("visitBranch FAILED: nodeId=" + nodeId + " site=" + site
+////				    	            + " fromState=" + state + " toState=" + toState + " q_ij=" + q_ij);
+//				             rejectedImpossibleSubstitution++;
+//				             return false; // negative infinity
+//				     }
+//
+//				     for (int c = 0; c < numCat; c++) {
+//				    	 double delta_c = fractionDelta * branchTime * categRates[c];
+//				    	 dvec[c] += -exitRate[state] * delta_c + logQij;
+//				     }
+//
+//				     state = toState;
+//				     lastFraction = fraction;
+//				     mutationsForThisSite++;
+//				     k++;
+//				}
+//
+//				double finalFractionDelta = 1.0 - lastFraction;
+//				if (finalFractionDelta < 0.0) {
+//					rejectedBranchTimeOverflow++;
+//					return false;
+//				}
+//
+//				for (int c = 0; c < numCat; c++) {
+//					double categoryBranchTime = branchTime * categRates[c];
+//					dvec[c] += -exitRate[state] * (finalFractionDelta * categoryBranchTime);
+//					if (mutationsForThisSite > 0) {
+//						dvec[c] += mutationsForThisSite * Math.log(categoryBranchTime); // add the jacobian, scaled by rate
+//					}
+//				}
+//				currentState[site] = state;
+//				mutExitStates[dIdx] = state;
+//
+//				if (local >= 0) {
+//					for (int c = 0; c < numCat; c++) {
+//						siteTotal[local][c] += dvec[c];
+//					}
+//				}
+//				dIdx++;
+//		}
+//
+//		if (debug) { long tg1 = System.nanoTime(); traverseGammaMutationLoopNanos += tg1 - tg0; tg0 = tg1; }
+//
+//		if (node.isLeaf() && !checkTipConsistency(node, currentState, activeSites)) {
+//			return false;
+//		}
+//
+//		// cache the mutation effects
+//		cachedGammaMutSiteIndices[writeBuf][nodeId] = Arrays.copyOf(distinctSites, distinctCount);
+//		cachedGammaMutExitStates[writeBuf][nodeId] = mutExitStates;
+//		cachedGammaMutSiteDelta[writeBuf][nodeId] = mutSiteDelta;
+//		cachedGammaBranchMode[writeBuf][nodeId] = GAMMA_MODE_WITH_MUT;
+//		currentGammaCacheIndex[nodeId] = writeBuf;
+//
+//		if (debug) { traverseGammaCacheBookkeepingNanos += System.nanoTime() - tg0; }
+//
+//		boolean childAncestorDirty = ancestorDirty || thisNodeTopologyChanged;
+//		for (Node child : node.getChildren()) {
+//			if (!traverseWithGamma(child, currentState, stateCounts, diverged, groupTotal, siteTotal,
+//					divergedSites, mutatingThisBranch, mutationStore, logQ, exitRate, categRates, numCat, activeSites,
+//					childAncestorDirty)) {
+//				return false;
+//			}
+//		}
+//
+//		// backtrack: restore currentState/stateCounts so siblings see the correct entering state
+//	    for (int d = 0; d < distinctCount; d++) {
+//	        int site = distinctSites[d];
+//	        int local = distinctLocalSites[d];
+//	        if (local >= 0) {
+//	            mutatingThisBranch[local] = false;
+//	        }
+//	        currentState[site] = enteringStates[d];
+//	    }
+//
+//		return true;
+//	}
+	
+	// TODO: trying new approach where likelihood for entire tree is calculated
+	// by state and rate
+	// and then tree traversal subtracts / adds mutation contributions as needed
 	private boolean traverseWithGamma(Node node, byte[] currentState, int[] stateCounts,
-			boolean[] diverged, double[][] groupTotal, double[][] siteTotal,
+			boolean[] diverged, double[][] groupTotal, double[][] siteTotal, double[][] siteLastTouchSnapshot,
 			LocalSiteSet divergedSites, boolean[] mutatingThisBranch, MutationStore mutationStore,
-			double[][] logQ, double[] exitRate, double[] categRates, int numCat, int[] activeSites,
+			double[] logQ, double[] exitRate, double[] categRates, int numCat, int[] activeSites,
 			boolean ancestorDirty) {
 
 		int nodeId = node.getNr();
@@ -749,26 +1277,18 @@ public class EmatLikelihood extends TreeLikelihood {
 			double[][] delta = cachedGammaGroupDelta[gammaBuf][nodeId];
 
 			if (gammaMode == GAMMA_MODE_ZERO_MUT) {
-				// no divergence happens for branch with 0 mutations
-				// so group delta can be applied to the live pool immediately
+				// no site touches on this branch -- just fold this branch's contribution into
+				// the shared group total, exactly like the fresh zero-mutation path does
 				for (int s = 0; s < 4; s++) {
-					if (stateCounts[s] == 0) continue;
 					for (int c = 0; c < numCat; c++) {
 						groupTotal[s][c] += delta[s][c];
 					}
 				}
 
-				for (int i = 0; i < divergedSites.count; i++) {
-					int local = divergedSites.sites[i];
-					byte s = currentState[activeSites[local]];
-					for (int c = 0; c < numCat; c++) {
-						siteTotal[local][c] += delta[s][c];
-					}
-				}
-
-				// don't need to check tip consistency here b/c trustworthy
+				// trustworthy: nothing changed since this branch was last computed, so tip
+				// consistency can't have broken here -- no need to re-check
 				for (Node child : node.getChildren()) {
-					if (!traverseWithGamma(child, currentState, stateCounts, diverged, groupTotal, siteTotal,
+					if (!traverseWithGamma(child, currentState, stateCounts, diverged, groupTotal, siteTotal, siteLastTouchSnapshot,
 							divergedSites, mutatingThisBranch, mutationStore, logQ, exitRate, categRates, numCat, activeSites,
 							false /* ancestorDirty */)) {
 						return false;
@@ -777,81 +1297,80 @@ public class EmatLikelihood extends TreeLikelihood {
 				return true;
 			}
 
-			// GAMMA_MODE_WITH_MUT
-			// reconstruct mutations from cache
-			// first stateCounts bookkeeping, then group delta, then each site's cached contribution
-			// then sites that diverged somewhere but not mutating on this branch
+			// GAMMA_MODE_WITH_MUT: replay this branch's mutation effects from the cache instead
+			// of re-reading MutationStore, re-sorting, and recomputing dvec -- the catch-up /
+			// dvec / re-snapshot logic itself is identical to the fresh path (see the mutation
+			// loop below), just driven by cached per-site values instead of freshly computed ones
 			int[] mutSiteIndices = cachedGammaMutSiteIndices[gammaBuf][nodeId];
 			byte[] mutExitStates = cachedGammaMutExitStates[gammaBuf][nodeId];
 			double[][] mutSiteDelta = cachedGammaMutSiteDelta[gammaBuf][nodeId];
 			int distinctCount = mutSiteIndices.length;
-			byte[] enteringStates = new byte[distinctCount];
-			int[] localIndices = new int[distinctCount];
+
+			if (scratchGammaDistinctLocalSites[nodeId] == null || scratchGammaDistinctLocalSites[nodeId].length < distinctCount) {
+				scratchGammaDistinctLocalSites[nodeId] = new int[distinctCount];
+				scratchGammaEnteringStates[nodeId] = new byte[distinctCount];
+			}
+			int[] distinctLocalSites = scratchGammaDistinctLocalSites[nodeId];
+			byte[] enteringStates = scratchGammaEnteringStates[nodeId];
 
 			for (int d = 0; d < distinctCount; d++) {
 				int site = mutSiteIndices[d];
+				// reread which sites are diverged/active -- this depends on tree traversal
+				// order and current mutation state, so don't cache it, reread it to be safe
 				int local = Arrays.binarySearch(activeSites, site);
-				localIndices[d] = local;
-				enteringStates[d] = currentState[site];
+				distinctLocalSites[d] = local;
+				byte enterState = currentState[site];
+				enteringStates[d] = enterState;
+				byte exitState = mutExitStates[d];
+
 				if (local >= 0) {
 					mutatingThisBranch[local] = true;
-					// reread which sites are diverged
-					// this depends on tree traversal so don't cache and reread it to be safe
 					if (!diverged[local]) {
-						byte s = enteringStates[d];
-						System.arraycopy(groupTotal[s], 0, siteTotal[local], 0, numCat);
 						diverged[local] = true;
 						divergedSites.add(local);
-						stateCounts[s]--;
+					}
+					double[] dvec = mutSiteDelta[d];
+					double[] running = siteTotal[local];
+					double[] snapshot = siteLastTouchSnapshot[local];
+					double[] groupAtEnter = groupTotal[enterState];
+					double[] groupAtExitPreUpdate = groupTotal[exitState];
+					double[] deltaAtExit = delta[exitState];
+					for (int c = 0; c < numCat; c++) {
+						running[c] += groupAtEnter[c] - snapshot[c];
+						running[c] += dvec[c];
+						snapshot[c] = groupAtExitPreUpdate[c] + deltaAtExit[c];
 					}
 				}
-				currentState[site] = mutExitStates[d];
+				currentState[site] = exitState;
 			}
 
+			// fold this branch's own contribution into the shared group total, now that every
+			// site touched here has already caught up against the pre-branch value above
 			for (int s = 0; s < 4; s++) {
-				if (stateCounts[s] == 0) continue;
 				for (int c = 0; c < numCat; c++) {
 					groupTotal[s][c] += delta[s][c];
 				}
 			}
 
-			for (int d = 0; d < distinctCount; d++) {
-				int local = localIndices[d];
-				if (local < 0) continue;
-				double[] dvec = mutSiteDelta[d];
-				for (int c = 0; c < numCat; c++) {
-					siteTotal[local][c] += dvec[c];
-				}
-			}
-
-			for (int i = 0; i < divergedSites.count; i++) {
-				int local = divergedSites.sites[i];
-				if (mutatingThisBranch[local]) {
-					continue;
-				}
-				byte s = currentState[activeSites[local]];
-				for (int c = 0; c < numCat; c++) {
-					siteTotal[local][c] += delta[s][c];
-				}
-			}
-
-			// don't need to check tip consistency bc trustworthy
+			// trustworthy: no need to re-check tip consistency here
 			for (Node child : node.getChildren()) {
-				if (!traverseWithGamma(child, currentState, stateCounts, diverged, groupTotal, siteTotal,
+				if (!traverseWithGamma(child, currentState, stateCounts, diverged, groupTotal, siteTotal, siteLastTouchSnapshot,
 						divergedSites, mutatingThisBranch, mutationStore, logQ, exitRate, categRates, numCat, activeSites,
 						false /* ancestorDirty */)) {
 					return false;
 				}
 			}
 
+			// backtrack: restore currentState so siblings see the correct entering state
 			for (int d = 0; d < distinctCount; d++) {
 				int site = mutSiteIndices[d];
-				int local = localIndices[d];
+				int local = distinctLocalSites[d];
 				if (local >= 0) {
 					mutatingThisBranch[local] = false;
 				}
 				currentState[site] = enteringStates[d];
 			}
+
 			return true;
 		}
 
@@ -872,19 +1391,10 @@ public class EmatLikelihood extends TreeLikelihood {
 			currentGammaCacheIndex[nodeId] = writeBuf;
 
 			for (int s = 0; s < 4; s++) {
-				if (stateCounts[s] == 0) continue;
 				for (int c = 0; c < numCat; c++) {
 					groupTotal[s][c] += delta[s][c];
 				}
 			}
-
-				for (int i = 0; i < divergedSites.count; i++) {
-					int local = divergedSites.sites[i];
-					byte s = currentState[activeSites[local]];
-					for (int c = 0; c < numCat; c++) {
-						siteTotal[local][c] += delta[s][c];
-					}
-				}
 
 				if (node.isLeaf() && !checkTipConsistency(node, currentState, activeSites)) {
 					return false;
@@ -892,7 +1402,7 @@ public class EmatLikelihood extends TreeLikelihood {
 
 				boolean zeroChildAncestorDirty = ancestorDirty || thisNodeTopologyChanged;
 				for (Node child : node.getChildren()) {
-					if (!traverseWithGamma(child, currentState, stateCounts, diverged, groupTotal, siteTotal,
+					if (!traverseWithGamma(child, currentState, stateCounts, diverged, groupTotal, siteTotal, siteLastTouchSnapshot,
 							divergedSites, mutatingThisBranch, mutationStore, logQ, exitRate, categRates, numCat, activeSites,
 							zeroChildAncestorDirty)) {
 						return false;
@@ -911,17 +1421,35 @@ public class EmatLikelihood extends TreeLikelihood {
 				}
 			}
 
+			traverseGammaActiveCalls++;
+			long tg0 = debug ? System.nanoTime() : 0;
+
 			// sort mutations by time
 			// access branch's mutations by site
-			int[] siteOf = new int[nMutationsOnBranch];
-			double[] timeOf = new double[nMutationsOnBranch];
+			// scratch, reuse, grow as needed to avoid new allocation for every branch
+			if (scratchGammaSiteOf[nodeId] == null || scratchGammaSiteOf[nodeId].length < nMutationsOnBranch) {
+				scratchGammaSiteOf[nodeId] = new int[nMutationsOnBranch];
+				scratchGammaTimeOf[nodeId] = new double[nMutationsOnBranch];
+				scratchGammaToState[nodeId] = new byte[nMutationsOnBranch];
+				scratchGammaOrder[nodeId] = new int[nMutationsOnBranch];
+				scratchGammaDistinctSites[nodeId] = new int[nMutationsOnBranch];
+				scratchGammaDistinctLocalSites[nodeId] = new int[nMutationsOnBranch];
+				scratchGammaEnteringStates[nodeId] = new byte[nMutationsOnBranch];
+				scratchGammaWasAlreadyDiverged[nodeId] = new boolean[nMutationsOnBranch];
+			}
+			int[] siteOf = scratchGammaSiteOf[nodeId];
+			double[] timeOf = scratchGammaTimeOf[nodeId];
+			byte[] toStateOf = scratchGammaToState[nodeId];
 			for (int i = 0; i < nMutationsOnBranch; i++) {
 				siteOf[i] = mutationStore.getSiteIndex(nodeId, i);
 				timeOf[i] = mutationStore.getMutationTimes(nodeId, i);
+				toStateOf[i] = mutationStore.getToState(nodeId, i);
 			}
-			
+
+			if (debug) { long tg1 = System.nanoTime(); traverseGammaReadNanos += tg1 - tg0; tg0 = tg1; }
+
 			// sort them by time
-		    int[] order = new int[nMutationsOnBranch];
+		    int[] order = scratchGammaOrder[nodeId];
 		    for (int i = 0; i < nMutationsOnBranch; i++) order[i] = i;
 		    for (int i = 1; i < nMutationsOnBranch; i++) {
 		        int key = order[i];
@@ -935,14 +1463,15 @@ public class EmatLikelihood extends TreeLikelihood {
 		        }
 		        order[j + 1] = key;
 		    }
-			
-			
+
+			if (debug) { long tg1 = System.nanoTime(); traverseGammaSortNanos += tg1 - tg0; tg0 = tg1; }
+
 			// track the branch's start state pre-mutations
-			int[] distinctSites = new int[nMutationsOnBranch];
-			int[] distinctLocalSites = new int[nMutationsOnBranch];
-			byte[] enteringStates = new byte[nMutationsOnBranch];
+			int[] distinctSites = scratchGammaDistinctSites[nodeId];
+			int[] distinctLocalSites = scratchGammaDistinctLocalSites[nodeId];
+			byte[] enteringStates = scratchGammaEnteringStates[nodeId];
 			int distinctCount = 0;
-			boolean[] wasAlreadyDiverged = new boolean[nMutationsOnBranch];
+			boolean[] wasAlreadyDiverged = scratchGammaWasAlreadyDiverged[nodeId];
 
 		    for (int k = 0; k < nMutationsOnBranch; k++) {
 		        if (k == 0 || siteOf[order[k]] != siteOf[order[k - 1]]) {
@@ -959,41 +1488,20 @@ public class EmatLikelihood extends TreeLikelihood {
 		                wasAlreadyDiverged[distinctCount] = diverged[local];
 		                mutatingThisBranch[local] = true;
 		                if (!diverged[local]) {
-		                    // first-ever divergence: check this site's individual total out of the group
-		                    byte s = enteringStates[distinctCount];
-		                    System.arraycopy(groupTotal[s], 0, siteTotal[local], 0, numCat); // start from groupTotal
-		                    // groupTotal now becomes an artefact because the site must have a mutation to enter this path
-		                    // so any values left in groupTotal are discarded
+		                    // first-ever divergence: siteTotal[local] and siteLastTouchSnapshot[local]
+		                    // both start at their default 0.0 (freshly allocated); the uniform catch-up
+		                    // applied in the mutation loop below (groupTotal[enteringState] - snapshot(=0))
+		                    // then adds exactly groupTotal[enteringState], equivalent to the old direct
+		                    // copy but without needing to touch every other diverged site on every branch
 		                    diverged[local] = true;
 		                    divergedSites.add(local);
-		                    stateCounts[s]--; // remove from state counts - state counts only 0 mutation sites
 		                }
 		            }
 		            distinctCount++;
 		        }
 		    }
-			
-			// add sites with 0 mutations, not diverged here
-			for (int s = 0; s < 4; s++) {
-				if (stateCounts[s] == 0) {
-					continue;
-				}
-				for (int c = 0; c < numCat; c++) {
-					groupTotal[s][c] += delta[s][c];
-				}
-			}
 
-			// already diverged sites not mutating on this branch need to get updated here
-			for (int i = 0; i < divergedSites.count; i++) {
-				int local = divergedSites.sites[i];
-				if (mutatingThisBranch[local]) {
-					continue; // walk below will deal with it
-				}
-				byte s = currentState[activeSites[local]];
-				for (int c = 0; c < numCat; c++) {
-					siteTotal[local][c] += delta[s][c];
-				}
-			}
+			if (debug) { long tg1 = System.nanoTime(); traverseGammaDistinctSetupNanos += tg1 - tg0; tg0 = tg1; }
 
 			// deal with mutations chronologically
 			// use scratch vector mutSiteDelta[dIdx] for likelihoods instead of siteTotal directly
@@ -1014,14 +1522,14 @@ public class EmatLikelihood extends TreeLikelihood {
 					double fraction = timeOf[index];
 					double fractionDelta = fraction - lastFraction;
 
-					byte toState = mutationStore.getToState(nodeId, index);
+					byte toState = toStateOf[index];
 
 					if (fractionDelta < 0.0) {
 						rejectedOutOfOrderOnBranch++;
 						return false;
 					}
 
-				     double logQij = logQ[state][toState];
+				     double logQij = logQ[state*4 + toState];
 				     if (logQij == Double.NEGATIVE_INFINITY) {
 //				    	    System.err.println("visitBranch FAILED: nodeId=" + nodeId + " site=" + site
 //				    	            + " fromState=" + state + " toState=" + toState + " q_ij=" + q_ij);
@@ -1057,12 +1565,41 @@ public class EmatLikelihood extends TreeLikelihood {
 				mutExitStates[dIdx] = state;
 
 				if (local >= 0) {
+					// catch up to just before this branch (groupTotal here still holds the value as
+					// of every branch strictly before this one -- this branch's own contribution to
+					// groupTotal is applied once, unconditionally, after this whole loop finishes),
+					// apply this branch's real, mutation-aware contribution, then re-snapshot against
+					// the value groupTotal[newState] will hold right after its own post-loop update
+					// (i.e. including this branch's own delta) so the NEXT touch (another mutation, or
+					// the final readout) catches up starting from just after this branch, not before it
+					byte enterState = enteringStates[dIdx];
+					double[] running = siteTotal[local];
+					double[] snapshot = siteLastTouchSnapshot[local];
+					double[] groupAtEnter = groupTotal[enterState];
+					double[] groupAtExitPreUpdate = groupTotal[state];
+					double[] deltaAtExit = delta[state];
 					for (int c = 0; c < numCat; c++) {
-						siteTotal[local][c] += dvec[c];
+						running[c] += groupAtEnter[c] - snapshot[c];
+						running[c] += dvec[c];
+						snapshot[c] = groupAtExitPreUpdate[c] + deltaAtExit[c];
 					}
 				}
 				dIdx++;
 		}
+
+		// add this branch's contribution to the shared group total unconditionally, now that every
+		// site touched on this branch has already caught up against the pre-branch value above --
+		// every currently-non-diverged site (any state) still needs credit for every branch in the
+		// whole tree, and diverged sites get their own catch-up against this same value at their
+		// next touch (another mutation, or the one-time final readout), so there is no more
+		// per-branch, per-diverged-site loop
+		for (int s = 0; s < 4; s++) {
+			for (int c = 0; c < numCat; c++) {
+				groupTotal[s][c] += delta[s][c];
+			}
+		}
+
+		if (debug) { long tg1 = System.nanoTime(); traverseGammaMutationLoopNanos += tg1 - tg0; tg0 = tg1; }
 
 		if (node.isLeaf() && !checkTipConsistency(node, currentState, activeSites)) {
 			return false;
@@ -1075,9 +1612,11 @@ public class EmatLikelihood extends TreeLikelihood {
 		cachedGammaBranchMode[writeBuf][nodeId] = GAMMA_MODE_WITH_MUT;
 		currentGammaCacheIndex[nodeId] = writeBuf;
 
+		if (debug) { traverseGammaCacheBookkeepingNanos += System.nanoTime() - tg0; }
+
 		boolean childAncestorDirty = ancestorDirty || thisNodeTopologyChanged;
 		for (Node child : node.getChildren()) {
-			if (!traverseWithGamma(child, currentState, stateCounts, diverged, groupTotal, siteTotal,
+			if (!traverseWithGamma(child, currentState, stateCounts, diverged, groupTotal, siteTotal, siteLastTouchSnapshot,
 					divergedSites, mutatingThisBranch, mutationStore, logQ, exitRate, categRates, numCat, activeSites,
 					childAncestorDirty)) {
 				return false;
@@ -1097,26 +1636,33 @@ public class EmatLikelihood extends TreeLikelihood {
 		return true;
 	}
 
+
 	// holds info to reverse applyBranchStateTransition
 	// touched sites, what state each site had when entering the branch
 	private static final class BranchStateSnapshot {
 		final int[] distinctSites;
 		final byte[] enteringStates;
-		BranchStateSnapshot(int[] distinctSites, byte[] enteringStates) {
+		final int count;
+		BranchStateSnapshot(int[] distinctSites, byte[] enteringStates, int count) {
 			this.distinctSites = distinctSites;
 			this.enteringStates = enteringStates;
+			this.count = count;
 		}
 	}
 
 	// update states with cached states
 	private BranchStateSnapshot applyCachedBranchStateTransition(int nodeId, byte[] currentState, int[] stateCounts) {
 		int[] sites = cachedBranchExitSites[currentBranchCacheIndex[nodeId]][nodeId];
-		if (sites.length == 0) {
+		int buf = currentBranchCacheIndex[nodeId];
+		int count = cachedBranchExitCount[buf][nodeId];
+		
+		if (cachedBranchExitCount[buf][nodeId] == 0) {
 			return null;
 		}
 		byte[] exitStates = cachedBranchExitStates[currentBranchCacheIndex[nodeId]][nodeId];
-		byte[] enteringStates = new byte[sites.length];
-		for (int d = 0; d < sites.length; d++) {
+		byte[] enteringStates = new byte[cachedBranchExitCount[buf][nodeId]];
+		// cachedBranchExitCount[buf][nodeId] = count
+		for (int d = 0; d < cachedBranchExitCount[buf][nodeId]; d++) {
 			int site = sites[d];
 			byte entering = currentState[site];
 			enteringStates[d] = entering;
@@ -1124,7 +1670,7 @@ public class EmatLikelihood extends TreeLikelihood {
 			stateCounts[exitStates[d]]++;
 			currentState[site] = exitStates[d];
 		}
-		return new BranchStateSnapshot(sites, enteringStates);
+		return new BranchStateSnapshot(sites, enteringStates, count);
 	}
 
 	// reverse applyBranchStateTransition
@@ -1133,7 +1679,7 @@ public class EmatLikelihood extends TreeLikelihood {
 		if (snapshot == null) {
 			return;
 		}
-		for (int d = 0; d < snapshot.distinctSites.length; d++) {
+		for (int d = 0; d < snapshot.count; d++) {
 			int site = snapshot.distinctSites[d];
 			byte original = snapshot.enteringStates[d];
 			stateCounts[currentState[site]]--;
@@ -1156,7 +1702,7 @@ public class EmatLikelihood extends TreeLikelihood {
 	}
 	
 	// this function calculates logP for a site with at least one mutation
-	private double computeLogPForMutations(double[][] logQ, double[] exitRate, int[] activeSites, double[] logFreq,
+	private double computeLogPForMutations(double[] logQ, double[] exitRate, int[] activeSites, double[] logFreq,
 			boolean ratesChangedThisCall) {
 		MutationStore mutationStore = mutationStoreInput.get();
 		final TreeInterface tree = treeInput.get();
@@ -1172,14 +1718,14 @@ public class EmatLikelihood extends TreeLikelihood {
 		stateCounts[3] = 0;
 		
 		double[] logPHolder = {0.0};
-		
+
 		for (int site : activeSites) {
 			byte s = mutationStore.getRootState(site);
 			currentState[site] = s;
 			stateCounts[s]++;
 			logPHolder[0] += logFreq[s];
 		}
-		
+
 		for (Node child : root.getChildren()) {
 			// seed ancestorDirty with ratesChangedThisCall
 			// if subst model params change, every branch must recompute instead of using cached value under old model params
@@ -1197,7 +1743,7 @@ public class EmatLikelihood extends TreeLikelihood {
 	}
 	
 	// use instead of computeLogPForMutations when > 1 gamma rate cat
-	private double computeLogPForMutationsWithGamma(double[][] logQ, double[] exitRate, int[] activeSites, double[] logFreq,
+	private double computeLogPForMutationsWithGamma(double[] logQ, double[] exitRate, int[] activeSites, double[] logFreq,
 			boolean ratesOrCategoriesChangedThisCall) {
 		MutationStore mutationStore = mutationStoreInput.get();
 		final TreeInterface tree = treeInput.get();
@@ -1234,8 +1780,9 @@ public class EmatLikelihood extends TreeLikelihood {
 
 		int nActiveSites = activeSites.length;
 		boolean[] diverged = new boolean[nActiveSites];
-		double[][] groupTotal = new double[4][numCat]; // running total per state per category
-		double[][] siteTotal = new double[nActiveSites][numCat];
+		double[][] groupTotal = new double[4][numCat]; // shared, DFS-order running total per state per category
+		double[][] siteTotal = new double[nActiveSites][numCat]; // a diverged site's own accumulated total
+		double[][] siteLastTouchSnapshot = new double[nActiveSites][numCat]; // groupTotal[state] as of that site's last touch
 
 		LocalSiteSet divergedSites = new LocalSiteSet(nActiveSites);
 		boolean[] mutatingThisBranch = new boolean[nActiveSites]; // clear after every branch has used it
@@ -1253,7 +1800,7 @@ public class EmatLikelihood extends TreeLikelihood {
 			// seed ancestorDirty with ratesOrCategoriesChangedThisCall: if subst model, clock
 			// rate, or site model (gamma shape/pInvar) params change, every branch's cached delta
 			// is stale (categRates/exitRate feed every branch's delta table) and must recompute
-			if (!traverseWithGamma(child, currentState, stateCounts, diverged, groupTotal, siteTotal,
+			if (!traverseWithGamma(child, currentState, stateCounts, diverged, groupTotal, siteTotal, siteLastTouchSnapshot,
 					divergedSites, mutatingThisBranch, mutationStore, logQ, exitRate, categRates, numCat, activeSites,
 					ratesOrCategoriesChangedThisCall /* ancestorDirty */)) {
 				return Double.NEGATIVE_INFINITY;
@@ -1265,14 +1812,25 @@ public class EmatLikelihood extends TreeLikelihood {
 		// isDirty()/ancestorDirty/mutationStore.somethingIsDirty() say so
 		gammaBranchCacheInitialized = true;
 
-		// every active site has diverged by now
+		// one-time final catch-up per site against groupTotal, closing out everything since each
+		// site's last touch (its own last mutation, or -- for the never-diverged case, which
+		// shouldn't actually happen since every active site diverges -- since the start): a
+		// never-diverged site has siteTotal/siteLastTouchSnapshot still at their default 0.0, so
+		// this same formula reduces to plain groupTotal[rootState] for it, with no special-casing
 		double activeLogP = freqLogPSum;
 		for (int local = 0; local < nActiveSites; local++) {
+			int site = activeSites[local];
+			byte finalState = currentState[site];
+			double[] running = siteTotal[local];
+			double[] snapshot = siteLastTouchSnapshot[local];
+			double[] groupFinal = groupTotal[finalState];
+
 			double max = Double.NEGATIVE_INFINITY;
 			double[] mixtureModelTerms = new double[numCat];
 
 			for (int c = 0; c < numCat; c++) {
-				mixtureModelTerms[c] = Math.log(categProportions[c]) + siteTotal[local][c];
+				double finalTotal = running[c] + (groupFinal[c] - snapshot[c]);
+				mixtureModelTerms[c] = Math.log(categProportions[c]) + finalTotal;
 				if (mixtureModelTerms[c] > max) {
 					max = mixtureModelTerms[c];
 				}
@@ -1305,6 +1863,9 @@ public class EmatLikelihood extends TreeLikelihood {
 		MutationStore mutationStore = mutationStoreInput.get();
 		
 		final TreeInterface tree = treeInput.get();
+		
+		int numCat = cachedCategoryRates.length;
+
 		double totalBranchLength = 0.0;
 		for (Node node : tree.getNodesAsArray()) {
 			if (!node.isRoot()) {
@@ -1387,7 +1948,6 @@ public class EmatLikelihood extends TreeLikelihood {
 		}
 		// sites with no unknowns can just use the total branch length
 		// sites with unknowns have to remove branch lengths that don't contribute to the likelihood
-		int numCat = cachedCategoryRates.length;
 		double[] categRates = cachedCategoryRates;
 		double[] categProportions = cachedCategoryProportions;
 
@@ -1545,7 +2105,7 @@ public class EmatLikelihood extends TreeLikelihood {
 	}
 	
 	// caches constant sites that didn't get modified in the proposal
-	private double computeEMATLogPWithConstantSiteCache(double[] exitRate, double[][] logQ, int touched) {
+	private double computeEMATLogPWithConstantSiteCache(double[] exitRate, double[] logQ, int touched) {
 	    SubstitutionModel substModel = substModelInput.get();
 	    MutationStore mutationStore = mutationStoreInput.get();
 	    final TreeInterface tree = treeInput.get();

@@ -66,7 +66,57 @@ public class MutationStore extends StateNode {
     private long[][] rootFlipId;
     private long[][] storedRootFlipId;
     private long nextRootFlipId = 0;
-    
+
+    // tags a mutation as part of a cross-branch round-trip group (e.g. when MutationTriangleOperator
+    // relocates one side of a same-branch pairPartner pair, the surviving remnant and the new
+    // relocated copies get tagged with a shared id here so MutationClassOperator/MutationBranchOperator
+    // can later find and remove them together, even though they now live on different branches).
+    // matching tag values mark a group regardless of how many members or which branches they're on
+    // -1 means "not part of a cross-branch group"
+    private long[][] crossPairId;
+    private long[][] storedCrossPairId;
+    private long nextCrossPairId = 0;
+
+    // TEMPORARY diagnostic: track which branches were touched by mutation-changing calls this
+    // proposal, to estimate how much of the tree a per-branch dirty-tracking cache could keep
+    // trustworthy. Gated behind diagMutationTracking so there's no cost when not measuring.
+    public static boolean diagMutationTracking = false;
+    private final Set<Integer> diagTouchedNodeIds = new HashSet<>();
+    private boolean diagRootStateChanged = false;
+
+    private void diagMarkTouched(int nodeId) {
+        if (diagMutationTracking) {
+            diagTouchedNodeIds.add(nodeId);
+        }
+    }
+
+    // returns how many nodes (touched branches + all their descendants, deduplicated) would need
+    // real recomputation this proposal, given only mutation-store changes (ignores tree/rate
+    // dirtiness, which this diagnostic isn't trying to model); clears the touched-set after reading
+    public int diagReadAndClearInvalidatedNodeCount() {
+        if (diagRootStateChanged) {
+            diagTouchedNodeIds.clear();
+            diagRootStateChanged = false;
+            return treeInput.get().getNodeCount();
+        }
+        if (diagTouchedNodeIds.isEmpty()) {
+            return 0;
+        }
+        Set<Integer> invalidated = new HashSet<>();
+        for (int nodeId : diagTouchedNodeIds) {
+            diagAddSubtree(treeInput.get().getNode(nodeId), invalidated);
+        }
+        diagTouchedNodeIds.clear();
+        return invalidated.size();
+    }
+
+    private void diagAddSubtree(Node node, Set<Integer> out) {
+        out.add(node.getNr());
+        for (Node child : node.getChildren()) {
+            diagAddSubtree(child, out);
+        }
+    }
+
     private Integer touchedSite = null;
     private boolean touchedSiteWasConstant = false;
     private byte touchedSiteOldRootState = -1;
@@ -108,7 +158,8 @@ public class MutationStore extends StateNode {
 		startEditing(null);
 		rootStates[site] = newState;
 		setEverythingDirty(true);
-		
+		if (diagMutationTracking) diagRootStateChanged = true;
+
 		changedSinceLastStore = true;
 	}
 	
@@ -222,6 +273,10 @@ public class MutationStore extends StateNode {
 			rootFlipId[nodeId] = growRootFlipId(rootFlipId[nodeId], rootFlipId[nodeId].length * 2);
 		}
 
+		if (count >= crossPairId[nodeId].length) {
+			crossPairId[nodeId] = growRootFlipId(crossPairId[nodeId], crossPairId[nodeId].length * 2);
+		}
+
 		// update arrays containing mutation information
 		siteIndices[nodeId][count] = site;
 		fromStates[nodeId][count] = fromState;
@@ -231,7 +286,8 @@ public class MutationStore extends StateNode {
 		mutationTimes[nodeId][count] = 1.0; // initialize mutation times to 1.0 (exactly at tips of tree; time goes root --> tips)
 		pairPartner[nodeId][count] = -1;
 		rootFlipId[nodeId][count] = -1;
-		
+		crossPairId[nodeId][count] = -1;
+
 		changedSinceLastStore = true;
 	}
 
@@ -266,9 +322,19 @@ public class MutationStore extends StateNode {
         for (long[] row : rootFlipId) {
         	Arrays.fill(row,  -1);
         }
-        
+
         storedRootFlipId = new long[maxNodes][initialCapacityPerBranch];
         for (long[] row : storedRootFlipId) {
+        	Arrays.fill(row,  -1);
+        }
+
+        crossPairId = new long[maxNodes][initialCapacityPerBranch];
+        for (long[] row : crossPairId) {
+        	Arrays.fill(row,  -1);
+        }
+
+        storedCrossPairId = new long[maxNodes][initialCapacityPerBranch];
+        for (long[] row : storedCrossPairId) {
         	Arrays.fill(row,  -1);
         }
 	}
@@ -307,8 +373,9 @@ public class MutationStore extends StateNode {
 		startEditing(null);
 		
 		mutationTimes[nodeId][mutationIndex] = newTime;
-		
+
 		setEverythingDirty(true); // mark as dirty for likelihood calculations
+		diagMarkTouched(nodeId);
 		changedSinceLastStore = true;
 	}
 
@@ -402,6 +469,7 @@ public class MutationStore extends StateNode {
 	        System.arraycopy(mutationTimes[nodeId], index + 1, mutationTimes[nodeId], index, numMoved);
 	        System.arraycopy(pairPartner[nodeId], index + 1, pairPartner[nodeId], index, numMoved);
 	        System.arraycopy(rootFlipId[nodeId], index + 1, rootFlipId[nodeId], index, numMoved);
+	        System.arraycopy(crossPairId[nodeId], index + 1, crossPairId[nodeId], index, numMoved);
 		}
 
 		mutationCounts[nodeId]--;
@@ -419,10 +487,11 @@ public class MutationStore extends StateNode {
 		}
 		
 		setEverythingDirty(true);
-		
+		diagMarkTouched(nodeId);
+
 		changedSinceLastStore = true;
 	}
-	
+
 	// helper function to add a mutation
 	// time is a fraction of branch's length [0,1]
 	public void addMutationToNode(int nodeId, int site, byte fromState, byte toState, double time) {
@@ -445,6 +514,10 @@ public class MutationStore extends StateNode {
 			rootFlipId[nodeId] = growRootFlipId(rootFlipId[nodeId], rootFlipId[nodeId].length * 2);
 		}
 
+		if (count >= crossPairId[nodeId].length) {
+			crossPairId[nodeId] = growRootFlipId(crossPairId[nodeId], crossPairId[nodeId].length * 2);
+		}
+
 	    siteIndices[nodeId][count] = site;
 	    fromStates[nodeId][count] = fromState;
 	    toStates[nodeId][count] = toState;
@@ -453,12 +526,14 @@ public class MutationStore extends StateNode {
 	    mutationCountsPerSiteCache[site]++;
 	    pairPartner[nodeId][count] = -1;
 	    rootFlipId[nodeId][count] = -1;
+	    crossPairId[nodeId][count] = -1;
 
 	    setEverythingDirty(true);
-	    
+	    diagMarkTouched(nodeId);
+
 	    changedSinceLastStore = true;
 	}
-	
+
 	// function to access state at site and time given mutation history
 	// mutationTime is a fraction of the branch's length in [0,1]
 	// 1.0 is child end, 0 is parent end
@@ -539,7 +614,8 @@ public class MutationStore extends StateNode {
 		startEditing(null);
 		fromStates[nodeId][index] = newFromState;
 		setEverythingDirty(true);
-		
+		diagMarkTouched(nodeId);
+
 		changedSinceLastStore = true;
 	}
 	
@@ -777,8 +853,93 @@ public class MutationStore extends StateNode {
 			}
 		}
 		setEverythingDirty(true);
-		
+
 		changedSinceLastStore = true;
+	}
+
+	// mints a fresh id for tagging a new cross-branch round-trip group (e.g. when
+	// MutationTriangleOperator relocates one side of a same-branch pairPartner pair onto a
+	// different branch, splitting what used to be a single-branch pair across branches)
+	public long newCrossPairId() {
+		return nextCrossPairId++;
+	}
+
+	// tags mutation (nodeId, index) as belonging to cross-branch round-trip group pairId
+	public void tagCrossPair(int nodeId, int index, long pairId) {
+		startEditing(null);
+		crossPairId[nodeId][index] = pairId;
+
+		changedSinceLastStore = true;
+	}
+
+	// returns -1 when mutation isn't part of a cross-branch round-trip group
+	public long getCrossPairId(int nodeId, int index) {
+		return crossPairId[nodeId][index];
+	}
+
+	// clears crossPairId on every mutation sharing this mutation's tag, tree-wide (mirrors
+	// releaseRootFlipCompensation) -- call before independently modifying one member of a group so
+	// the other members become untagged instead of permanently pointing at a stale/incomplete group
+	public void releaseCrossPair(int nodeId, int index) {
+		long pairId = crossPairId[nodeId][index];
+		if (pairId == -1) {
+			return;
+		}
+		startEditing(null);
+		TreeInterface tree = treeInput.get();
+		for (int nd = 0; nd < tree.getNodeCount(); nd++) {
+			if (tree.getNode(nd).isRoot()) {
+				continue;
+			}
+			int count = mutationCounts[nd];
+			for (int i = 0; i < count; i++) {
+				if (crossPairId[nd][i] == pairId) {
+					crossPairId[nd][i] = -1;
+				}
+			}
+		}
+		setEverythingDirty(true);
+
+		changedSinceLastStore = true;
+	}
+
+	// finds every mutation currently sharing the given crossPairId, tree-wide
+	public List<int[]> getCrossPairMembers(long pairId) {
+		List<int[]> members = new ArrayList<>();
+		if (pairId == -1) {
+			return members;
+		}
+		TreeInterface tree = treeInput.get();
+		for (int nd = 0; nd < tree.getNodeCount(); nd++) {
+			if (tree.getNode(nd).isRoot()) {
+				continue;
+			}
+			int count = mutationCounts[nd];
+			for (int i = 0; i < count; i++) {
+				if (crossPairId[nd][i] == pairId) {
+					members.add(new int[] {nd, i});
+				}
+			}
+		}
+		return members;
+	}
+
+	// finds the distinct crossPairId values currently present anywhere in the tree
+	public List<Long> getDistinctCrossPairIds() {
+		Set<Long> ids = new HashSet<>();
+		TreeInterface tree = treeInput.get();
+		for (int nd = 0; nd < tree.getNodeCount(); nd++) {
+			if (tree.getNode(nd).isRoot()) {
+				continue;
+			}
+			int count = mutationCounts[nd];
+			for (int i = 0; i < count; i++) {
+				if (crossPairId[nd][i] != -1) {
+					ids.add(crossPairId[nd][i]);
+				}
+			}
+		}
+		return new ArrayList<>(ids);
 	}
 	
 	public int getMutationCountAtSite(int site) {
@@ -816,7 +977,10 @@ public class MutationStore extends StateNode {
 	        if (rootFlipId[i].length != storedRootFlipId[i].length) {
 	        	storedRootFlipId[i] = new long[rootFlipId[i].length];
 	        }
-	        
+	        if (crossPairId[i].length != storedCrossPairId[i].length) {
+	        	storedCrossPairId[i] = new long[crossPairId[i].length];
+	        }
+
 	        // only need to copy through number of mutations
 	        System.arraycopy(siteIndices[i], 0, storedSiteIndices[i], 0, mutationCounts[i]);
 	        System.arraycopy(fromStates[i], 0, storedFromStates[i], 0, mutationCounts[i]);
@@ -824,10 +988,11 @@ public class MutationStore extends StateNode {
 	        System.arraycopy(mutationTimes[i], 0, storedMutationTimes[i], 0, mutationCounts[i]);
 	        System.arraycopy(pairPartner[i], 0, storedPairPartner[i], 0, mutationCounts[i]);
 	        System.arraycopy(rootFlipId[i], 0, storedRootFlipId[i], 0, mutationCounts[i]);
+	        System.arraycopy(crossPairId[i], 0, storedCrossPairId[i], 0, mutationCounts[i]);
 	    }
 	    System.arraycopy(siteCategory, 0, storedSiteCategory, 0, siteCategory.length);
 	    System.arraycopy(mutationCountsPerSiteCache, 0, storedMutationCountsPerSiteCache, 0, mutationCountsPerSiteCache.length);
-	    
+
 	    changedSinceLastStore = false;
 	}
 
@@ -852,7 +1017,10 @@ public class MutationStore extends StateNode {
 	        if (rootFlipId[i].length != storedRootFlipId[i].length) {
 	        	rootFlipId[i] = new long[storedRootFlipId[i].length];
 	        }
-	        
+	        if (crossPairId[i].length != storedCrossPairId[i].length) {
+	        	crossPairId[i] = new long[storedCrossPairId[i].length];
+	        }
+
 	        // only need to copy through number of mutations
 	        System.arraycopy(storedSiteIndices[i], 0, siteIndices[i], 0, storedMutationCounts[i]);
 	        System.arraycopy(storedFromStates[i], 0, fromStates[i], 0, storedMutationCounts[i]);
@@ -860,6 +1028,7 @@ public class MutationStore extends StateNode {
 	        System.arraycopy(storedMutationTimes[i], 0, mutationTimes[i], 0, storedMutationCounts[i]);
 	        System.arraycopy(storedPairPartner[i], 0, pairPartner[i], 0, storedMutationCounts[i]);
 	        System.arraycopy(storedRootFlipId[i], 0, rootFlipId[i], 0, storedMutationCounts[i]);
+	        System.arraycopy(storedCrossPairId[i], 0, crossPairId[i], 0, storedMutationCounts[i]);
 	    }
         System.arraycopy(storedSiteCategory, 0, siteCategory, 0, storedSiteCategory.length);
 	    System.arraycopy(storedMutationCountsPerSiteCache, 0, mutationCountsPerSiteCache, 0, mutationCountsPerSiteCache.length);

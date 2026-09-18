@@ -196,11 +196,24 @@ public class MutationMoveController {
 //    			if (mutationStore.getRootFlipId(nodeId, i) != -1) {
 //    				continue;
 //    			}
-    			
-    			if (mutationStore.getPairPartner(nodeId, i) != -1) {
-    				continue; // TODO: adding this exclusion, may not matter much in the long run but keep in mind
-    				// TODO: if added back, should probably also allow resampling of detour pairs
+
+    			// crossPairId-tagged mutations are excluded: MutationTriangleOperator's down-move
+    			// rediscovery of a crossPairId group looks the tag up via getFirstMutationIndex
+    			// (position-dependent, not tag-free like the root-flip search), so splitting one
+    			// would insert a new, earlier, untagged mutation on the same site/branch and push
+    			// the tag off the "first mutation" position -- permanently orphaning that group
+    			// from Triangle's down-move search while pushMutationUp keeps creating more,
+    			// causing runaway mutation-count growth (confirmed via CountAblation on a tree with
+    			// an internal+leaf sibling pair). Unlike pairPartner, there's no cheap re-tagging
+    			// fix here since the group's other two members live on different branches entirely.
+    			if (mutationStore.getCrossPairId(nodeId, i) != -1) {
+    				continue;
     			}
+
+    			// pairPartner-tagged mutations (one half of a same-branch round-trip pair) stay in
+    			// the pool -- proposeSplit treats them exactly like any other candidate, inserting
+    			// an intermediate state to make a genuine 3-event chain rather than resampling the
+    			// pair's shared intermediate state
     			candidates.add(new int[]{nodeId, i});
     		}
     	}
@@ -241,6 +254,15 @@ public class MutationMoveController {
 //    				if (mutationStore.getRootFlipId(nodeId, firstIndex) != -1 || mutationStore.getRootFlipId(nodeId, secondIndex) != -1) {
 //    					continue;
 //    				}
+
+    				// same reasoning as findDetourSplitCandidates: merging either half of a
+    				// crossPairId-tagged mutation with its same-branch neighbor can move (or
+    				// destroy) the tag's position, orphaning that cross-branch group from
+    				// Triangle's down-move search.
+    				if (mutationStore.getCrossPairId(nodeId, firstIndex) != -1
+    						|| mutationStore.getCrossPairId(nodeId, secondIndex) != -1) {
+    					continue;
+    				}
 
     				byte toFirst = mutationStore.getToState(nodeId, firstIndex);
     				byte fromSecond = mutationStore.getFromState(nodeId, secondIndex);
