@@ -33,7 +33,7 @@ public class MutationStore extends StateNode {
     
 	// [nodeId][index]
     // index corresponds to the mutation event we are discussing
-	private int[][] siteIndices;
+	public int[][] siteIndices;
 	private byte[][] fromStates;
 	private byte[][] toStates;
 	private int[] mutationCounts; // number of mutations per branch

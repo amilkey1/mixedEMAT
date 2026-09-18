@@ -166,6 +166,15 @@ public class EmatLikelihood extends TreeLikelihood {
 	// index of the pattern that is all A, all C, all G or all T with nothing unknown,
 	// -1 until one is found since 0 is a valid index
 	private int[] constantPatternIndexOfState;
+
+	// total length * branch rate over the whole tree, accumulated by computeConstantLogP
+	// and used by the corrections
+	private double totalBranchLength;
+
+	// the same object as constantCore when there is more than one rate category, null
+	// otherwise. length * branch rate per node, which that core needs
+	private GammaConstantLikelihoodCore gammaConstantCore;
+	private double[] nodeBranchTimes;
 	
 	@Override
 	public void initAndValidate() {
@@ -327,7 +336,10 @@ public class EmatLikelihood extends TreeLikelihood {
 			siteCountOfPattern[constantPatternIndexOfState[majorityState]] += data.getPatternWeight(i);
 		}
 
-		constantCore = new ConstantLikelihoodCore();
+		// with a single rate the per edge state counts are enough, with more than one the
+		// baseline has to be worked out per pattern and those counts are never used
+		gammaConstantCore = m_siteModel.getCategoryCount() > 1 ? new GammaConstantLikelihoodCore() : null;
+		constantCore = gammaConstantCore != null ? gammaConstantCore : new ConstantLikelihoodCore();
 		constantCore.initialize(nodeCount, siteCountOfPattern, stateOfPattern);
 
 		for (int i = 0; i < nodeCount; i++) {
@@ -515,11 +527,18 @@ public class EmatLikelihood extends TreeLikelihood {
 
 		logP = 0.0;
 		
-		double clogP = computeConstantLogP(exitRate, cachedLogFreq);
-		double slogP = computeSingleSiteLogPCorrection(logQ, exitRate, cachedLogFreq);
-		double mlogP = computeMultipleSiteLogPCorrection(logQ, exitRate, cachedLogFreq);
+		// one rate category or several picks the whole set of paths below
+		boolean gamma = cachedCategoryRates.length > 1;
+
+		double clogP = gamma ? computeConstantLogPGamma(exitRate, cachedLogFreq)
+				: computeConstantLogPSingleCat(exitRate, cachedLogFreq);
+		double slogP = gamma ? computeSingleMutationLogPGamma(logQ, exitRate, cachedLogFreq)
+				: computeSingleMutationLogPSingleCat(logQ, exitRate, cachedLogFreq);
+		double mlogP = gamma ? computeMultipleMutationLogPGamma(logQ, exitRate, cachedLogFreq)
+				: computeMultipleMutationLogPSingleCat(logQ, exitRate, cachedLogFreq);
 		
 		logP = clogP + slogP + mlogP;
+//		System.err.println("logP = " + logP + " = " + clogP + " + " + slogP + " + " + mlogP + " " + mutationStoreInput.get().getTouchedSite() + " " + mutationStoreInput.get().siteIndices.length);
 
 //		// otherwise, calculate EMAT likelihood across all sites
 //		logP = computeEMATLogP(logQ, exitRate, ratesChangedThisCall, siteModelChangedThisCall);
@@ -1462,62 +1481,136 @@ public class EmatLikelihood extends TreeLikelihood {
 //		return activeLogP;
 //	}
 //	
-	private double computeConstantLogP(double[] exitRate, double[] logFreq) {
-		boolean unknowns = true;
-		if (unknowns) {
-			// do tree traversal to update which sites are known on each branch, uses
-			// caching to avoid recomputing things
-			traverseUnknown(treeInput.get().getRoot());
-		}
+	// constant sites with a single rate category.
+	// the exponent is additive across edges when there is one rate, so the per edge state
+	// counts collapse the whole baseline into one number
+	private double computeConstantLogPSingleCat(double[] exitRate, double[] logFreq) {
+		// tree traversal to update which sites are known on each branch, cached so it only
+		// runs when the topology changed
+		traverseUnknown(treeInput.get().getRoot());
 
 		final TreeInterface tree = treeInput.get();
-		
-		int numCat = cachedCategoryRates.length;
-		double[] categRates = cachedCategoryRates;
-		double[] categProportions = cachedCategoryProportions;
-				
+
 		double totalExitRate = 0.0;
-		double branchExitRate;
-		int[] siteCount;
+
+		// the corrections need the total length of the tree, so accumulate it here rather
+		// than walking the nodes a second time
+		totalBranchLength = 0.0;
 
 		for (Node node : tree.getNodesAsArray()) {
-			if (!node.isRoot()) {
-				siteCount = constantCore.getNodePatternCount(node.getNr());
-				branchExitRate = -exitRate[0] * siteCount[0];
-				branchExitRate -= exitRate[1] * siteCount[1];
-				branchExitRate -= exitRate[2] * siteCount[2];
-				branchExitRate -= exitRate[3] * siteCount[3];
-				
-				totalExitRate += branchExitRate * node.getLength() * branchRateModel.getRateForBranch(node);				
+			if (node.isRoot()) {
+				continue;
 			}
-		}		
-		// now, include the rate categories
-		constantLogP = 0.0;
-		for (int c = 0; c < numCat; c++) {
-			constantLogP += Math.log(categProportions[c]) + totalExitRate * categRates[c];
+			int[] siteCount = constantCore.getNodePatternCount(node.getNr());
+			double branchExitRate = -exitRate[0] * siteCount[0];
+			branchExitRate -= exitRate[1] * siteCount[1];
+			branchExitRate -= exitRate[2] * siteCount[2];
+			branchExitRate -= exitRate[3] * siteCount[3];
+
+			double branchTime = node.getLength() * branchRateModel.getRateForBranch(node);
+			totalBranchLength += branchTime;
+			totalExitRate += branchExitRate * branchTime;
 		}
 
-		// every site also contributes the equilibrium frequency of its root state, which
-		// doesn't depend on the rate category
-		int[] totalStateCount = constantCore.getATGCcount();
-		for (int s = 0; s < 4; s++) {
-			constantLogP += logFreq[s] * totalStateCount[s];
-		}
-
+		constantLogP = totalExitRate + rootFrequencyLogP(logFreq);
 		return constantLogP;
 	}
 
+	// constant sites with several rate categories.
+	// the log of the mixture sits outside the sum over categories, so the per edge counts
+	// are no use and the core works the baseline out one pattern at a time
+	private double computeConstantLogPGamma(double[] exitRate, double[] logFreq) {
+		traverseUnknown(treeInput.get().getRoot());
+
+		final TreeInterface tree = treeInput.get();
+
+		if (nodeBranchTimes == null || nodeBranchTimes.length != tree.getNodeCount()) {
+			nodeBranchTimes = new double[tree.getNodeCount()];
+		}
+
+		totalBranchLength = 0.0;
+
+		for (Node node : tree.getNodesAsArray()) {
+			if (node.isRoot()) {
+				nodeBranchTimes[node.getNr()] = 0.0;
+				continue;
+			}
+			double branchTime = node.getLength() * branchRateModel.getRateForBranch(node);
+			nodeBranchTimes[node.getNr()] = branchTime;
+			totalBranchLength += branchTime;
+		}
+
+		constantLogP = gammaConstantCore.calculateConstantLogP(nodeBranchTimes, totalBranchLength,
+				exitRate, cachedCategoryRates, cachedCategoryProportions) + rootFrequencyLogP(logFreq);
+		return constantLogP;
+	}
+
+	// every site contributes the equilibrium frequency of its root state, whatever the
+	// rate category
+	private double rootFrequencyLogP(double[] logFreq) {
+		int[] totalStateCount = constantCore.getATGCcount();
+
+		double logP = 0.0;
+		for (int s = 0; s < 4; s++) {
+			logP += logFreq[s] * totalStateCount[s];
+		}
+		return logP;
+	}
+
 	
-	private double computeSingleSiteLogPCorrection(double[][] logQ, double[] exitRate, double[] logFreq) {
-		// Compute the difference in the log likelihood to a constant site
-		
+	// correction for one site, summed over the rate categories.
+	// charged is what the constant calculation billed the site per unit category rate,
+	// event is the part the mutations add that does not scale with the category,
+	// difference is the exit rate part that does, and nMutations gives each event its
+	// log(categRate), since the event rate is branchRate * categRate * q
+	private double categoryCorrection(double charged, double event, double difference, int nMutations) {
+		int numCat = cachedCategoryRates.length;
+
+		// with a single rate the charged part cancels and nothing needs summing
+		if (numCat == 1) {
+			return event + difference;
+		}
+
+		double[] categRates = cachedCategoryRates;
+		double[] categProportions = cachedCategoryProportions;
+
+		double[] with = new double[numCat];
+		double[] without = new double[numCat];
+
+		double maxWith = Double.NEGATIVE_INFINITY;
+		double maxWithout = Double.NEGATIVE_INFINITY;
+
+		for (int c = 0; c < numCat; c++) {
+			without[c] = Math.log(categProportions[c]) + charged * categRates[c];
+			with[c] = without[c] + event + nMutations * Math.log(categRates[c])
+					+ difference * categRates[c];
+
+			if (with[c] > maxWith) {
+				maxWith = with[c];
+			}
+			if (without[c] > maxWithout) {
+				maxWithout = without[c];
+			}
+		}
+
+		double sumWith = 0.0;
+		double sumWithout = 0.0;
+		for (int c = 0; c < numCat; c++) {
+			sumWith += Math.exp(with[c] - maxWith);
+			sumWithout += Math.exp(without[c] - maxWithout);
+		}
+
+		return (maxWith + Math.log(sumWith)) - (maxWithout + Math.log(sumWithout));
+	}
+
+	// sites with one mutation, single rate category.
+	// the site was charged as constant in the from state over the whole tree, so
+	// everything above the mutation cancels and only the exit rate difference below it is
+	// left, plus the event
+	private double computeSingleMutationLogPSingleCat(double[][] logQ, double[] exitRate, double[] logFreq) {
 		MutationStore mutationStore = mutationStoreInput.get();
 		final TreeInterface tree = treeInput.get();
-		
-		
-		// Check which sites have only one mutation
-		// a single mutation splits the tree into one part above and one part below it,
-		// so those sites can be corrected without the full traversal the rest need
+
 		double logPcorrection = 0.0;
 
 		// the store is branch major, so sweeping the branches finds the single mutation
@@ -1543,29 +1636,68 @@ public class EmatLikelihood extends TreeLikelihood {
 				// it to the Felsenstein likelihood instead, so the branch is a tip branch
 				// and the only length in the to state is the part of it below the
 				// mutation (times run 0 = parent end, 1 = child end)
-				double branchLength = (1.0 - mutationStore.getMutationTimes(nodeId, index))
-						* node.getLength() * branchRateModel.getRateForBranch(node);
+				double branchTime = node.getLength() * branchRateModel.getRateForBranch(node);
+				double branchLength = (1.0 - mutationStore.getMutationTimes(nodeId, index)) * branchTime;
 
-				// the site was charged as constant in the from state over its whole
-				// length, so everything above the mutation cancels and only the exit rate
-				// difference below it is left, plus the event itself
-				logPcorrection += logQ[from][to] + (exitRate[from] - exitRate[to]) * branchLength;
+				// log(branchTime) carries both the branch rate scaling of logQ and the
+				// Jacobian for times being stored as a fraction of the branch rather than
+				// absolute time
+				logPcorrection += logQ[from][to] + Math.log(branchTime)
+						+ (exitRate[from] - exitRate[to]) * branchLength;
 			}
 		}
 
 		return logPcorrection;
 	}
 
-	private double computeMultipleSiteLogPCorrection(double[][] logQ, double[] exitRate, double[] logFreq) {
+	// sites with one mutation, several rate categories.
+	// the category is shared by everything at a site, so the mutation tilts the whole site
+	// towards the faster categories and the charged part no longer cancels
+	private double computeSingleMutationLogPGamma(double[][] logQ, double[] exitRate, double[] logFreq) {
 		MutationStore mutationStore = mutationStoreInput.get();
 		final TreeInterface tree = treeInput.get();
 
-		// with more than one mutation the site's state is no longer a single split, so
-		// the tree has to be walked to find every stretch that sits in a state other
-		// than the one it was charged as constant in
 		double logPcorrection = 0.0;
 
-		// collect the sites carrying more than one mutation
+		for (Node node : tree.getNodesAsArray()) {
+			if (node.isRoot()) {
+				continue;
+			}
+			int nodeId = node.getNr();
+			int count = mutationStore.getMutationCount(nodeId);
+
+			for (int index = 0; index < count; index++) {
+				int site = mutationStore.getSiteIndex(nodeId, index);
+				if (mutationStore.getMutationCountAtSite(site) != 1) {
+					continue;
+				}
+
+				byte from = mutationStore.getFromState(nodeId, index);
+				byte to = mutationStore.getToState(nodeId, index);
+
+				double branchTime = node.getLength() * branchRateModel.getRateForBranch(node);
+				double branchLength = (1.0 - mutationStore.getMutationTimes(nodeId, index)) * branchTime;
+
+				double event = logQ[from][to] + Math.log(branchTime);
+				double difference = (exitRate[from] - exitRate[to]) * branchLength;
+
+				logPcorrection += categoryCorrection(-exitRate[from] * totalBranchLength, event,
+						difference, 1);
+			}
+		}
+
+		return logPcorrection;
+	}
+
+	// what a two mutation site contributes, kept apart from the combining so that the
+	// single category and the gamma path can put it together their own way
+	private record TwoMutationPieces(double charged, double event, double difference, double freqDiff) {}
+
+	// the sites carrying more than one mutation
+	private Set<Integer> collectMultiSites() {
+		MutationStore mutationStore = mutationStoreInput.get();
+		final TreeInterface tree = treeInput.get();
+
 		Set<Integer> multiSites = new HashSet<>();
 		for (Node node : tree.getNodesAsArray()) {
 			if (node.isRoot()) {
@@ -1580,77 +1712,189 @@ public class EmatLikelihood extends TreeLikelihood {
 				}
 			}
 		}
-		
+		return multiSites;
+	}
+
+	// works out which arrangement a two mutation site is in and returns its pieces, or
+	// null when neither closed form covers it:
+	//  - both events on one branch but the second not returning to baseState
+	//  - both branches below the root but turning to different states
+	//  - the two events on branches that are not both children of the root, which is the
+	//    nested pair the detour and triangle operators can make
+	private TwoMutationPieces twoMutationPieces(int site, double[][] logQ, double[] exitRate, double[] logFreq) {
+		MutationStore mutationStore = mutationStoreInput.get();
+		final TreeInterface tree = treeInput.get();
+
+		// the state the constant calculation assumed for the whole tree
+		byte baseState = mutationStore.getRootState(site);
+
+		// find the branches carrying the mutations, one entry per branch
+		int[] mutationNodes = new int[2];
+		int found = 0;
+		for (Node node : tree.getNodesAsArray()) {
+			if (node.isRoot()) {
+				continue;
+			}
+			int nodeId = node.getNr();
+			int count = mutationStore.getMutationCount(nodeId);
+			for (int index = 0; index < count; index++) {
+				if (mutationStore.getSiteIndex(nodeId, index) == site) {
+					mutationNodes[found++] = nodeId;
+					break;
+				}
+			}
+		}
+
+		// both events on the same branch
+		if (found == 1) {
+			Node node = tree.getNode(mutationNodes[0]);
+			int nodeId = node.getNr();
+			int count = mutationStore.getMutationCount(nodeId);
+
+			// the two events on this branch, in time order
+			int first = -1;
+			int second = -1;
+			for (int index = 0; index < count; index++) {
+				if (mutationStore.getSiteIndex(nodeId, index) != site) {
+					continue;
+				}
+				if (first < 0) {
+					first = index;
+				} else {
+					second = index;
+				}
+			}
+			if (mutationStore.getMutationTimes(nodeId, first) > mutationStore.getMutationTimes(nodeId, second)) {
+				int swap = first;
+				first = second;
+				second = swap;
+			}
+
+			byte mid = mutationStore.getToState(nodeId, first);
+			byte end = mutationStore.getToState(nodeId, second);
+
+			// only a round trip leaves everything below the second event back in
+			// baseState, so that only the stretch between the two events differs from
+			// what the constant calculation charged
+			if (end != baseState) {
+				return null;
+			}
+
+			double length = node.getLength() * branchRateModel.getRateForBranch(node);
+			double between = mutationStore.getMutationTimes(nodeId, second)
+					- mutationStore.getMutationTimes(nodeId, first);
+
+			// both events sit on this branch, so the branch rate scaling and the fraction
+			// to time Jacobian each count twice
+			double event = logQ[baseState][mid] + logQ[mid][baseState] + 2.0 * Math.log(length);
+			double difference = (exitRate[baseState] - exitRate[mid]) * between * length;
+
+			return new TwoMutationPieces(-exitRate[baseState] * totalBranchLength, event, difference, 0.0);
+		}
+
+		// the root was flipped and the branch below it turns back on each side
+		if (found == 2) {
+			Node node1 = tree.getNode(mutationNodes[0]);
+			Node node2 = tree.getNode(mutationNodes[1]);
+
+			if (!node1.getParent().isRoot() || !node2.getParent().isRoot()) {
+				return null;
+			}
+
+			int nodeId1 = node1.getNr();
+			int nodeId2 = node2.getNr();
+
+			int index1 = -1;
+			for (int index = 0; index < mutationStore.getMutationCount(nodeId1); index++) {
+				if (mutationStore.getSiteIndex(nodeId1, index) == site) {
+					index1 = index;
+					break;
+				}
+			}
+			int index2 = -1;
+			for (int index = 0; index < mutationStore.getMutationCount(nodeId2); index++) {
+				if (mutationStore.getSiteIndex(nodeId2, index) == site) {
+					index2 = index;
+					break;
+				}
+			}
+
+			byte chargedState = mutationStore.getToState(nodeId1, index1);
+			if (mutationStore.getToState(nodeId2, index2) != chargedState) {
+				return null;
+			}
+
+			double branchTime1 = node1.getLength() * branchRateModel.getRateForBranch(node1);
+			double branchTime2 = node2.getLength() * branchRateModel.getRateForBranch(node2);
+
+			// only the stretches above the two events are in the flipped state
+			double above = mutationStore.getMutationTimes(nodeId1, index1) * branchTime1
+					+ mutationStore.getMutationTimes(nodeId2, index2) * branchTime2;
+
+			// the two events sit on different branches, so each takes the branch rate
+			// scaling and Jacobian of its own branch
+			double event = logQ[baseState][chargedState] * 2
+					+ Math.log(branchTime1) + Math.log(branchTime2);
+			double difference = (exitRate[chargedState] - exitRate[baseState]) * above;
+
+			// unlike the other cases the root is not in the state that was charged, so the
+			// frequency term does not cancel. it does not depend on the category
+			return new TwoMutationPieces(-exitRate[chargedState] * totalBranchLength, event, difference,
+					logFreq[baseState] - logFreq[chargedState]);
+		}
+
+		return null;
+	}
+
+	// sites with more than one mutation, single rate category
+	private double computeMultipleMutationLogPSingleCat(double[][] logQ, double[] exitRate, double[] logFreq) {
+		Set<Integer> multiSites = collectMultiSites();
 		if (multiSites.isEmpty()) {
 			return 0.0;
 		}
-				
-		
-		Deque<Node> nodeStack = new ArrayDeque<>();
-		Deque<Byte> stateStack = new ArrayDeque<>();
+
+		MutationStore mutationStore = mutationStoreInput.get();
+		double logPcorrection = 0.0;
 
 		for (int site : multiSites) {
-			// the state the constant calculation assumed for the whole tree
-			byte baseState = mutationStore.getRootState(site);
-
-			nodeStack.clear();
-			stateStack.clear();
-			for (Node child : tree.getRoot().getChildren()) {
-				nodeStack.push(child);
-				stateStack.push(baseState);
+			// three or more mutations at one site has no closed form here yet
+			if (mutationStore.getMutationCountAtSite(site) != 2) {
+				return Double.NEGATIVE_INFINITY;
 			}
 
-			while (!nodeStack.isEmpty()) {
-				Node node = nodeStack.pop();
-				byte state = stateStack.pop();
-
-				int nodeId = node.getNr();
-				int count = mutationStore.getMutationCount(nodeId);
-				double length = node.getLength() * branchRateModel.getRateForBranch(node);
-
-				// this branch's mutations at this site, walked in time order; there are
-				// rarely more than one or two, so pick the next earliest each round
-				double previousTime = 0.0;
-				double lastTime = 0.0;
-				int taken = 0;
-				while (true) {
-					int next = -1;
-					double nextTime = Double.MAX_VALUE;
-					for (int index = 0; index < count; index++) {
-						if (mutationStore.getSiteIndex(nodeId, index) != site) {
-							continue;
-						}
-						double time = mutationStore.getMutationTimes(nodeId, index);
-						if ((time > lastTime || (time == lastTime && taken == 0)) && time < nextTime) {
-							next = index;
-							nextTime = time;
-						}
-					}
-					if (next < 0) {
-						break;
-					}
-
-					// the stretch since the previous event was in the current state, the
-					// constant calculation charged it as baseState
-					logPcorrection += (exitRate[baseState] - exitRate[state]) * (nextTime - previousTime) * length;
-
-					byte to = mutationStore.getToState(nodeId, next);
-					logPcorrection += logQ[state][to];
-					state = to;
-
-					previousTime = nextTime;
-					lastTime = nextTime;
-					taken++;
-				}
-
-				// remainder of the branch below the last event
-				logPcorrection += (exitRate[baseState] - exitRate[state]) * (1.0 - previousTime) * length;
-
-				for (Node child : node.getChildren()) {
-					nodeStack.push(child);
-					stateStack.push(state);
-				}
+			TwoMutationPieces pieces = twoMutationPieces(site, logQ, exitRate, logFreq);
+			if (pieces == null) {
+				return Double.NEGATIVE_INFINITY;
 			}
+
+			logPcorrection += pieces.freqDiff() + pieces.event() + pieces.difference();
+		}
+
+		return logPcorrection;
+	}
+
+	// sites with more than one mutation, several rate categories
+	private double computeMultipleMutationLogPGamma(double[][] logQ, double[] exitRate, double[] logFreq) {
+		Set<Integer> multiSites = collectMultiSites();
+		if (multiSites.isEmpty()) {
+			return 0.0;
+		}
+
+		MutationStore mutationStore = mutationStoreInput.get();
+		double logPcorrection = 0.0;
+
+		for (int site : multiSites) {
+			if (mutationStore.getMutationCountAtSite(site) != 2) {
+				return Double.NEGATIVE_INFINITY;
+			}
+
+			TwoMutationPieces pieces = twoMutationPieces(site, logQ, exitRate, logFreq);
+			if (pieces == null) {
+				return Double.NEGATIVE_INFINITY;
+			}
+
+			logPcorrection += pieces.freqDiff()
+					+ categoryCorrection(pieces.charged(), pieces.event(), pieces.difference(), 2);
 		}
 
 		return logPcorrection;
