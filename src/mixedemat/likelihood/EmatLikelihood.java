@@ -35,6 +35,18 @@ public class EmatLikelihood extends TreeLikelihood {
 	protected ConstantLikelihoodCore constantCore; // core to compute the time spent as gaps or N
 
 	private double constantLogP;
+	private double storedConstantLogP;
+
+	// the constant baseline depends on the tree, the clock and the model, but not on the
+	// mutations, so a move that touched nothing but the mutation store can reuse it
+	private boolean constantLogPValid;
+	private boolean storedConstantLogPValid;
+
+	// what the traversal works out depends only on the tree shape, the node heights and
+	// the branch rates. a substitution model or rate category move leaves it alone and
+	// needs no more than the final combination redone
+	private boolean unknownLengthsValid;
+	private boolean storedUnknownLengthsValid;
 
 	private double[][] cachedLogQ;
 	private double[] cachedExitRate;
@@ -52,8 +64,10 @@ public class EmatLikelihood extends TreeLikelihood {
 	private int[] constantPatternIndexOfState;
 
 	// total length * branch rate over the whole tree, accumulated by computeConstantLogP
-	// and used by the corrections
+	// and used by the corrections. stored alongside constantLogP, since skipping that
+	// call leaves this holding the value from whenever it last ran
 	private double totalBranchLength;
+	private double storedTotalBranchLength;
 
 	// exactly one of constantCore and gammaConstantCore is built, depending on the number
 	// of rate categories. they share no state
@@ -64,6 +78,14 @@ public class EmatLikelihood extends TreeLikelihood {
 	
 	@Override
 	public void initAndValidate() {
+		// EmatLikelihood must never use BEAGLE: it discards the Felsenstein core and
+		// computes the likelihood from the explicit mutation history instead. If
+		// TreeLikelihood.initAndValidate() succeeds in building a Beagle instance it
+		// returns early, leaving m_siteModel and the other Java core fields null, which
+		// then NPEs on the next line. Force the plain Java implementation so those fields
+		// are always populated, whether or not the BEAGLE library is installed.
+		implementationInput.setValue("beast.base.evolution.likelihood.TreeLikelihood", this);
+
 		super.initAndValidate();
 
 		m_siteModel.setPropInvariantIsCategory(true); // set +I, will default to 0.0 if not provided in xml
@@ -342,8 +364,17 @@ public class EmatLikelihood extends TreeLikelihood {
 		// one rate category or several picks the whole set of paths below
 		boolean gamma = cachedCategoryRates.length > 1;
 
-		double clogP = gamma ? computeConstantLogPGamma(exitRate, cachedLogFreq)
-				: computeConstantLogPSingleCat(exitRate, cachedLogFreq);
+		// nothing in the constant baseline depends on the mutations, so a move that only
+		// touched the mutation store reuses the last one
+		double clogP;
+		if (constantLogPValid) {
+			clogP = constantLogP;
+		} else {
+			clogP = gamma ? computeConstantLogPGamma(exitRate, cachedLogFreq)
+					: computeConstantLogPSingleCat(exitRate, cachedLogFreq);
+			constantLogPValid = true;
+		}
+
 		double slogP = gamma ? computeSingleMutationLogPGamma(logQ, exitRate, cachedLogFreq)
 				: computeSingleMutationLogPSingleCat(logQ, exitRate, cachedLogFreq);
 		double mlogP = gamma ? computeMultipleMutationLogPGamma(logQ, exitRate, cachedLogFreq)
@@ -357,9 +388,12 @@ public class EmatLikelihood extends TreeLikelihood {
 	// the exponent is additive across edges when there is one rate, so the per edge state
 	// counts collapse the whole baseline into one number
 	private double computeConstantLogPSingleCat(double[] exitRate, double[] logFreq) {
-		// tree traversal to update which sites are known on each branch, cached so it only
-		// runs when the topology changed
-		traverseUnknown(treeInput.get().getRoot());
+		// which sites are known on each branch, skipped entirely when only the model
+		// changed since that leaves the geometry alone
+		if (!unknownLengthsValid) {
+			traverseUnknown(treeInput.get().getRoot());
+			unknownLengthsValid = true;
+		}
 
 		final TreeInterface tree = treeInput.get();
 
@@ -392,7 +426,12 @@ public class EmatLikelihood extends TreeLikelihood {
 	// the log of the mixture sits outside the sum over categories, so the per edge counts
 	// are no use and the core works the baseline out one pattern at a time
 	private double computeConstantLogPGamma(double[] exitRate, double[] logFreq) {
-		traverseUnknownGamma(treeInput.get().getRoot());
+		// the unknown lengths only move with the geometry, so a substitution model or
+		// gamma shape change needs nothing but the combination below
+		if (!unknownLengthsValid) {
+			traverseUnknownGamma(treeInput.get().getRoot());
+			unknownLengthsValid = true;
+		}
 
 		final TreeInterface tree = treeInput.get();
 
@@ -841,15 +880,34 @@ public class EmatLikelihood extends TreeLikelihood {
 	public boolean requiresRecalculation() {
 		// check if MutationStore changed
 		MutationStore mutationStore = mutationStoreInput.get();
-		if (super.requiresRecalculation() || mutationStore.somethingIsDirty()) { // check default things for changes
-			return true;
+
+		// anything the base class reports is the tree, the clock or the model, all of
+		// which the constant baseline is built from
+		boolean otherDirty = super.requiresRecalculation();
+		if (otherDirty) {
+			constantLogPValid = false;
+
+			// only the geometry invalidates the traversal: the tree itself, or the branch
+			// rates, since the traversal works in length * branch rate. a substitution
+			// model or gamma shape move reaches here too but changes neither
+			boolean treeDirty = treeInput.get().somethingIsDirty();
+			boolean ratesDirty = (branchRateModel instanceof CalculationNode)
+					&& ((CalculationNode) branchRateModel).isDirtyCalculation();
+
+			if (treeDirty || ratesDirty) {
+				unknownLengthsValid = false;
+			}
 		}
 
-		return false;
+		return otherDirty || mutationStore.somethingIsDirty();
 	}
 
 	@Override
 	public void store() {
+		storedConstantLogP = constantLogP;
+		storedConstantLogPValid = constantLogPValid;
+		storedUnknownLengthsValid = unknownLengthsValid;
+		storedTotalBranchLength = totalBranchLength;
 
 		if (constantCore != null) {
 			constantCore.store();
@@ -862,6 +920,16 @@ public class EmatLikelihood extends TreeLikelihood {
 
 	@Override
 	public void restore() {
+		constantLogP = storedConstantLogP;
+		constantLogPValid = storedConstantLogPValid;
+		unknownLengthsValid = storedUnknownLengthsValid;
+		totalBranchLength = storedTotalBranchLength;
+
+		// a rejected move leaves these holding what was computed for the proposal that
+		// was thrown away, and the model will not report itself dirty again, so the next
+		// evaluation would go on using them. cheaper to drop them than to store them
+		substModelCacheValid = false;
+		categoryCacheValid = false;
 
 		if (constantCore != null) {
 			constantCore.restore();
