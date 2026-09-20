@@ -59,9 +59,6 @@ public class EmatLikelihood extends TreeLikelihood {
 	// of rate categories. they share no state
 	private GammaConstantLikelihoodCore gammaConstantCore;
 
-	// length * branch rate per node, which the gamma core needs
-	private double[] nodeBranchTimes;
-
 	// total sites per state across all patterns, for the root frequency term
 	private int[] totalStateCount;
 	
@@ -399,23 +396,16 @@ public class EmatLikelihood extends TreeLikelihood {
 
 		final TreeInterface tree = treeInput.get();
 
-		if (nodeBranchTimes == null || nodeBranchTimes.length != tree.getNodeCount()) {
-			nodeBranchTimes = new double[tree.getNodeCount()];
-		}
-
 		totalBranchLength = 0.0;
 
 		for (Node node : tree.getNodesAsArray()) {
 			if (node.isRoot()) {
-				nodeBranchTimes[node.getNr()] = 0.0;
 				continue;
 			}
-			double branchTime = node.getLength() * branchRateModel.getRateForBranch(node);
-			nodeBranchTimes[node.getNr()] = branchTime;
-			totalBranchLength += branchTime;
+			totalBranchLength += node.getLength() * branchRateModel.getRateForBranch(node);
 		}
 
-		constantLogP = gammaConstantCore.calculateConstantLogP(nodeBranchTimes, totalBranchLength,
+		constantLogP = gammaConstantCore.calculateConstantLogP(tree.getRoot().getNr(), totalBranchLength,
 				exitRate, cachedCategoryRates, cachedCategoryProportions) + rootFrequencyLogP(logFreq);
 		return constantLogP;
 	}
@@ -827,16 +817,21 @@ public class EmatLikelihood extends TreeLikelihood {
 			Node child2 = node.getRight();
 			int update2 = traverseUnknownGamma(child2);
 
-			// the unknown subtrees only change when the topology does
-			if (update1 > Tree.IS_DIRTY || update2 > Tree.IS_DIRTY) {
+			// the unknown subtrees only change with the topology, but the length they
+			// cover changes with any height move, so this has to rerun on any dirt.
+			// this node counts too: moving its height changes the length of both
+			// branches below it without marking either child
+			if (update != Tree.IS_CLEAN || update1 != Tree.IS_CLEAN || update2 != Tree.IS_CLEAN) {
 
 				final int childNum1 = child1.getNr();
 				final int childNum2 = child2.getNr();
 
 				gammaConstantCore.setNodePartialsForUpdate(nodeIndex);
 				update |= (update1 | update2);
+				double length1 = child1.getLength() * branchRateModel.getRateForBranch(child1);
+				double length2 = child2.getLength() * branchRateModel.getRateForBranch(child2);
 
-				gammaConstantCore.calculateUnknownPartials(nodeIndex, childNum1, childNum2);
+				gammaConstantCore.calculateUnknownPartials(nodeIndex, childNum1, childNum2, length1, length2);
 			}
 		}
 		return update;

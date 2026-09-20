@@ -21,18 +21,22 @@ public class GammaConstantLikelihoodCore {
 	// isUnknown[buffer][node][pattern], true when the whole subtree at that node is
 	// unknown for that pattern
 	protected boolean[][][] isUnknown;
+	protected double[][][] unknownLenght;
+
 
 	protected byte[] stateOfPattern;
 	protected int[] countOfPattern;
 
 	protected int[] currentPartialsIndex;
 	protected int[] storedPartialsIndex;
+	
 
 	public void initialize(int nodeCount, int[] siteCountPerPattern, byte[] stateOfPattern) {
 		this.nrOfNodes = nodeCount;
 		this.nrOfPatterns = stateOfPattern.length;
 
 		isUnknown = new boolean[2][nodeCount][];
+		unknownLenght = new double[2][nodeCount][];
 
 		currentPartialsIndex = new int[nodeCount];
 		storedPartialsIndex = new int[nodeCount];
@@ -47,10 +51,14 @@ public class GammaConstantLikelihoodCore {
 	public void initNodeUnknowns(int nodeIndex) {
 		this.isUnknown[0][nodeIndex] = new boolean[nrOfPatterns];
 		this.isUnknown[1][nodeIndex] = new boolean[nrOfPatterns];
+		this.unknownLenght[0][nodeIndex] = new double[nrOfPatterns];
+		this.unknownLenght[1][nodeIndex] = new double[nrOfPatterns];
 	}
 
 	public void setLeafNodeUnknown(int nodeIndex, boolean[] unknown) {
 		System.arraycopy(unknown, 0, isUnknown[currentPartialsIndex[nodeIndex]][nodeIndex], 0, unknown.length);
+		this.unknownLenght[currentPartialsIndex[nodeIndex]][nodeIndex] = new double[unknown.length];
+		
 	}
 
 	public void setNodePartialsForUpdate(int nodeIndex) {
@@ -58,12 +66,30 @@ public class GammaConstantLikelihoodCore {
 	}
 
 	// a subtree is unknown only when both children are
-	public void calculateUnknownPartials(int nodeIndex1, int nodeIndex2, int nodeIndex3) {
+	public void calculateUnknownPartials(int nodeIndex1, int nodeIndex2, int nodeIndex3, 
+			double length1, double length2) {
 		boolean[] parent = isUnknown[currentPartialsIndex[nodeIndex1]][nodeIndex1];
 		boolean[] child1 = isUnknown[currentPartialsIndex[nodeIndex2]][nodeIndex2];
 		boolean[] child2 = isUnknown[currentPartialsIndex[nodeIndex3]][nodeIndex3];
+		double[] parentLengths = unknownLenght[currentPartialsIndex[nodeIndex1]][nodeIndex1];
+		double[] unknownLengths1 = unknownLenght[currentPartialsIndex[nodeIndex2]][nodeIndex2];
+		double[] unknownLengths2 = unknownLenght[currentPartialsIndex[nodeIndex3]][nodeIndex3];
+				
 
+		// unknownLenght[node][m] is the length below that node that is unknown, not
+		// counting the node's own branch. built from the children rather than added into
+		// them, so running the traversal again on an unchanged tree gives the same answer
 		for (int m = 0; m < nrOfPatterns; m++) {
+			double below = unknownLengths1[m] + unknownLengths2[m];
+
+			if (child1[m]) {
+				below += length1;
+			}
+			if (child2[m]) {
+				below += length2;
+			}
+
+			parentLengths[m] = below;
 			parent[m] = child1[m] && child2[m];
 		}
 	}
@@ -73,47 +99,26 @@ public class GammaConstantLikelihoodCore {
 	}
 
 	/**
-	 * nodeLengths is length * branch rate per node, 0 for the root. totalLength is their
-	 * sum, so a pattern's effective length is that minus the part it spends unknown.
+	 * totalLength is the length * branch rate summed over the tree, so a pattern's
+	 * effective length is that minus the part it spends unknown, which the traversal has
+	 * already accumulated at the root.
 	 */
-	public double calculateConstantLogP(double[] nodeLengths, double totalLength, double[] exitRate,
+	public double calculateConstantLogP(int rootIndex, double totalLength, double[] exitRate,
 			double[] categRates, double[] categProportions) {
 		int numCat = categRates.length;
-
-		double[] unknownLength = new double[nrOfPatterns];
-		for (int node = 0; node < nrOfNodes; node++) {
-			double length = nodeLengths[node];
-			if (length == 0.0) {
-				continue;
-			}
-			boolean[] unknown = isUnknown[currentPartialsIndex[node]][node];
-			for (int m = 0; m < nrOfPatterns; m++) {
-				if (unknown[m]) {
-					unknownLength[m] += length;
-				}
-			}
-		}
+		double[] unknownLength = unknownLenght[currentPartialsIndex[rootIndex]][rootIndex];
 
 		double logP = 0.0;
-		double[] terms = new double[numCat];
 
 		for (int m = 0; m < nrOfPatterns; m++) {
 			double rate = exitRate[stateOfPattern[m]] * (totalLength - unknownLength[m]);
 
-			double max = Double.NEGATIVE_INFINITY;
-			for (int c = 0; c < numCat; c++) {
-				terms[c] = Math.log(categProportions[c]) - rate * categRates[c];
-				if (terms[c] > max) {
-					max = terms[c];
-				}
-			}
-
 			double sum = 0.0;
 			for (int c = 0; c < numCat; c++) {
-				sum += Math.exp(terms[c] - max);
+				sum += categProportions[c] * Math.exp(-rate * categRates[c]);
 			}
 
-			logP += (max + Math.log(sum)) * countOfPattern[m];
+			logP += Math.log(sum) * countOfPattern[m];
 		}
 
 		return logP;
