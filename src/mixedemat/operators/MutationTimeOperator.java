@@ -33,9 +33,6 @@ public class MutationTimeOperator extends Operator {
 	public double proposal() {
 		if (debug) {
 			attempts++;
-			if (attempts % 100 == 0) {
-				System.err.println("mutationTime=" + accepts + "/" + attempts);
-			}
 		}
 		
 		mutationStoreInput.get().clearTouchedSites();

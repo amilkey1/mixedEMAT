@@ -106,11 +106,12 @@
               mutationStore="@mutationStore"
               weight="0.0"/>
               
-		<operator id="MutationBranchOperator" 
-              spec="mixedemat.operators.MutationBranchOperator" 
+		<operator id="MutationBranchOperator"
+              spec="mixedemat.operators.MutationBranchOperator"
               tree="@tree"
               mutationStore="@mutationStore"
               alignment="@uninformativeSites"
+              likelihood="@uninformativeLikelihood"
               weight="1.0"/>
               
        <!-- Standard Tree Operators -->

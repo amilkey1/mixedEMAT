@@ -70,13 +70,15 @@
               spec="mixedemat.operators.MutationBranchOperator"
               tree="@tree"
               mutationStore="@mutationStore"
+              likelihood="@uninformativeLikelihood"
               weight="1.0"/>
-              
+
 		<operator id="MutationClassOperator"
       		spec="mixedemat.operators.MutationClassOperator"
       		tree="@tree"
       		mutationStore="@mutationStore"
       		alignment="@alignment"
+      		likelihood="@uninformativeLikelihood"
       		weight="1.0"/>
 
         <logger id="screenlog" logEvery="1000">

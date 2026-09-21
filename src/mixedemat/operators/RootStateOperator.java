@@ -13,6 +13,7 @@ import beast.base.evolution.tree.Tree;
 import beast.base.evolution.tree.TreeInterface;
 import beast.base.evolution.tree.Node;
 import mixedemat.mutations.MutationStore;
+import mixedemat.likelihood.EmatLikelihood;
 
 // proposes a new ancestral root state for a site
 // to keep sampled tips consistent with mutation history,
@@ -27,6 +28,8 @@ public class RootStateOperator extends Operator {
 
     public final Input<MutationStore> mutationStoreInput = new Input<>(
             "mutationStore", "store containing the mutation events", Validate.REQUIRED);
+    
+	public final Input<EmatLikelihood> likelihoodInput = new Input<>("likelihood", "emat likelihood for unknown branch tracking", Validate.REQUIRED);
     
 	private boolean lastMoveWasUp;
 	private boolean debug = false;
@@ -58,11 +61,6 @@ public class RootStateOperator extends Operator {
 		if (debug) {
 			lastMoveWasUp = up;
 			if (up) upAttempts++; else downAttempts++;
-
-			if ((upAttempts + downAttempts) % 100 == 0) {
-				System.err.println("rootFlipUp=" + upAccepts + "/" + upAttempts
-						+ " rootFlipDown=" + downAccepts + "/" + downAttempts);
-			}
 		}
 
 		return up ? proposeUp(pUp) : proposeDown(pUp);
@@ -119,6 +117,11 @@ public class RootStateOperator extends Operator {
 		double tLeft = Randomizer.nextDouble() * gapEndLeft;
 		double tRight = Randomizer.nextDouble() * gapEndRight;
 
+		// check if proposal is on an unknown branch
+		if (likelihoodInput.get().isUnknownBranch(leftId, site) || (likelihoodInput.get().isUnknownBranch(rightId, site))) {
+			return Double.NEGATIVE_INFINITY;
+		}
+		
 		mutationStore.setRootState(site, newRoot);
 		mutationStore.addMutationToNode(leftId, site, newRoot, oldRoot, tLeft);
 		mutationStore.addMutationToNode(rightId, site, newRoot, oldRoot, tRight);
@@ -129,7 +132,6 @@ public class RootStateOperator extends Operator {
 		MutationMoveController.tagIfFormsRoundTrip(mutationStore, leftId, site, newRoot, oldRoot, tLeft, leftNewIndex);
 		MutationMoveController.tagIfFormsRoundTrip(mutationStore, rightId, site, newRoot, oldRoot, tRight, rightNewIndex);
 
-
 		// tag both new mutations so the down-move can find this pair by id later,
 		// regardless of whether these branches are still the root's children by then
 		long flipId = mutationStore.newRootFlipId();
@@ -137,8 +139,7 @@ public class RootStateOperator extends Operator {
 		mutationStore.tagRootFlipCompensation(rightId, mutationStore.getMutationCount(rightId) - 1, flipId);
 
 		int nEligibleDownAfter = MutationMoveController.findRootFlipDownEligibleSites(mutationStore, tree).size();
-		if (debug) System.err.println("DIAG nEligibleDownAfter=" + nEligibleDownAfter);
-		
+
 		// Qup = 
 		// prob choosing to move up (pUp)
 		// prob choosing that site (1 / n Eligible)
@@ -150,11 +151,6 @@ public class RootStateOperator extends Operator {
 		// prob choosing to move down (1 - pUp)
 		// prob choosing that site (1 / n eligible)
 		// everything else is known once the site is chosen because there is only ever 1 possible root flip down
-		
-
-//		double logQUp = Math.log(pUp) - Math.log(nEligible) - Math.log(stateCount - 1)
-//				- Math.log(gapEndLeft * leftChild.getLength()) - Math.log(gapEndRight * rightChild.getLength());
-//		double logQDown = Math.log(1 - pUp) - Math.log(nEligibleDownAfter);
 		
 		double logQUp = Math.log(pUp) - Math.log(nEligible) - Math.log(stateCount - 1)
 				- Math.log(gapEndLeft) - Math.log(gapEndRight);
@@ -187,14 +183,6 @@ public class RootStateOperator extends Operator {
         mutationStore.markTouchedSite(site);
 
         byte restoredRoot = mutationStore.getToState(nodeIdA, indexA); // shared toState of both compensating mutations
-
-        if (debug) {
-            long flipA = mutationStore.getRootFlipId(nodeIdA, indexA);
-            long flipB = mutationStore.getRootFlipId(nodeIdB, indexB);
-            boolean genuine = flipA != -1 && flipA == flipB;
-            System.err.println("DIAG proposeDown nEligible=" + nEligible + " genuineTagMatch=" + genuine
-                    + " flipA=" + flipA + " flipB=" + flipB);
-        }
 
         // gap bounds as they'll be AFTER removal - needed for the reverse move's Hastings term
         double gapAAfter = MutationMoveController.gapBeforeEarliestMutation(

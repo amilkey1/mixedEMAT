@@ -12,7 +12,7 @@ import beast.base.util.Randomizer;
 import beast.base.evolution.tree.Tree;
 import beast.base.evolution.tree.TreeInterface;
 import beast.base.evolution.tree.Node;
-import beast.base.evolution.alignment.Alignment;
+import mixedemat.likelihood.EmatLikelihood;
 import mixedemat.mutations.MutationStore;
 
 // proposes moves that cross mutation-count classes
@@ -31,7 +31,9 @@ public class MutationClassOperator extends Operator {
 	
 	public final Input<MutationStore> mutationStoreInput = new Input<>(
 			"mutationStore", "store contianing the mutation events", Validate.REQUIRED);
-
+	
+	public final Input<EmatLikelihood> likelihoodInput = new Input<>("likelihood", "emat likelihood for unknown branch tracking", Validate.REQUIRED);
+	
 	private boolean lastMoveWasUp;
 	private boolean debug = false;
 	private int upAttempts = 0, upAccepts = 0, downAttempts = 0, downAccepts = 0;
@@ -53,11 +55,6 @@ public class MutationClassOperator extends Operator {
 		if (debug) {
 			lastMoveWasUp = up;
 			if (up) upAttempts++; else downAttempts++;
-
-			if ((upAttempts + downAttempts) % 100 == 0) {
-				System.err.println("classUp=" + upAccepts + "/" + upAttempts
-						+ " classDown=" + downAccepts + "/" + downAttempts);
-			}
 		}
 
 		return up ? proposeClassUp(pUp) : proposeClassDown(pUp);
@@ -113,6 +110,10 @@ public class MutationClassOperator extends Operator {
 		int draw = Randomizer.nextInt(stateCount - 1);
 		byte intermediateState = (byte) (draw < baseState ? draw : draw + 1);
 		
+		// check if proposal is on an unknown branch
+		if (likelihoodInput.get().isUnknownBranch(nodeId, site)) {
+			return Double.NEGATIVE_INFINITY;
+		}
 		mutationStore.addMutationPair(nodeId, site, baseState, intermediateState, t1, t2);
 		
 		// site's total changes now
@@ -121,13 +122,8 @@ public class MutationClassOperator extends Operator {
 		// reverse move (down) must choose this particular pair from the pool of pairs - account for in the hastings ratio
 		List<int[]> addedPairsAfter = mutationStore.getAddedMutationPairs();
 		addedPairsAfter.addAll(MutationMoveController.findAlternateRemovablePairs(mutationStore, tree));
-//		int[] pairCountsAfter = mutationStore.getPairCountsPerSite();
-
-//		List<int[]> boundaryPairsAfter = MutationMoveController.filterPairsBySiteCountRange(addedPairsAfter, mutationStore, pairCountsAfter, 1, 1);
 		
 		int[] mutationCountsAfter = mutationStore.getMutationCountsPerSiteReadOnly();
-//		List<int[]> addedPairsAfter = mutationStore.getAddedMutationPairs();
-//		addedPairsAfter.addAll(MutationMoveController.findAlternateRemovablePairs(mutationStore, tree));
 		List<int[]> boundaryPairsAfter = MutationMoveController.filterPairsBySiteCountRange(addedPairsAfter, mutationStore, mutationCountsAfter, 2, 3);
 
 		double treeLengthWithBoundaryAfter = MutationMoveController.totalTreeLengthForPairs(boundaryPairsAfter, tree);
@@ -136,14 +132,7 @@ public class MutationClassOperator extends Operator {
 		for (int[] p : boundaryPairsAfter) {
 			if (p[0] == nodeId && mutationStore.getSiteIndex(p[0],  p[1]) == site) nLocalBoundaryAfter++;
 		}
-		// nLocalBoundaryAfter will usually be 1 since a low class site (0 or 1) can't have a pair already
-		// unless the new mutation creates a chain of pairs
 
-//		double logQUp = Math.log(pUp) - Math.log(totalTreeLength) - Math.log(nLow)
-//				+ Math.log(2.0) - Math.log(gapLength * branchLength) - Math.log(gapLength * branchLength) - Math.log(stateCount - 1);
-//		double logQDown = Math.log(1 - pUp) - Math.log(treeLengthWithBoundaryAfter) - Math.log(nLocalBoundaryAfter)
-//				+ Math.log(branchLength);
-		
 		double logQUp = Math.log(pUp) - Math.log(totalTreeLength) - Math.log(nLow)
 				+ Math.log(2.0) - Math.log(gapLength) - Math.log(gapLength) - Math.log(stateCount - 1);
 		double logQDown = Math.log(1 - pUp) - Math.log(treeLengthWithBoundaryAfter) - Math.log(nLocalBoundaryAfter)
@@ -157,14 +146,11 @@ public class MutationClassOperator extends Operator {
 		int stateCount = 4;
 		TreeInterface tree = treeInput.get();
 		MutationStore mutationStore = mutationStoreInput.get();
-		
-		int[] pairCounts = mutationStore.getPairCountsPerSite();
-		
+				
 		int[] mutationCounts = mutationStore.getMutationCountsPerSiteReadOnly();
 		
 		List<int[]> addedPairs = mutationStore.getAddedMutationPairs();
 		addedPairs.addAll(MutationMoveController.findAlternateRemovablePairs(mutationStore, tree));
-//		List<int[]> boundaryPairs = MutationMoveController.filterPairsBySiteCountRange(addedPairs, mutationStore, pairCounts, 1, 1);
 		List<int[]> boundaryPairs = MutationMoveController.filterPairsBySiteCountRange(addedPairs, mutationStore, mutationCounts, 2, 3);
 		
 		if (boundaryPairs.isEmpty()) {

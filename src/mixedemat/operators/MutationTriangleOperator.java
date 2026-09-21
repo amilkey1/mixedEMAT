@@ -11,6 +11,7 @@ import beast.base.util.Randomizer;
 import mixedemat.mutations.MutationStore;
 import beast.base.evolution.tree.TreeInterface;
 import beast.base.evolution.tree.Node;
+import mixedemat.likelihood.EmatLikelihood;
 
 // this class will hold an operator that moves between class 1 mutation and 2+ mutations
 // triangle operator
@@ -27,6 +28,7 @@ public class MutationTriangleOperator extends Operator {
 
 	 public final Input<Tree> treeInput = new Input<>("tree", "Tree containing mutations for operator", Validate.REQUIRED);
      public final Input<MutationStore> mutationStoreInput = new Input<>("mutationStore", "store containing mutation events", Validate.REQUIRED);
+     public final Input<EmatLikelihood> likelihoodInput = new Input<>("likelihood", "emat likelihood for unknown branch tracking", Validate.REQUIRED);
 
 	private boolean lastMoveWasUp;
 	private boolean debug = false;
@@ -34,21 +36,6 @@ public class MutationTriangleOperator extends Operator {
 
 	public void setDebug(boolean debug) {
 		this.debug = debug;
-	}
-
-	private static String dumpNode(MutationStore mutationStore, int nodeId) {
-		StringBuilder sb = new StringBuilder();
-		int count = mutationStore.getMutationCount(nodeId);
-		sb.append("node").append(nodeId).append("=[");
-		for (int i = 0; i < count; i++) {
-			if (i > 0) sb.append(",");
-			sb.append(mutationStore.getSiteIndex(nodeId, i)).append(":")
-					.append(mutationStore.getFromState(nodeId, i)).append("->")
-					.append(mutationStore.getToState(nodeId, i)).append("@")
-					.append(mutationStore.getMutationTimes(nodeId, i));
-		}
-		sb.append("]");
-		return sb.toString();
 	}
 
 	@Override
@@ -67,11 +54,6 @@ public class MutationTriangleOperator extends Operator {
 		if (debug) {
 			lastMoveWasUp = up;
 			if (up) upAttempts++; else downAttempts++;
-
-			if ((upAttempts + downAttempts) % 100 == 0) {
-				System.err.println("triangleUp=" + upAccepts + "/" + upAttempts
-						+ " triangleDown=" + downAccepts + "/" + downAttempts);
-			}
 		}
 
 		return up ? pushMutationUp(pUp) : pushMutationDown(pUp);
@@ -118,6 +100,19 @@ public class MutationTriangleOperator extends Operator {
 	        int site = mutationStore.getSiteIndex(branchOneNodeId, branchOneFirst);
 	        byte fromState = mutationStore.getFromState(branchOneNodeId, branchOneFirst);
 	        byte toState = mutationStore.getToState(branchOneNodeId, branchOneFirst);
+	        
+			// check if this merge's exact reverse (pushMutationUp splitting the merged mutation
+			// back onto branchOne/branchTwo) would itself be achievable -- pushMutationUp always
+			// rejects if EITHER child is unknown for the site (it must place a new mutation on
+			// both), so checking only parentNodeId here (isUnknown(parent) = isUnknown(child1) &&
+			// isUnknown(child2)) missed the case where exactly one child is unknown and the other
+			// is known: parent would read as "known" (guard passes), letting this merge succeed
+			// with no way back, an irreversible one-way transition. Match pushMutationUp's own
+			// condition exactly instead.
+			if (likelihoodInput.get().isUnknownBranch(branchOneNodeId, site)
+					|| likelihoodInput.get().isUnknownBranch(branchTwoNodeId, site)) {
+				return Double.NEGATIVE_INFINITY;
+			}
 
 	        // this candidate may have been found purely via a shared crossPairId (see
 	        // findEligibleDownMoveCandidates), which stays valid even after the two sides' states
@@ -208,17 +203,6 @@ public class MutationTriangleOperator extends Operator {
 
 
 	        double logHastingsRatio = qReverse - qForward;
-	        if (debug && (!branchOne.isLeaf() || !branchTwo.isLeaf())) {
-	            System.err.println("STATE-DUMP after DOWN: " + dumpNode(mutationStore, 2) + " " + dumpNode(mutationStore, 4)
-	                    + " " + dumpNode(mutationStore, 5) + " root=" + mutationStore.getRootState(site));
-	            System.err.println("DIAG DOWN nonleaf branchOne=" + branchOneNodeId + "(leaf=" + branchOne.isLeaf() + ")"
-	                    + " branchTwo=" + branchTwoNodeId + "(leaf=" + branchTwo.isLeaf() + ")"
-	                    + " parent=" + parentNodeId + "(leaf=" + parent.isLeaf() + ")"
-	                    + " site=" + site + " from=" + fromState + " to=" + toState
-	                    + " eligiblePairs=" + eligiblePairs.size() + " eligibleUpMoves=" + eligibleUpMoves
-	                    + " gapLength=" + gapLength + " gapLength_one=" + gapLength_one + " gapLength_two=" + gapLength_two
-	                    + " logHastingsRatio=" + logHastingsRatio);
-	        }
 	        return logHastingsRatio;
 		}
 
@@ -251,6 +235,11 @@ public class MutationTriangleOperator extends Operator {
 
 		int lastIndex = getLastMutationIndex(mutationStore, parentNodeId);
 		int site = mutationStore.getSiteIndex(parentNodeId, lastIndex);
+		
+		// check if proposal is on an unknown branch
+		if (likelihoodInput.get().isUnknownBranch(childOneNodeId, site) || likelihoodInput.get().isUnknownBranch(childTwoNodeId, site)) {
+			return Double.NEGATIVE_INFINITY;
+		}
 
 		mutationStore.markTouchedSite(site);
 
@@ -354,18 +343,6 @@ public class MutationTriangleOperator extends Operator {
 
 
 		double logHastingsRatio = qReverse - qForward;
-		if (debug && (!childOne.isLeaf() || !childTwo.isLeaf())) {
-			StringBuilder full = new StringBuilder("FULL-STATE after UP: root=" + mutationStore.getRootState(site));
-			for (int nid = 0; nid <= 5; nid++) full.append(" ").append(dumpNode(mutationStore, nid));
-			System.err.println(full.toString());
-			System.err.println("DIAG UP nonleaf parent=" + parentNodeId + "(leaf=" + parent.isLeaf() + ")"
-					+ " childOne=" + childOneNodeId + "(leaf=" + childOne.isLeaf() + ")"
-					+ " childTwo=" + childTwoNodeId + "(leaf=" + childTwo.isLeaf() + ")"
-					+ " site=" + site + " from=" + fromState + " to=" + toState
-					+ " eligibleCandidates=" + eligibleCandidates.size() + " eligiblePairsAfter=" + eligiblePairsAfter
-					+ " gapLength=" + gapLength + " gapLength_one=" + gapLength_one + " gapLength_two=" + gapLength_two
-					+ " logHastingsRatio=" + logHastingsRatio);
-		}
 		return logHastingsRatio;
 	}
 

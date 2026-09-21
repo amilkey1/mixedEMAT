@@ -137,15 +137,15 @@ public class MutationOperatorsExploreFixedTreePosteriorTest {
         mutationStore.setRootState(site, G);
 
         MutationClassOperator classOp = new MutationClassOperator();
-        classOp.initByName("tree", tree, "mutationStore", mutationStore, "weight", 1.0);
+        classOp.initByName("tree", tree, "mutationStore", mutationStore, "likelihood", likelihood, "weight", 1.0);
         MutationBranchOperator branchOp = new MutationBranchOperator();
-        branchOp.initByName("tree", tree, "mutationStore", mutationStore, "weight", 1.0);
+        branchOp.initByName("tree", tree, "mutationStore", mutationStore, "likelihood", likelihood, "weight", 1.0);
         MutationDetourOperator detourOp = new MutationDetourOperator();
         detourOp.initByName("tree", tree, "mutationStore", mutationStore, "weight", 1.0);
         MutationTriangleOperator triangleOp = new MutationTriangleOperator();
-        triangleOp.initByName("tree", tree, "mutationStore", mutationStore, "weight", 1.0);
+        triangleOp.initByName("tree", tree, "mutationStore", mutationStore, "likelihood", likelihood, "weight", 1.0);
         RootStateOperator rootStateOp = new RootStateOperator();
-        rootStateOp.initByName("tree", tree, "mutationStore", mutationStore, "weight", 1.0);
+        rootStateOp.initByName("tree", tree, "mutationStore", mutationStore, "likelihood", likelihood, "weight", 1.0);
         MutationTimeOperator timeOp = new MutationTimeOperator();
         timeOp.initByName("tree", tree, "mutationStore", mutationStore, "weight", 1.0);
 

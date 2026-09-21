@@ -152,15 +152,15 @@ public class MutationOperatorsExpectedMutationCountTest {
                 "substitutionModel", hky, "constantSites", false);
 
         MutationClassOperator classOp = new MutationClassOperator();
-        classOp.initByName("tree", tree, "mutationStore", mcmcStore, "weight", 1.0);
+        classOp.initByName("tree", tree, "mutationStore", mcmcStore, "likelihood", mcmcLikelihood, "weight", 1.0);
         MutationBranchOperator branchOp = new MutationBranchOperator();
-        branchOp.initByName("tree", tree, "mutationStore", mcmcStore, "weight", 1.0);
+        branchOp.initByName("tree", tree, "mutationStore", mcmcStore, "likelihood", mcmcLikelihood, "weight", 1.0);
         MutationDetourOperator detourOp = new MutationDetourOperator();
         detourOp.initByName("tree", tree, "mutationStore", mcmcStore, "weight", 1.0);
         MutationTriangleOperator triangleOp = new MutationTriangleOperator();
-        triangleOp.initByName("tree", tree, "mutationStore", mcmcStore, "weight", 1.0);
+        triangleOp.initByName("tree", tree, "mutationStore", mcmcStore, "likelihood", mcmcLikelihood, "weight", 1.0);
         RootStateOperator rootStateOp = new RootStateOperator();
-        rootStateOp.initByName("tree", tree, "mutationStore", mcmcStore, "weight", 1.0);
+        rootStateOp.initByName("tree", tree, "mutationStore", mcmcStore, "likelihood", mcmcLikelihood, "weight", 1.0);
         MutationTimeOperator timeOp = new MutationTimeOperator();
         timeOp.initByName("tree", tree, "mutationStore", mcmcStore, "weight", 1.0);
 

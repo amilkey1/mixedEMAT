@@ -7,9 +7,15 @@ import org.junit.Test;
 
 import beast.base.evolution.alignment.Alignment;
 import beast.base.evolution.alignment.Sequence;
+import beast.base.evolution.branchratemodel.StrictClockModel;
+import beast.base.evolution.sitemodel.SiteModel;
+import beast.base.evolution.substitutionmodel.Frequencies;
+import beast.base.evolution.substitutionmodel.HKY;
 import beast.base.evolution.tree.Node;
 import beast.base.evolution.tree.TreeParser;
+import beast.base.inference.parameter.RealParameter;
 import beast.base.util.Randomizer;
+import mixedemat.likelihood.EmatLikelihood;
 import mixedemat.mutations.MutationStore;
 
 /**
@@ -47,6 +53,31 @@ public class RootUniformOperatorTest {
         return tree;
     }
 
+    // minimal EmatLikelihood, only needed so operators have something to wire their new
+    // required "likelihood" input to (used for the unknown-branch guard) -- not otherwise
+    // exercised by these deterministic, structural tests
+    private EmatLikelihood ematLikelihood(Alignment data, TreeParser tree, MutationStore store) {
+        HKY hky = new HKY();
+        hky.initByName("kappa", new RealParameter("2.0"),
+                "frequencies", frequencies());
+        SiteModel siteModel = new SiteModel();
+        siteModel.initByName("substModel", hky);
+        StrictClockModel clock = new StrictClockModel();
+        clock.initByName("clock.rate", new RealParameter("1.0"));
+        EmatLikelihood likelihood = new EmatLikelihood();
+        likelihood.initByName(
+                "data", data, "tree", tree, "siteModel", siteModel,
+                "branchRateModel", clock, "mutationStore", store,
+                "substitutionModel", hky, "constantSites", false);
+        return likelihood;
+    }
+
+    private Frequencies frequencies() {
+        Frequencies freqs = new Frequencies();
+        freqs.initByName("frequencies", new RealParameter("0.25 0.25 0.25 0.25"));
+        return freqs;
+    }
+
     @Test
     public void singleFlipPreservesTipStatesAndMutationCount() {
         Alignment data = twoTaxonAlignment();
@@ -69,8 +100,9 @@ public class RootUniformOperatorTest {
         assertEquals("sanity check on test setup", A, tipRightBefore);
         assertEquals("sanity check on test setup", 1, mutationCountBefore);
 
+        EmatLikelihood likelihood = ematLikelihood(data, tree, store);
         RootUniformOperator op = new RootUniformOperator();
-        op.initByName("tree", tree, "mutationStore", store, "weight", 1.0);
+        op.initByName("tree", tree, "mutationStore", store, "likelihood", likelihood, "weight", 1.0);
 
         Randomizer.setSeed(7);
         double logHastings = op.proposal();
@@ -108,8 +140,9 @@ public class RootUniformOperatorTest {
 
         store.addMutationToNode(leftId, 0, A, C, 0.4);
 
+        EmatLikelihood likelihood = ematLikelihood(data, tree, store);
         RootUniformOperator op = new RootUniformOperator();
-        op.initByName("tree", tree, "mutationStore", store, "weight", 1.0);
+        op.initByName("tree", tree, "mutationStore", store, "likelihood", likelihood, "weight", 1.0);
 
         Randomizer.setSeed(11);
         double firstMove = op.proposal();
@@ -136,8 +169,9 @@ public class RootUniformOperatorTest {
         store.initByName("tree", tree, "data", data);
         // fully constant alignment, no mutations added -- nothing is eligible
 
+        EmatLikelihood likelihood = ematLikelihood(data, tree, store);
         RootUniformOperator op = new RootUniformOperator();
-        op.initByName("tree", tree, "mutationStore", store, "weight", 1.0);
+        op.initByName("tree", tree, "mutationStore", store, "likelihood", likelihood, "weight", 1.0);
 
         double logHastings = op.proposal();
         assertEquals(Double.NEGATIVE_INFINITY, logHastings, 0.0);

@@ -12,6 +12,7 @@ import beast.base.util.Randomizer;
 import beast.base.evolution.tree.Tree;
 import beast.base.evolution.tree.TreeInterface;
 import beast.base.evolution.tree.Node;
+import mixedemat.likelihood.EmatLikelihood;
 import mixedemat.mutations.*;
 
 
@@ -26,6 +27,8 @@ public class MutationBranchOperator extends Operator {
 	
 	public final Input<MutationStore> mutationStoreInput = new Input<> (
 			"mutationStore", "store containing mutation events", Validate.REQUIRED);
+	
+	public final Input<EmatLikelihood> likelihoodInput = new Input<>("likelihood", "emat likelihood for unknown branch tracking", Validate.REQUIRED);
 	
     private boolean lastMoveWasAdd;
     private boolean debug = false;
@@ -58,32 +61,10 @@ public class MutationBranchOperator extends Operator {
 			} else {
 				deleteAttempts++;
 			}
-			
-			if ((addAttempts + deleteAttempts) % 100 == 0) {
-			    System.err.println("add=" + addAccepts + "/" + addAttempts
-			            + " delete=" + deleteAccepts + "/" + deleteAttempts);
-			}
 		}
-		
+
 		List<int[]> mutationPairs = mutationStore.getAddedMutationPairs();
 		mutationPairs.addAll(MutationMoveController.findAlternateRemovablePairs(mutationStore, tree));
-		
-		if (debug) {
-			int totalPairs = mutationPairs.size();
-			int nodeCount = tree.getNodeCount();
-			int totalMutations = 0;
-			
-			for (int i = 0; i < nodeCount; i++) {
-				Node node = tree.getNode(i);
-				if (!node.isRoot()) {
-					totalMutations += mutationStore.getMutationCount(i);
-				}
-			}
-			
-			if (Randomizer.nextDouble() < 0.1) { // sample ~10% of proposals to keep output manageable
-				System.err.println("STATE totalMutations=" + totalMutations + " totalPairs=" + totalPairs);
-			}
-		}
 		
 		return add ? proposeAddMutation(totalTreeLength, pAdd) : proposeRemoveMutation(totalTreeLength, pAdd, mutationPairs);
 	}
@@ -107,12 +88,9 @@ public class MutationBranchOperator extends Operator {
 		// based on pair count not raw mutation count because remove mutations can only remove pairs
 		// if there's a singleton mutation, it's not removable so the site shouldn't be eligible
 		
-//		int[] pairCounts = mutationStore.getPairCountsPerSite();
 		int[] mutationCounts = mutationStore.getMutationCountsPerSiteReadOnly();
 		List<Integer> highSites = MutationMoveController.sitesInCountRange(mutationCounts, 2, Integer.MAX_VALUE);
-		
-//		List<Integer> highSites = MutationMoveController.sitesInCountRange(pairCounts, 1, Integer.MAX_VALUE);
-		
+				
 		if (highSites.isEmpty()) {
 			return Double.NEGATIVE_INFINITY; // no sites are in class 2+, so no pair can be added under this operator
 		}
@@ -126,6 +104,11 @@ public class MutationBranchOperator extends Operator {
 		Node selectedNode = MutationMoveController.sampleBranchByLength(tree, totalTreeLength);
 		int nodeId = selectedNode.getNr();
 		double branchLength = selectedNode.getLength();
+		
+		// check if proposal is on an unknown branch
+		if (likelihoodInput.get().isUnknownBranch(nodeId, site)) {
+			return Double.NEGATIVE_INFINITY;
+		}
 		
 		// pick a mutation time
 		double distanceBetweenMutations = Randomizer.nextDouble();
@@ -155,13 +138,6 @@ public class MutationBranchOperator extends Operator {
 		mutationStore.addMutationPair(nodeId, site, baseState, intermediateState, t1, t2);
 
 		// log Hastings ratio log(q(reverse aka delete proposal)) - log(q(forward aka add proposal))
-//		int[] pairCountsAfter = mutationStore.getPairCountsPerSite();
-
-//		List<int[]> addedPairsAfter = mutationStore.getAddedMutationPairs();
-//		List<int[]> eligiblePairsAfter = MutationMoveController.filterPairsBySiteCountRange(addedPairsAfter, mutationStore,
-//				pairCountsAfter, 2, Integer.MAX_VALUE);
-		
-		int[] pairCountsAfter = mutationStore.getPairCountsPerSite();
 		
 		List<int[]> addedPairsAfter = mutationStore.getAddedMutationPairs();
 		addedPairsAfter.addAll(MutationMoveController.findAlternateRemovablePairs(mutationStore, tree));
@@ -193,11 +169,6 @@ public class MutationBranchOperator extends Operator {
 		// prob choosing to delete instead of add
 		// choose a branch to delete (weighted by total tree length) = branch len / tree len
 		// choose that pair (1 / n eligible pairs)
-
-//		double logQAdd = Math.log(pAdd) - Math.log(totalTreeLength) - Math.log(nHigh) // TODO: check through this - what about gap length?
-//				+ Math.log(2.0) - Math.log(gapLength * branchLength) - Math.log(gapLength * branchLength) - Math.log(stateCount - 1);
-//		double logQDelete = Math.log(1 - pAdd) - Math.log(treeLengthWithPairs) - Math.log(totalLocalPairsAfter)
-//				+ Math.log(branchLength);
 		
 		double logQAdd = Math.log(pAdd) - Math.log(totalTreeLength) - Math.log(nHigh) // TODO: check through this - what about gap length?
 				+ Math.log(2.0) - Math.log(gapLength) - Math.log(gapLength) - Math.log(stateCount - 1);

@@ -11,6 +11,7 @@ import beast.base.inference.StateNode;
 import beast.base.util.Randomizer;
 import beast.base.evolution.tree.Tree;                                                                                                                                                   import beast.base.evolution.tree.TreeInterface;
 import mixedemat.mutations.MutationStore;
+import mixedemat.likelihood.EmatLikelihood;
 
 // this class checks if a root child has a mutation
 // if so, it changes the root state and moves the flipped child mutation to the other child
@@ -23,6 +24,8 @@ public class RootUniformOperator extends Operator {
 
 	public final Input<MutationStore> mutationStoreInput = new Input<>(
 			"mutationStore", "store containing the mutation events", Validate.REQUIRED);
+	
+	public final Input<EmatLikelihood> likelihoodInput = new Input<>("likelihood", "emat likelihood for unknown branch tracking", Validate.REQUIRED);
 
 	private boolean lastMoveWasLeftFlip;
 	private boolean debug = false;
@@ -95,13 +98,8 @@ public class RootUniformOperator extends Operator {
 		if (debug) {
 			lastMoveWasLeftFlip = (candidateId == leftId);
 			if (lastMoveWasLeftFlip) leftFlipAttempts++; else rightFlipAttempts++;
-
-			if ((leftFlipAttempts + rightFlipAttempts) % 100 == 0) {
-				System.err.println("leftFlip=" + leftFlipAccepts + "/" + leftFlipAttempts
-						+ " rightFlip=" + rightFlipAccepts + "/" + rightFlipAttempts);
-			}
 		}
-		
+
 		// before making the move, record how many mutations are eligible on each sie
 		boolean chosenSiteLeftEligibleBefore = MutationMoveController.isEligibleForUniformRoot(mutationStore, leftId, rightId, site);
 		boolean chosenSiteRightEligibleBefore = MutationMoveController.isEligibleForUniformRoot(mutationStore, rightId, leftId, site);
@@ -128,6 +126,10 @@ public class RootUniformOperator extends Operator {
 		
 		double gapEndBackward = MutationMoveController.gapBeforeEarliestMutation(mutationStore, candidateId, site, -1);
 		
+		// check if proposal is on an unknown branch
+		if (likelihoodInput.get().isUnknownBranch(otherId, site)) {
+			return Double.NEGATIVE_INFINITY;
+		}
 		mutationStore.addMutationToNode(otherId, site, endState, startState, t1);
 		
 		int newIndex = mutationStore.getMutationCount(otherId) - 1; // subtract 1 because array starts at 0

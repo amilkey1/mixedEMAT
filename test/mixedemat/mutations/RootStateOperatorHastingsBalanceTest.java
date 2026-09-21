@@ -9,9 +9,15 @@ import org.junit.Test;
 
 import beast.base.evolution.alignment.Alignment;
 import beast.base.evolution.alignment.Sequence;
+import beast.base.evolution.branchratemodel.StrictClockModel;
+import beast.base.evolution.sitemodel.SiteModel;
+import beast.base.evolution.substitutionmodel.Frequencies;
+import beast.base.evolution.substitutionmodel.HKY;
 import beast.base.evolution.tree.Node;
 import beast.base.evolution.tree.TreeParser;
+import beast.base.inference.parameter.RealParameter;
 import beast.base.util.Randomizer;
+import mixedemat.likelihood.EmatLikelihood;
 import mixedemat.operators.RootStateOperator;
 
 /**
@@ -109,8 +115,25 @@ public class RootStateOperatorHastingsBalanceTest {
             // odd sites: left untouched, root state defaults to A -- eligible only for proposeUp
         }
 
+        // minimal EmatLikelihood, only needed so the operator has something to wire its new
+        // required "likelihood" input to (used for the unknown-branch guard); this alignment has
+        // no missing data, so the guard is a no-op and doesn't affect this Hastings-only test
+        Frequencies freqs = new Frequencies();
+        freqs.initByName("frequencies", new RealParameter("0.25 0.25 0.25 0.25"));
+        HKY hky = new HKY();
+        hky.initByName("kappa", new RealParameter("2.0"), "frequencies", freqs);
+        SiteModel siteModel = new SiteModel();
+        siteModel.initByName("substModel", hky);
+        StrictClockModel clock = new StrictClockModel();
+        clock.initByName("clock.rate", new RealParameter("1.0"));
+        EmatLikelihood likelihood = new EmatLikelihood();
+        likelihood.initByName(
+                "data", data, "tree", tree, "siteModel", siteModel,
+                "branchRateModel", clock, "mutationStore", store,
+                "substitutionModel", hky, "constantSites", false);
+
         RootStateOperator rootStateOp = new RootStateOperator();
-        rootStateOp.initByName("tree", tree, "mutationStore", store, "weight", 1.0);
+        rootStateOp.initByName("tree", tree, "mutationStore", store, "likelihood", likelihood, "weight", 1.0);
 
         Randomizer.setSeed(23);
 

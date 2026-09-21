@@ -62,7 +62,7 @@ public class ConstantSiteClassUpAcceptanceDiagnosticTest {
                 "substitutionModel", hky, "constantSites", false);
 
         MutationClassOperator classOp = new MutationClassOperator();
-        classOp.initByName("tree", tree, "mutationStore", store, "weight", 1.0);
+        classOp.initByName("tree", tree, "mutationStore", store, "likelihood", likelihood, "weight", 1.0);
 
         Method proposeClassUp = MutationClassOperator.class.getDeclaredMethod("proposeClassUp", double.class);
         proposeClassUp.setAccessible(true);

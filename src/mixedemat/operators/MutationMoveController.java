@@ -10,6 +10,8 @@ import java.util.Map;
 import java.util.HashMap;
 import java.util.Comparator;
 
+import beast.base.core.Input;
+import beast.base.core.Input.Validate;
 import beast.base.evolution.tree.Node;
 import beast.base.evolution.tree.TreeInterface;
 import beast.base.util.Randomizer;
@@ -19,8 +21,7 @@ import mixedemat.mutations.MutationStore.Mutation;
 // holds functions that handle the mutation branch operator moves
 // helper functions to implement the moves
 
-public class MutationMoveController {
-	
+public class MutationMoveController {	
 	private MutationMoveController() {}
 	
 	static double totalTreeLength(TreeInterface tree) {

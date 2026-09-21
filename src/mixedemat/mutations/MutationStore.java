@@ -221,7 +221,7 @@ public class MutationStore extends StateNode {
 			for (int taxon = 0; taxon < taxonCount; taxon++) {
 				byte state = (byte) alignment.getPattern(patternIndex)[taxon];
 				if (state >= 0&& state < 4) {
-					// TODO: don't use unknown state for now
+					// don't use unknown state
 					stateCounts[state]++;
 				}
 			}
@@ -245,6 +245,7 @@ public class MutationStore extends StateNode {
 				byte observedState = (byte) alignment.getPattern(taxon, patternIndex);
 				
 				// if the state is not unknown and different from the base state
+				// states [0-3] handle unknowns
 				if (observedState >= 0 && observedState < 4 && observedState != baseState) {
 					Node tipNode = taxonNodes[taxon];
 					addMutationToNode(tipNode.getNr(), site, baseState, observedState);

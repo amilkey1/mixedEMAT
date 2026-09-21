@@ -89,6 +89,14 @@ public class ConstantLikelihoodCore {
 				isUnknown[currentPartialsIndex[nodeIndex3]][nodeIndex3]);			
 	}
 
+	// check if node's subtree is unknown for the given index, as of the last store() (i.e. before
+	// the currently-in-progress proposal) -- lets a caller detect a KNOWN-before/UNKNOWN-after
+	// transition caused specifically by the current proposal, as distinct from a pre-existing
+	// violation this proposal had nothing to do with
+	public boolean wasUnknown(int nodeIndex, int unknownPatternIndex) {
+		return isUnknown[storedPartialsIndex[nodeIndex]][nodeIndex][unknownPatternIndex];
+	}
+
 	// check if node's subtree is unknown for the given index
 	public boolean isUnknown(int nodeIndex, int unknownPatternIndex) {
 		return isUnknown[currentPartialsIndex[nodeIndex]][nodeIndex][unknownPatternIndex];

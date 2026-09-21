@@ -23,7 +23,7 @@ public class MutationDetourOperator extends Operator {
 	
 	public final Input<MutationStore> mutationStoreInput = new Input<>(
 			"mutationStore", "store containing the mutation events", Validate.REQUIRED);
-	
+		
 	private boolean lastMoveWasSplit = true;
 	private boolean debug = false;
 	private int splitAttempts = 0, splitAccepts = 0, mergeAttempts = 0, mergeAccepts = 0;
@@ -57,11 +57,6 @@ public class MutationDetourOperator extends Operator {
 		if (debug) {
 			lastMoveWasSplit = split;
 			if (split) splitAttempts++; else mergeAttempts++;
-
-			if ((splitAttempts + mergeAttempts) % 100 == 0) {
-				System.err.println("split=" + splitAccepts + "/" + splitAttempts
-						+ " merge=" + mergeAccepts + "/" + mergeAttempts);
-			}
 		}
 
 		return split ? proposeSplit(pSplit) : proposeMerge(pSplit);
@@ -99,11 +94,6 @@ public class MutationDetourOperator extends Operator {
 			totalCandidatesSeen += splitCandidates.size();
 			totalPairedCandidatesSeen += pairedCount;
 			candidatePoolSamples++;
-			if (candidatePoolSamples % 100 == 0) {
-				System.err.println("candidatePool paired=" + totalPairedCandidatesSeen
-						+ "/" + totalCandidatesSeen
-						+ " (this call: " + pairedCount + "/" + splitCandidates.size() + ")");
-			}
 		}
 
 		int nSplitCandidates = splitCandidates.size();
@@ -120,10 +110,6 @@ public class MutationDetourOperator extends Operator {
 		// mutation.
 		if (debug) {
 			genuineSplitCount++;
-			if ((genuineSplitCount + resampleShortcutCount) % 100 == 0) {
-				System.err.println("genuineSplit=" + genuineSplitCount
-						+ " resampleShortcut=" + resampleShortcutCount);
-			}
 		}
 
 		int site = mutationStore.getSiteIndex(nodeId, index);

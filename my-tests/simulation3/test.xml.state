@@ -1,36 +1,36 @@
-<itsabeastystatewerein version='2.0' sample='500000'>
-<statenode id='tree'>((((4:0.004584159916816677,5:0.00553990235750031)19:0.005769207286365242,(6:0.005133548166589098,7:0.0056972869424517306)20:0.0034713103755766063)21:0.003721470958414179,((2:0.006442932857394843,(0:0.004820108763026555,1:0.003391342375471739)16:0.004641246473973378)17:1.2299108916158548E-4,3:0.004339507024090243)18:0.0056371084108997015)29:0.01937758457224351,(((8:0.024175196076190633,9:0.00606729907442859)22:0.00602939147115502,(10:0.005153957780270311,11:0.0042742473683347534)23:0.0021774997946057417)24:0.0010430086937294712,((12:0.004089483463873767,13:0.004418215394642839)25:0.006021587700849616,(14:0.005780936362270693,15:0.005287560439406799)26:0.003890339405993152)27:0.0096056879977998)28:0.004829008007830489)30:0.0</statenode>
+<itsabeastystatewerein version='2.0' sample='257999'>
+<statenode id='tree'>((((4:0.003994467773276583,5:0.005720319958041514)19:0.005985658629052737,(6:0.005646387832098065,7:0.006641419976103241)20:0.0028283975303975938)21:0.004405594992285709,((2:0.006257056319283272,3:0.004883038054697289)17:3.7628250207257137E-4,(0:0.004872942024075889,1:0.0043245261482986255)16:0.0025597092182581133)18:0.004067097553564294)29:0.02124805367073652,(((8:0.024959950014022975,9:0.005724147856770792)22:0.005565045803052025,(10:0.006379290345066145,11:0.004962187364106557)23:0.0022940281881625724)24:0.0013271345450194885,((12:0.0043893313877108285,13:0.004838448843761337)25:0.0052171151803868145,(14:0.006667375108758606,15:0.004846059065224003)26:0.004030435134297603)27:0.010000382384878773)28:0.0015005471770369871)30:0.0</statenode>
 <statenode id='clockRate'>clockRate[1 1] (0.0,Infinity): 1.0 </statenode>
-<statenode id='rateAC'>rateAC[1 1] (0.0,Infinity): 0.3767034265266761 </statenode>
-<statenode id='rateAG'>rateAG[1 1] (0.0,Infinity): 0.9629143847007112 </statenode>
-<statenode id='rateAT'>rateAT[1 1] (0.0,Infinity): 0.49179071380176076 </statenode>
-<statenode id='rateCG'>rateCG[1 1] (0.0,Infinity): 0.3490223690653769 </statenode>
-<statenode id='rateGT'>rateGT[1 1] (0.0,Infinity): 1.3499863222084438 </statenode>
-<statenode id='freqParameter'>freqParameter[4 1] (0.0,1.0): 0.09742552878655052 0.3974860305058545 0.30254943541500706 0.20253900529258795 </statenode>
+<statenode id='rateAC'>rateAC[1 1] (0.0,Infinity): 0.30676564066277917 </statenode>
+<statenode id='rateAG'>rateAG[1 1] (0.0,Infinity): 0.8331627114699817 </statenode>
+<statenode id='rateAT'>rateAT[1 1] (0.0,Infinity): 0.5082079479026966 </statenode>
+<statenode id='rateCG'>rateCG[1 1] (0.0,Infinity): 0.3428361278142705 </statenode>
+<statenode id='rateGT'>rateGT[1 1] (0.0,Infinity): 1.365843343588522 </statenode>
+<statenode id='freqParameter'>freqParameter[4 1] (0.0,1.0): 0.09853851218076905 0.39577765245119184 0.30019113285734256 0.20549270251069574 </statenode>
 <statenode id='mutationStore'>mutationStore</statenode>
 </itsabeastystatewerein>
 <!--
 {"operators":[
-{"id":"MutationTriangleOperator","p":"NaN","accept":18,"reject":13325,"acceptFC":18,"rejectFC":12762,"rejectIv":10977,"rejectOp":10977},
-{"id":"MutationTimeOperator","p":"NaN","accept":13441,"reject":7,"acceptFC":12913,"rejectFC":7,"rejectIv":0,"rejectOp":0},
-{"id":"MutationBranchOperator","p":"NaN","accept":10,"reject":13526,"acceptFC":10,"rejectFC":12958,"rejectIv":6746,"rejectOp":6746},
-{"id":"MutationClassOperator","p":"NaN","accept":784,"reject":12796,"acceptFC":770,"rejectFC":12268,"rejectIv":6352,"rejectOp":6352},
-{"id":"MutationDetourOperator","p":"NaN","accept":6226,"reject":7309,"acceptFC":5979,"rejectFC":7012,"rejectIv":373,"rejectOp":373},
-{"id":"RootStateOperator","p":"NaN","accept":4095,"reject":9410,"acceptFC":3883,"rejectFC":9039,"rejectIv":4542,"rejectOp":3771},
-{"id":"WilsonBalding","p":"NaN","accept":4,"reject":13422,"acceptFC":3,"rejectFC":12881,"rejectIv":4143,"rejectOp":3326},
+{"id":"MutationTriangleOperator","p":"NaN","accept":12,"reject":6892,"acceptFC":6,"rejectFC":6349,"rejectIv":5531,"rejectOp":5531},
+{"id":"MutationTimeOperator","p":"NaN","accept":6905,"reject":4,"acceptFC":6321,"rejectFC":3,"rejectIv":0,"rejectOp":0},
+{"id":"MutationBranchOperator","p":"NaN","accept":6,"reject":7040,"acceptFC":5,"rejectFC":6469,"rejectIv":3526,"rejectOp":3526},
+{"id":"MutationClassOperator","p":"NaN","accept":394,"reject":6640,"acceptFC":358,"rejectFC":6124,"rejectIv":3352,"rejectOp":3352},
+{"id":"MutationDetourOperator","p":"NaN","accept":3220,"reject":3764,"acceptFC":2929,"rejectFC":3489,"rejectIv":167,"rejectOp":167},
+{"id":"RootStateOperator","p":"NaN","accept":2177,"reject":4701,"acceptFC":1973,"rejectFC":4324,"rejectIv":2248,"rejectOp":1744},
+{"id":"WilsonBalding","p":"NaN","accept":0,"reject":6963,"acceptFC":0,"rejectFC":6398,"rejectIv":2201,"rejectOp":1710},
 {"id":"SubtreeSlide","p":0.01,"accept":0,"reject":0,"acceptFC":0,"rejectFC":0,"rejectIv":0,"rejectOp":0},
-{"id":"Uniform","p":"NaN","accept":18589,"reject":116233,"acceptFC":17811,"rejectFC":111343,"rejectIv":0,"rejectOp":0},
-{"id":"TipDatesRandomWalker","p":0.017315412258075147,"accept":18499,"reject":116799,"acceptFC":17811,"rejectFC":111952,"rejectIv":40140,"rejectOp":0},
-{"id":"TreeScaler","p":0.8204892404356443,"accept":992,"reject":12516,"acceptFC":976,"rejectFC":11996,"rejectIv":809,"rejectOp":809},
-{"id":"TreeRootScaler","p":0.6854187574645847,"accept":1091,"reject":12414,"acceptFC":1060,"rejectFC":11908,"rejectIv":3081,"rejectOp":3081},
-{"id":"Narrow","p":"NaN","accept":1042,"reject":12542,"acceptFC":1003,"rejectFC":12053,"rejectIv":663,"rejectOp":48},
-{"id":"Wide","p":"NaN","accept":40,"reject":13559,"acceptFC":38,"rejectFC":13006,"rejectIv":9957,"rejectOp":9835},
-{"id":"RateACScaler","p":0.5377015695911707,"accept":3831,"reject":9681,"acceptFC":3544,"rejectFC":9413,"rejectIv":0,"rejectOp":0},
-{"id":"RateAGScaler","p":0.6237573678859524,"accept":3643,"reject":9893,"acceptFC":3400,"rejectFC":9592,"rejectIv":0,"rejectOp":0},
-{"id":"RateATScaler","p":0.5392959954207939,"accept":4036,"reject":9463,"acceptFC":3746,"rejectFC":9203,"rejectIv":0,"rejectOp":0},
-{"id":"RateCGScaler","p":0.6600378371963402,"accept":3417,"reject":9970,"acceptFC":3220,"rejectFC":9598,"rejectIv":0,"rejectOp":0},
-{"id":"RateGTScaler","p":0.7278049498725168,"accept":3555,"reject":10173,"acceptFC":3389,"rejectFC":9737,"rejectIv":0,"rejectOp":0},
-{"id":"FrequenciesExchanger","p":0.03578966698663919,"accept":3949,"reject":9701,"acceptFC":3600,"rejectFC":9477,"rejectIv":0,"rejectOp":0},
+{"id":"Uniform","p":"NaN","accept":9518,"reject":60461,"acceptFC":8735,"rejectFC":55450,"rejectIv":0,"rejectOp":0},
+{"id":"TipDatesRandomWalker","p":0.01722275677902833,"accept":9320,"reject":60302,"acceptFC":8636,"rejectFC":55442,"rejectIv":20389,"rejectOp":0},
+{"id":"TreeScaler","p":0.7138358469272257,"accept":299,"reject":6652,"acceptFC":277,"rejectFC":6125,"rejectIv":1191,"rejectOp":1191},
+{"id":"TreeRootScaler","p":0.7228908196297698,"accept":593,"reject":6348,"acceptFC":563,"rejectFC":5817,"rejectIv":1433,"rejectOp":1433},
+{"id":"Narrow","p":"NaN","accept":531,"reject":6412,"acceptFC":494,"rejectFC":5902,"rejectIv":369,"rejectOp":11},
+{"id":"Wide","p":"NaN","accept":17,"reject":7080,"acceptFC":16,"rejectFC":6527,"rejectIv":5185,"rejectOp":5117},
+{"id":"RateACScaler","p":0.5082818312099621,"accept":1883,"reject":5169,"acceptFC":1601,"rejectFC":4891,"rejectIv":0,"rejectOp":0},
+{"id":"RateAGScaler","p":0.6206798374950256,"accept":1918,"reject":5024,"acceptFC":1687,"rejectFC":4691,"rejectIv":0,"rejectOp":0},
+{"id":"RateATScaler","p":0.5353953715249892,"accept":2140,"reject":4797,"acceptFC":1841,"rejectFC":4568,"rejectIv":0,"rejectOp":0},
+{"id":"RateCGScaler","p":0.6872315909824264,"accept":1854,"reject":5013,"acceptFC":1657,"rejectFC":4656,"rejectIv":0,"rejectOp":0},
+{"id":"RateGTScaler","p":0.7040383074077171,"accept":1678,"reject":5317,"acceptFC":1512,"rejectFC":4905,"rejectIv":0,"rejectOp":0},
+{"id":"FrequenciesExchanger","p":0.035199961995677674,"accept":2129,"reject":4827,"acceptFC":1779,"rejectFC":4612,"rejectIv":0,"rejectOp":0},
 {"id":"ClockRateScaler","p":0.75,"accept":0,"reject":0,"acceptFC":0,"rejectFC":0,"rejectIv":0,"rejectOp":0}
 ]}
 -->
