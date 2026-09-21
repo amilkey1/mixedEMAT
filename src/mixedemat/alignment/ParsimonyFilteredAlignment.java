@@ -153,23 +153,34 @@ public class ParsimonyFilteredAlignment extends Alignment {
             }
         }
 
-        // Check parsimony informative rule: >= 2 states each appearing >= 2 times
-        int statesWithCountTwoOrMore = 0; // track parsimony informative sites
         int uniqueStatesObserved = 0; // track constant sites
-        
+        int knownCount = 0; // taxa with an observed state
+        int majorityCount = 0; // copies of the most common observed state
+
         for (int count : stateCounts) {
         	if (count > 0) {
         		uniqueStatesObserved++;
         	}
-            if (count >= 2) {
-                statesWithCountTwoOrMore++;
-            }
+        	knownCount += count;
+        	if (count > majorityCount) {
+        		majorityCount = count;
+        	}
         }
-        
-        boolean isConstant = uniqueStatesObserved <= 1; // if a site has only one state, it's constant
-        boolean isInformative = (statesWithCountTwoOrMore >= 2) || (hasUnknown && !isConstant); // if a site has 2 or more state counts OR > 1 state and unknown(s), it's informative
 
-        
+        boolean isConstant = uniqueStatesObserved <= 1; // if a site has only one state, it's constant
+
+        // taxa that differ from the most common state. MutationStore seeds one mutation
+        // per such taxon, and a variable site only stays on the EMAT side if it ends up
+        // with a single mutation, so anything with two or more of them belongs on the
+        // Felsenstein side. that covers the parsimony informative sites, where two states
+        // each appear at least twice, but also a site like 998 G, 1 A, 1 T, which is
+        // uninformative by the classic rule yet still seeds two mutations
+        int derivedCount = knownCount - majorityCount;
+
+        // a variable site with unknowns goes to Felsenstein as well, since the EMAT side
+        // tracks unknown subtrees only for constant patterns
+        boolean isInformative = !isConstant && (derivedCount > 1 || hasUnknown);
+
         return new BooleanPair(isInformative, isConstant);
     }
 
