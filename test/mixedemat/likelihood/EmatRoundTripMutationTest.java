@@ -45,6 +45,7 @@ public class EmatRoundTripMutationTest {
 
     private static final byte A = 0;
     private static final byte C = 1;
+    private static final byte G = 2;
 
     /** No mutations anywhere: logP = log(0.25) - 8.0. */
     @Test
@@ -69,6 +70,19 @@ public class EmatRoundTripMutationTest {
     public void roundTripResultIsInvariantToSplitPoint() {
         double logP = calculateLogP(mutation("Taxon1", 0.051847, A, C),
                 mutation("Taxon1", 0.477, C, A));
+        assertEquals(expectedLogP(2), logP, DELTA);
+    }
+
+    /**
+     * A net substitution (A->C->G, not a round trip) on Taxon1's branch. Under JC this must match
+     * the same closed form as any other 2-mutation single-branch history, since JC's exit rate is
+     * state-independent -- weaker than the GTR check in EmatGtrMutationTest (which can actually
+     * distinguish per-segment weighting from a flat total), but free extra coverage.
+     */
+    @Test
+    public void netSubstitutionOnTerminalBranch() {
+        double logP = calculateLogP(mutation("Taxon1", 0.051847, A, C),
+                mutation("Taxon1", 0.529, C, G));
         assertEquals(expectedLogP(2), logP, DELTA);
     }
 

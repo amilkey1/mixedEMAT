@@ -590,6 +590,12 @@ public class EmatLikelihood extends TreeLikelihood {
 				if (mutationStore.getMutationCountAtSite(site) != 1) {
 					continue;
 				}
+				
+				if (!node.isLeaf()) {
+					// TODO: fill this in
+					// mutations may be on internal nodes (can happen if root state is not the most common tip state)
+					continue;
+				}
 
 				byte from = mutationStore.getFromState(nodeId, index);
 				byte to = mutationStore.getToState(nodeId, index);
@@ -632,6 +638,12 @@ public class EmatLikelihood extends TreeLikelihood {
 			for (int index = 0; index < count; index++) {
 				int site = mutationStore.getSiteIndex(nodeId, index);
 				if (mutationStore.getMutationCountAtSite(site) != 1) {
+					continue;
+				}
+				
+				if (!node.isLeaf()) {
+					// TODO: fill this in
+					// mutations may be on internal nodes (can happen if root state is not the most common tip state)
 					continue;
 				}
 
@@ -737,9 +749,28 @@ public class EmatLikelihood extends TreeLikelihood {
 			// baseState, so that only the stretch between the two events differs from
 			// what the constant calculation charged
 			if (end != baseState) {
-				return null;
+				// if there are only 2 mutations for the site and they are on the same branch
+				// they will usually be on a tip branch, so this is the only affected branch
+				if (!node.isLeaf()) {
+					// TODO: fill this in
+					// mutations may be on internal nodes (can happen if root state is not the most common tip state)
+					return null;
+				}
+				double length = node.getLength() * branchRateModel.getRateForBranch(node);
+				double between = mutationStore.getMutationTimes(nodeId, second)
+						- mutationStore.getMutationTimes(nodeId, first);
+				double lastIncrement = 1.0 - mutationStore.getMutationTimes(nodeId, second); // last bit at end of branch after 2nd mutation
+				
+				// both events sit on this branch, so the branch rate scaling and the fraction
+				// to time Jacobian each count twice
+				// also must account for the change of state
+				double event = logQ[baseState][mid] + logQ[mid][end] + 2.0 * Math.log(length);
+				double difference = length * (((exitRate[baseState] - exitRate[mid])*between) + ((exitRate[baseState] - exitRate[end])*lastIncrement));
+				
+				return new TwoMutationPieces(-exitRate[baseState] * totalBranchLength, event, difference ,0.0);
 			}
 
+			// this is a round trip pair
 			double length = node.getLength() * branchRateModel.getRateForBranch(node);
 			double between = mutationStore.getMutationTimes(nodeId, second)
 					- mutationStore.getMutationTimes(nodeId, first);
@@ -758,7 +789,31 @@ public class EmatLikelihood extends TreeLikelihood {
 			Node node2 = tree.getNode(mutationNodes[1]);
 
 			if (!node1.getParent().isRoot() || !node2.getParent().isRoot()) {
-				return null;
+				// mutations can be on different branches but this not be a root flip
+				if (!node1.isLeaf() || !node2.isLeaf()) {
+					// TODO: fill in for case of two mutations on different branches being on internal nodes
+					return null;
+				}
+				
+				// two mutations on different tip nodes
+				byte to1 = mutationStore.getToState(node1.getNr(), 0);
+				byte to2 = mutationStore.getToState(node2.getNr(), 0);
+
+				double branchTime1 = node1.getLength() * branchRateModel.getRateForBranch(node1);
+				double branchTime2 = node2.getLength() * branchRateModel.getRateForBranch(node2);
+				
+				double event1 = logQ[baseState][to1] + Math.log(branchTime1);
+				double event2 = logQ[baseState][to2] + Math.log(branchTime2);
+				
+				// index is 0 because we know this is the only mutation on the branch
+				double branchLength1 = (1.0 - mutationStore.getMutationTimes(node1.getNr(), 0)) * branchTime1;
+				double branchLength2 = (1.0 - mutationStore.getMutationTimes(node2.getNr(), 0)) * branchTime2;
+
+				double difference1 = (exitRate[baseState] - exitRate[to1]) * branchLength1;
+				double difference2 = (exitRate[baseState] - exitRate[to2]) * branchLength2;
+				
+				// no freqDiff because the root did not change
+				return new TwoMutationPieces(-exitRate[baseState] * totalBranchLength, event1 + event2, difference1 + difference2, 0.0);
 			}
 
 			int nodeId1 = node1.getNr();
@@ -781,6 +836,8 @@ public class EmatLikelihood extends TreeLikelihood {
 
 			byte chargedState = mutationStore.getToState(nodeId1, index1);
 			if (mutationStore.getToState(nodeId2, index2) != chargedState) {
+				// mutations may be on root's children but end in different states
+				// TODO: fill in
 				return null;
 			}
 
@@ -819,6 +876,7 @@ public class EmatLikelihood extends TreeLikelihood {
 		for (int site : multiSites) {
 			// three or more mutations at one site has no closed form here yet
 			if (mutationStore.getMutationCountAtSite(site) != 2) {
+				// TODO: add 3+ mutation calculation
 				return Double.NEGATIVE_INFINITY;
 			}
 

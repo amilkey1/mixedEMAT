@@ -118,6 +118,45 @@ public class EmatGtrMutationTest {
         assertEquals(expectedRoundTripLogP(gtr, t1, t2), logP, DELTA);
     }
 
+    /** Two mutations on Taxon1's branch that don't round-trip (A->G->T): a genuine net substitution. */
+    @Test
+    public void netSubstitutionOnTerminalBranch() {
+        GTR gtr = newGtr();
+        double t1 = 0.2;
+        double t2 = 0.65;
+        double logP = calculateLogP(gtr, allA(),
+                new Mutation[] {mutation("Taxon1", t1, A, G), mutation("Taxon1", t2, G, T)});
+        assertEquals(expectedNetSubstitutionLogP(gtr, t1, t2, G, T), logP, DELTA);
+    }
+
+    /**
+     * Same net substitution, same branch, two different split points. Under GTR the answer must
+     * genuinely change (unlike JC), since A, G and T all have different exit rates.
+     */
+    @Test
+    public void netSubstitutionResultDependsOnSplitPointUnderGtr() {
+        GTR gtr = newGtr();
+        double logPNarrowGap = calculateLogP(gtr, allA(),
+                new Mutation[] {mutation("Taxon1", 0.1, A, G), mutation("Taxon1", 0.2, G, T)});
+        double logPWideGap = calculateLogP(gtr, allA(),
+                new Mutation[] {mutation("Taxon1", 0.1, A, G), mutation("Taxon1", 0.8, G, T)});
+
+        assertNotEquals(logPNarrowGap, logPWideGap, DELTA);
+        assertEquals(expectedNetSubstitutionLogP(gtr, 0.1, 0.2, G, T), logPNarrowGap, DELTA);
+        assertEquals(expectedNetSubstitutionLogP(gtr, 0.1, 0.8, G, T), logPWideGap, DELTA);
+    }
+
+    /** Net substitution on a leaf branch nested deeper in the tree -- exercises the recursive case. */
+    @Test
+    public void netSubstitutionOnInternalBranch() {
+        GTR gtr = newGtr();
+        double t1 = 0.3;
+        double t2 = 0.7;
+        double logP = calculateLogP(gtr, allA(),
+                new Mutation[] {mutation("Taxon3", t1, A, G), mutation("Taxon3", t2, G, T)});
+        assertEquals(expectedNetSubstitutionLogP(gtr, t1, t2, G, T), logP, DELTA);
+    }
+
     /**
      * A single, non-round-trip mutation (A->G) on Taxon1's branch, with Taxon1's observed state
      * actually set to G. Exercises the net-substitution path (not just self-cancelling pairs) and
@@ -159,6 +198,22 @@ public class EmatGtrMutationTest {
                 - exitRate[G] * (t2 - t1)
                 - exitRate[A] * (1.0 - t2)
                 + Math.log(Q[A][G]) + Math.log(Q[G][A]);
+    }
+
+    /**
+     * Closed-form expected logP for a single A->mid->end net substitution (end != A) of total
+     * duration 1.0 on one branch, split at {@code t1}/{@code t2}, with the other 7 branches
+     * (total length 7.0) unmutated and in state A.
+     */
+    private double expectedNetSubstitutionLogP(GTR gtr, double t1, double t2, byte mid, byte end) {
+        double[] exitRate = exitRates(gtr);
+        double[][] Q = rateMatrix(gtr);
+        return Math.log(gtr.getFrequencies()[A])
+                - exitRate[A] * (TOTAL_TREE_LENGTH - 1.0) // the 7 non-mutating branches
+                - exitRate[A] * t1
+                - exitRate[mid] * (t2 - t1)
+                - exitRate[end] * (1.0 - t2)
+                + Math.log(Q[A][mid]) + Math.log(Q[mid][end]);
     }
 
     /** Per-state exit rate exitRate[s] = -Q[s][s], reconstructed from the model's eigen decomposition. */
