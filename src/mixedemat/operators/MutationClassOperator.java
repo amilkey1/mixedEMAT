@@ -12,8 +12,8 @@ import beast.base.util.Randomizer;
 import beast.base.evolution.tree.Tree;
 import beast.base.evolution.tree.TreeInterface;
 import beast.base.evolution.tree.Node;
-import beast.base.evolution.alignment.Alignment;
 import mixedemat.mutations.MutationStore;
+import mixedemat.likelihood.EmatLikelihood;
 
 // proposes moves that cross mutation-count classes
 // class 0 = constant (0 mutations)
@@ -31,6 +31,8 @@ public class MutationClassOperator extends Operator {
 	
 	public final Input<MutationStore> mutationStoreInput = new Input<>(
 			"mutationStore", "store contianing the mutation events", Validate.REQUIRED);
+	
+	public final Input<EmatLikelihood> likelihoodInput = new Input<>("likelihood", "emat likelihood for unknown branch tracking", Validate.REQUIRED);
 
 	private boolean lastMoveWasUp;
 	private boolean debug = false;
@@ -112,6 +114,11 @@ public class MutationClassOperator extends Operator {
 		byte baseState = mutationStore.getStateAtTime(nodeId, site, gapStart);
 		int draw = Randomizer.nextInt(stateCount - 1);
 		byte intermediateState = (byte) (draw < baseState ? draw : draw + 1);
+		
+		// check if proposal is on an unknown branch
+		if (likelihoodInput.get().isUnknownBranch(nodeId, site)) {
+			return Double.NEGATIVE_INFINITY;
+		}
 		
 		mutationStore.addMutationPair(nodeId, site, baseState, intermediateState, t1, t2);
 		

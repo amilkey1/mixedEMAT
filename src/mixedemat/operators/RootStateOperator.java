@@ -13,6 +13,7 @@ import beast.base.evolution.tree.Tree;
 import beast.base.evolution.tree.TreeInterface;
 import beast.base.evolution.tree.Node;
 import mixedemat.mutations.MutationStore;
+import mixedemat.likelihood.EmatLikelihood;
 
 // proposes a new ancestral root state for a site
 // to keep sampled tips consistent with mutation history,
@@ -27,6 +28,8 @@ public class RootStateOperator extends Operator {
 
     public final Input<MutationStore> mutationStoreInput = new Input<>(
             "mutationStore", "store containing the mutation events", Validate.REQUIRED);
+    
+	public final Input<EmatLikelihood> likelihoodInput = new Input<>("likelihood", "emat likelihood for unknown branch tracking", Validate.REQUIRED);
     
 	private boolean lastMoveWasUp;
 	private boolean debug = false;
@@ -118,6 +121,11 @@ public class RootStateOperator extends Operator {
 
 		double tLeft = Randomizer.nextDouble() * gapEndLeft;
 		double tRight = Randomizer.nextDouble() * gapEndRight;
+		
+		// check if proposal is on an unknown branch
+		if (likelihoodInput.get().isUnknownBranch(leftId, site) || (likelihoodInput.get().isUnknownBranch(rightId, site))) {
+			return Double.NEGATIVE_INFINITY;
+		}
 
 		mutationStore.setRootState(site, newRoot);
 		mutationStore.addMutationToNode(leftId, site, newRoot, oldRoot, tLeft);

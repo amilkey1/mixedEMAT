@@ -13,6 +13,7 @@ import beast.base.evolution.tree.Tree;
 import beast.base.evolution.tree.TreeInterface;
 import beast.base.evolution.tree.Node;
 import mixedemat.mutations.*;
+import mixedemat.likelihood.EmatLikelihood;
 
 
 // this class proposes new mutation pairs and deletes existing mutation pairs
@@ -26,6 +27,8 @@ public class MutationBranchOperator extends Operator {
 	
 	public final Input<MutationStore> mutationStoreInput = new Input<> (
 			"mutationStore", "store containing mutation events", Validate.REQUIRED);
+	
+	public final Input<EmatLikelihood> likelihoodInput = new Input<>("likelihood", "emat likelihood for unknown branch tracking", Validate.REQUIRED);
 	
     private boolean lastMoveWasAdd;
     private boolean debug = false;
@@ -126,6 +129,11 @@ public class MutationBranchOperator extends Operator {
 		Node selectedNode = MutationMoveController.sampleBranchByLength(tree, totalTreeLength);
 		int nodeId = selectedNode.getNr();
 		double branchLength = selectedNode.getLength();
+		
+		// check if proposal is on an unknown branch
+		if (likelihoodInput.get().isUnknownBranch(nodeId, site)) {
+			return Double.NEGATIVE_INFINITY;
+		}
 		
 		// pick a mutation time
 		double distanceBetweenMutations = Randomizer.nextDouble();

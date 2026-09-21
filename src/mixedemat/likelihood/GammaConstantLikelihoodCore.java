@@ -123,6 +123,11 @@ public class GammaConstantLikelihoodCore {
 
 		return logP;
 	}
+	
+	// check if node's subtree was unknown for previous state
+	public boolean wasUnknown(int nodeIndex, int unknownPatternIndex) {
+		return isUnknown[storedPartialsIndex[nodeIndex]][nodeIndex][unknownPatternIndex];
+	}
 
 	public void store() {
 		System.arraycopy(currentPartialsIndex, 0, storedPartialsIndex, 0, nrOfNodes);

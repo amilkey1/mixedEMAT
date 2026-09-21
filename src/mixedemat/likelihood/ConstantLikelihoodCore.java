@@ -122,6 +122,11 @@ public class ConstantLikelihoodCore {
 		return isUnknown[currentPartialsIndex[nodeIndex]][nodeIndex][unknownPatternIndex];
 	}
 	
+	// check if node's subtree was unknown for previous state
+	public boolean wasUnknown(int nodeIndex, int unknownPatternIndex) {
+		return isUnknown[storedPartialsIndex[nodeIndex]][nodeIndex][unknownPatternIndex];
+	}
+	
 	/**
 	 * Store current state
 	 */

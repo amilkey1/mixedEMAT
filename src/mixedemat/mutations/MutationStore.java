@@ -67,6 +67,10 @@ public class MutationStore extends StateNode {
     private long[][] storedRootFlipId;
     private long nextRootFlipId = 0;
     
+    private long[][] crossPairId;
+    private long[][] storedCrossPairId;
+    private long nextCrossPairId = 0;
+    
     private Integer touchedSite = null;
     private boolean touchedSiteWasConstant = false;
     private byte touchedSiteOldRootState = -1;
@@ -221,6 +225,10 @@ public class MutationStore extends StateNode {
 		if (count >= rootFlipId[nodeId].length) {
 			rootFlipId[nodeId] = growRootFlipId(rootFlipId[nodeId], rootFlipId[nodeId].length * 2);
 		}
+		
+		if (count >= crossPairId[nodeId].length) {
+			crossPairId[nodeId] = growRootFlipId(crossPairId[nodeId], crossPairId[nodeId].length * 2);
+		}
 
 		// update arrays containing mutation information
 		siteIndices[nodeId][count] = site;
@@ -231,6 +239,7 @@ public class MutationStore extends StateNode {
 		mutationTimes[nodeId][count] = 1.0; // initialize mutation times to 1.0 (exactly at tips of tree; time goes root --> tips)
 		pairPartner[nodeId][count] = -1;
 		rootFlipId[nodeId][count] = -1;
+		crossPairId[nodeId][count] = -1;
 		
 		changedSinceLastStore = true;
 	}
@@ -269,6 +278,16 @@ public class MutationStore extends StateNode {
         
         storedRootFlipId = new long[maxNodes][initialCapacityPerBranch];
         for (long[] row : storedRootFlipId) {
+        	Arrays.fill(row,  -1);
+        }
+        
+        crossPairId = new long[maxNodes][initialCapacityPerBranch];
+        for (long[] row : crossPairId) {
+        	Arrays.fill(row,  -1);
+        }
+
+        storedCrossPairId = new long[maxNodes][initialCapacityPerBranch];
+        for (long[] row : storedCrossPairId) {
         	Arrays.fill(row,  -1);
         }
 	}
@@ -402,6 +421,7 @@ public class MutationStore extends StateNode {
 	        System.arraycopy(mutationTimes[nodeId], index + 1, mutationTimes[nodeId], index, numMoved);
 	        System.arraycopy(pairPartner[nodeId], index + 1, pairPartner[nodeId], index, numMoved);
 	        System.arraycopy(rootFlipId[nodeId], index + 1, rootFlipId[nodeId], index, numMoved);
+	        System.arraycopy(crossPairId[nodeId], index + 1, crossPairId[nodeId], index, numMoved);
 		}
 
 		mutationCounts[nodeId]--;
@@ -444,6 +464,10 @@ public class MutationStore extends StateNode {
 		if (count >= rootFlipId[nodeId].length) {
 			rootFlipId[nodeId] = growRootFlipId(rootFlipId[nodeId], rootFlipId[nodeId].length * 2);
 		}
+		
+		if (count >= crossPairId[nodeId].length) {
+			crossPairId[nodeId] = growRootFlipId(crossPairId[nodeId], crossPairId[nodeId].length * 2);
+		}
 
 	    siteIndices[nodeId][count] = site;
 	    fromStates[nodeId][count] = fromState;
@@ -453,6 +477,7 @@ public class MutationStore extends StateNode {
 	    mutationCountsPerSiteCache[site]++;
 	    pairPartner[nodeId][count] = -1;
 	    rootFlipId[nodeId][count] = -1;
+	    crossPairId[nodeId][count] = -1;
 
 	    setEverythingDirty(true);
 	    
@@ -781,6 +806,89 @@ public class MutationStore extends StateNode {
 		changedSinceLastStore = true;
 	}
 	
+	// make new id for tagging new cross-branch round-trip group
+	// ex. triangle moves one side of a pair partner onto a new branch, splitting a pair across branches
+	public long newCrossPairId() {
+		return nextCrossPairId++;
+	}
+	
+	// tags mutation (nodeId, index) as belonging to cross-branch round-trip group pairId
+	public void tagCrossPair(int nodeId, int index, long pairId) {
+		startEditing(null);
+		crossPairId[nodeId][index] = pairId;
+
+		changedSinceLastStore = true;
+	}
+	
+	// returns -1 when mutation isn't part of a cross-branch round-trip group
+	public long getCrossPairId(int nodeId, int index) {
+		return crossPairId[nodeId][index];
+	}
+	
+	// clears crossPairId on every mutation sharing this mutation's tag
+	// call before modifying one member of a group so the other members become untagged instead of getting stranded as part of an incomplete group
+	public void releaseCrossPair(int nodeId, int index) {
+		long pairId = crossPairId[nodeId][index];
+		if (pairId == -1) {
+			return;
+		}
+		startEditing(null);
+		TreeInterface tree = treeInput.get();
+		for (int nd = 0; nd < tree.getNodeCount(); nd++) {
+			if (tree.getNode(nd).isRoot()) {
+				continue;
+			}
+			int count = mutationCounts[nd];
+			for (int i = 0; i < count; i++) {
+				if (crossPairId[nd][i] == pairId) {
+					crossPairId[nd][i] = -1;
+				}
+			}
+		}
+		setEverythingDirty(true);
+
+		changedSinceLastStore = true;
+	}
+	
+	// finds every mutation currently sharing the given crossPairId, tree-wide
+	public List<int[]> getCrossPairMembers(long pairId) {
+		List<int[]> members = new ArrayList<>();
+		if (pairId == -1) {
+			return members;
+		}
+		TreeInterface tree = treeInput.get();
+		for (int nd = 0; nd < tree.getNodeCount(); nd++) {
+			if (tree.getNode(nd).isRoot()) {
+				continue;
+			}
+			int count = mutationCounts[nd];
+			for (int i = 0; i < count; i++) {
+				if (crossPairId[nd][i] == pairId) {
+					members.add(new int[] {nd, i});
+				}
+			}
+		}
+		return members;
+	}
+	
+	// finds the distinct crossPairId values currently present anywhere in the tree
+	public List<Long> getDistinctCrossPairIds() {
+		Set<Long> ids = new HashSet<>();
+		TreeInterface tree = treeInput.get();
+		for (int nd = 0; nd < tree.getNodeCount(); nd++) {
+			if (tree.getNode(nd).isRoot()) {
+				continue;
+			}
+			int count = mutationCounts[nd];
+			for (int i = 0; i < count; i++) {
+				if (crossPairId[nd][i] != -1) {
+					ids.add(crossPairId[nd][i]);
+				}
+			}
+		}
+		return new ArrayList<>(ids);
+	}
+	
 	public int getMutationCountAtSite(int site) {
 		return mutationCountsPerSiteCache[site];
 	}
@@ -817,6 +925,10 @@ public class MutationStore extends StateNode {
 	        	storedRootFlipId[i] = new long[rootFlipId[i].length];
 	        }
 	        
+	        if (crossPairId[i].length != storedCrossPairId[i].length) {
+	        	storedCrossPairId[i] = new long[crossPairId[i].length];
+	        }
+	        
 	        // only need to copy through number of mutations
 	        System.arraycopy(siteIndices[i], 0, storedSiteIndices[i], 0, mutationCounts[i]);
 	        System.arraycopy(fromStates[i], 0, storedFromStates[i], 0, mutationCounts[i]);
@@ -824,6 +936,7 @@ public class MutationStore extends StateNode {
 	        System.arraycopy(mutationTimes[i], 0, storedMutationTimes[i], 0, mutationCounts[i]);
 	        System.arraycopy(pairPartner[i], 0, storedPairPartner[i], 0, mutationCounts[i]);
 	        System.arraycopy(rootFlipId[i], 0, storedRootFlipId[i], 0, mutationCounts[i]);
+	        System.arraycopy(crossPairId[i], 0, storedCrossPairId[i], 0, mutationCounts[i]);
 	    }
 	    System.arraycopy(siteCategory, 0, storedSiteCategory, 0, siteCategory.length);
 	    System.arraycopy(mutationCountsPerSiteCache, 0, storedMutationCountsPerSiteCache, 0, mutationCountsPerSiteCache.length);
@@ -853,6 +966,10 @@ public class MutationStore extends StateNode {
 	        	rootFlipId[i] = new long[storedRootFlipId[i].length];
 	        }
 	        
+	        if (crossPairId[i].length != storedCrossPairId[i].length) {
+	        	crossPairId[i] = new long[storedCrossPairId[i].length];
+	        }
+	        
 	        // only need to copy through number of mutations
 	        System.arraycopy(storedSiteIndices[i], 0, siteIndices[i], 0, storedMutationCounts[i]);
 	        System.arraycopy(storedFromStates[i], 0, fromStates[i], 0, storedMutationCounts[i]);
@@ -860,6 +977,7 @@ public class MutationStore extends StateNode {
 	        System.arraycopy(storedMutationTimes[i], 0, mutationTimes[i], 0, storedMutationCounts[i]);
 	        System.arraycopy(storedPairPartner[i], 0, pairPartner[i], 0, storedMutationCounts[i]);
 	        System.arraycopy(storedRootFlipId[i], 0, rootFlipId[i], 0, storedMutationCounts[i]);
+	        System.arraycopy(storedCrossPairId[i], 0, crossPairId[i], 0, storedMutationCounts[i]);
 	    }
         System.arraycopy(storedSiteCategory, 0, siteCategory, 0, storedSiteCategory.length);
 	    System.arraycopy(storedMutationCountsPerSiteCache, 0, mutationCountsPerSiteCache, 0, mutationCountsPerSiteCache.length);

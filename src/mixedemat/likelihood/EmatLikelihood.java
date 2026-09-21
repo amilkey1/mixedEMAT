@@ -56,6 +56,22 @@ public class EmatLikelihood extends TreeLikelihood {
 	private double[] cachedCategoryRates;
 	private double[] cachedCategoryProportions;
 	private boolean categoryCacheValid = false;
+	
+	private int[] siteUnknownIndex;
+	private int[] unknownPatternIndex;
+	private int nUnknownPatterns;
+
+	// unfolded means per node / unknown pattern
+	// used by isUnknownBranch / strandedMutationExists
+	// to check mutation can't go on an unknown branch and can't get stranded after a topology move splits a pair
+	// call these in traverseUnknown and traverseUnknownGamma to avoid extra traversals
+	private boolean[][][] unfoldedIsUnknown; // [buffer][nodeIndex][compactIndex]
+	private int[] unfoldedCurrentIndex;
+	private int[] unfoldedStoredIndex;
+	private boolean[][] leafUnknownForPattern; // [taxonIndex][compactIndex], static once built
+
+	// keep track of whether topology has changed and unknowns need to be updated
+	private int unknownTraversalUpdate = Tree.IS_CLEAN;
 
 	//NFM additions
 
@@ -107,10 +123,14 @@ public class EmatLikelihood extends TreeLikelihood {
 		likelihoodCore.initialize(nodeCount, dataInput.get().getPatternCount(), m_siteModel.getCategoryCount(), true,
 				m_useAmbiguities.get());
 		
+		  unknownPatternIndex = new int[patternCount];
+		  nUnknownPatterns = 0;
+		
 		// count the number of patterns that are constant or constant +N;
 		int nNonconstantPatterns = 0;
 
 		for (int i = 0; i < patternCount; i++) {
+			boolean unknownSomewhere = false;
 			int codeOfPattern=-1;
 			for (int taxon = 0; taxon < data.getTaxonCount(); taxon++) {
 				int code = data.getPattern(taxon, i);
@@ -123,12 +143,40 @@ public class EmatLikelihood extends TreeLikelihood {
 						break;
 					}
 				}
+				if (code >= data.getDataType().getStateCount()) {
+					unknownSomewhere = true;
+				}
 			}
 			if (codeOfPattern == -1) {
 				nNonconstantPatterns++;
 			}
-		}	
-		
+			 unknownPatternIndex[i] = unknownSomewhere ? nUnknownPatterns++ : -1;
+		}
+
+		// unfolded per taxon / pattern that has missing data anywhere
+		// used to seed unfoldedIsUnknown at the leaves for isUnknownBranch / strandedMutationExists
+		leafUnknownForPattern = new boolean[data.getTaxonCount()][nUnknownPatterns];
+		for (int i = 0; i < patternCount; i++) {
+			int compactIndex = unknownPatternIndex[i];
+			if (compactIndex < 0) {
+				continue;
+			}
+			for (int taxon = 0; taxon < data.getTaxonCount(); taxon++) {
+				leafUnknownForPattern[taxon][compactIndex] = data.getPattern(taxon, i) >= data.getDataType().getStateCount();
+			}
+		}
+
+		unfoldedIsUnknown = new boolean[2][nodeCount][nUnknownPatterns];
+		unfoldedCurrentIndex = new int[nodeCount];
+		unfoldedStoredIndex = new int[nodeCount];
+		// leaf node numbers correspond directly to taxon indices in this codebase's convention
+		// (see the existing constantCore.setLeafNodeUnknown(taxon, ...) call below, which relies
+		// on the same assumption)
+		for (int taxon = 0; taxon < data.getTaxonCount(); taxon++) {
+			System.arraycopy(leafUnknownForPattern[taxon], 0, unfoldedIsUnknown[0][taxon], 0, nUnknownPatterns);
+			System.arraycopy(leafUnknownForPattern[taxon], 0, unfoldedIsUnknown[1][taxon], 0, nUnknownPatterns);
+		}
+
 		constantPatternIndexOfState = new int[] { -1, -1, -1, -1 };
 		byte[] stateOfPattern = new byte[patternCount-nNonconstantPatterns];
 		int[] siteCountOfPattern = new int[patternCount-nNonconstantPatterns];
@@ -259,6 +307,11 @@ public class EmatLikelihood extends TreeLikelihood {
 				constantCore.setLeafNodeUnknown(taxon, leafIsUnknown[taxon]);
 			}
 		}
+		
+		  siteUnknownIndex = new int[data.getSiteCount()];
+		  for (int site = 0; site < data.getSiteCount(); site++) {
+			  siteUnknownIndex[site] = unknownPatternIndex[data.getPatternIndex(site)];
+		  }
 
 		hasDirt = Tree.IS_FILTHY;
 	}
@@ -380,6 +433,10 @@ public class EmatLikelihood extends TreeLikelihood {
 		double mlogP = gamma ? computeMultipleMutationLogPGamma(logQ, exitRate, cachedLogFreq)
 				: computeMultipleMutationLogPSingleCat(logQ, exitRate, cachedLogFreq);
 		
+		if (unknownTraversalUpdate != Tree.IS_CLEAN && strandedMutationExists()) {
+			return Double.NEGATIVE_INFINITY;
+		}
+
 		logP = clogP + slogP + mlogP;
 		return logP;
 	}
@@ -391,8 +448,10 @@ public class EmatLikelihood extends TreeLikelihood {
 		// which sites are known on each branch, skipped entirely when only the model
 		// changed since that leaves the geometry alone
 		if (!unknownLengthsValid) {
-			traverseUnknown(treeInput.get().getRoot());
+			unknownTraversalUpdate = traverseUnknown(treeInput.get().getRoot());
 			unknownLengthsValid = true;
+		} else {
+			unknownTraversalUpdate = Tree.IS_CLEAN;
 		}
 
 		final TreeInterface tree = treeInput.get();
@@ -429,8 +488,11 @@ public class EmatLikelihood extends TreeLikelihood {
 		// the unknown lengths only move with the geometry, so a substitution model or
 		// gamma shape change needs nothing but the combination below
 		if (!unknownLengthsValid) {
-			traverseUnknownGamma(treeInput.get().getRoot());
+			unknownTraversalUpdate = traverseUnknownGamma(treeInput.get().getRoot());
 			unknownLengthsValid = true;
+		}
+		else {
+			unknownTraversalUpdate = Tree.IS_CLEAN;
 		}
 
 		final TreeInterface tree = treeInput.get();
@@ -831,6 +893,7 @@ public class EmatLikelihood extends TreeLikelihood {
 				update |= (update1 | update2);
 
 				constantCore.calculatePartials(nodeIndex, childNum1, childNum2);
+				updateUnfoldedIsUnknown(nodeIndex, childNum1, childNum2);
 			}
 		}
 		return update;
@@ -871,6 +934,13 @@ public class EmatLikelihood extends TreeLikelihood {
 				double length2 = child2.getLength() * branchRateModel.getRateForBranch(child2);
 
 				gammaConstantCore.calculateUnknownPartials(nodeIndex, childNum1, childNum2, length1, length2);
+
+				// unlike the length-aware gamma core above, unknown-ness only depends on
+				// topology, so this only needs to rerun when a child was actually filthy,
+				// same as traverseUnknown()'s narrower gate
+				if (update1 > Tree.IS_DIRTY || update2 > Tree.IS_DIRTY) {
+					updateUnfoldedIsUnknown(nodeIndex, childNum1, childNum2);
+				}
 			}
 		}
 		return update;
@@ -901,6 +971,56 @@ public class EmatLikelihood extends TreeLikelihood {
 
 		return otherDirty || mutationStore.somethingIsDirty();
 	}
+	
+	public boolean isUnknownBranch(int nodeId, int site) {
+		int compactIndex = siteUnknownIndex[site];
+		if (compactIndex < 0) {
+			return false; // site has no missing data so branch is not unknown
+		}
+		return unfoldedIsUnknown[unfoldedCurrentIndex[nodeId]][nodeId][compactIndex];
+	}
+
+	// called from traverseUnknown or traverseUnknownGamma to avoid extra traversals
+	// if both children are unknown, parent is unknown
+	private void updateUnfoldedIsUnknown(int node, int left, int right) {
+		unfoldedCurrentIndex[node] = 1 - unfoldedCurrentIndex[node];
+		boolean[] parent = unfoldedIsUnknown[unfoldedCurrentIndex[node]][node];
+		boolean[] c1 = unfoldedIsUnknown[unfoldedCurrentIndex[left]][left];
+		boolean[] c2 = unfoldedIsUnknown[unfoldedCurrentIndex[right]][right];
+		for (int p = 0; p < nUnknownPatterns; p++) {
+			parent[p] = c1[p] && c2[p];
+		}
+	}
+
+	// check all existing mutations to see if a branch just became unknown
+	// for this site as a result of the current proposal
+	// to see if a topology resulted in a mutation that can't be removed by operators
+	private boolean strandedMutationExists() {
+		MutationStore mutationStore = mutationStoreInput.get();
+
+		for (Node node : treeInput.get().getNodesAsArray()) {
+			if (node.isRoot()) {
+				continue;
+			}
+			int nodeId = node.getNr();
+			int count = mutationStore.getMutationCount(nodeId);
+			for (int i = 0; i < count; i++) {
+				int site = mutationStore.getSiteIndex(nodeId, i);
+				int compactIndex = siteUnknownIndex[site];
+				if (compactIndex < 0) {
+					continue;
+				}
+
+				boolean isUnknownNow = unfoldedIsUnknown[unfoldedCurrentIndex[nodeId]][nodeId][compactIndex];
+				boolean wasUnknownBefore = unfoldedIsUnknown[unfoldedStoredIndex[nodeId]][nodeId][compactIndex];
+				if (isUnknownNow && !wasUnknownBefore) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
 
 	@Override
 	public void store() {
@@ -914,6 +1034,8 @@ public class EmatLikelihood extends TreeLikelihood {
 		} else {
 			gammaConstantCore.store();
 		}
+
+		System.arraycopy(unfoldedCurrentIndex, 0, unfoldedStoredIndex, 0, unfoldedCurrentIndex.length);
 
 		super.store();
 	}
@@ -936,6 +1058,10 @@ public class EmatLikelihood extends TreeLikelihood {
 		} else {
 			gammaConstantCore.restore();
 		}
+
+		int[] tmpRawIndex = unfoldedCurrentIndex;
+		unfoldedCurrentIndex = unfoldedStoredIndex;
+		unfoldedStoredIndex = tmpRawIndex;
 
 		super.restore();
 	}
