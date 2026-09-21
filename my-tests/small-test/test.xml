@@ -14,9 +14,9 @@
 
     <!-- Alignment -->
     <data id="alignment" dataType="nucleotide">
-        <sequence id="seq_Taxon1" taxon="Taxon1" totalcount="4">CA</sequence>
-        <sequence id="seq_Taxon2" taxon="Taxon2" totalcount="4">AA</sequence>
-        <sequence id="seq_Taxon3" taxon="Taxon3" totalcount="4">AC</sequence>
+        <sequence id="seq_Taxon1" taxon="Taxon1" totalcount="4">ACGTA</sequence>
+        <sequence id="seq_Taxon2" taxon="Taxon2" totalcount="4">ACGTA</sequence>
+        <sequence id="seq_Taxon3" taxon="Taxon3" totalcount="4">ACGTC</sequence>
 
     </data>
     
@@ -128,6 +128,7 @@
               spec="mixedemat.operators.MutationTriangleOperator" 
               tree="@tree"
               mutationStore="@mutationStore"
+              likelihood="@uninformativeLikelihood"
               weight="1.0"/>
               
 		<operator id="MutationTimeOperator" 
@@ -140,12 +141,14 @@
               spec="mixedemat.operators.MutationBranchOperator" 
               tree="@tree"
               mutationStore="@mutationStore"
+              likelihood="@uninformativeLikelihood"
               weight="1.0"/>
               
         <operator id="MutationClassOperator"
       		spec="mixedemat.operators.MutationClassOperator"
       		tree="@tree"
       		mutationStore="@mutationStore"
+      		likelihood="@uninformativeLikelihood"
       		weight="1.0"/>
       		
       	<operator id="MutationDetourOperator"
@@ -158,12 +161,14 @@
       		spec="mixedemat.operators.RootStateOperator"
       		tree="@tree"
       		mutationStore="@mutationStore"
+      		likelihood="@uninformativeLikelihood"
       		weight="1.0"/>
       		
 		<operator id="RootUniformOperator"
       		spec="mixedemat.operators.RootUniformOperator"
       		tree="@tree"
       		mutationStore="@mutationStore"
+      		likelihood="@uninformativeLikelihood"
       		weight="1.0"/>
               
         <!-- Standard Tree Operators -->

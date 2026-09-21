@@ -692,20 +692,17 @@ public class EmatLikelihood extends TreeLikelihood {
 		byte baseState = mutationStore.getRootState(site);
 
 		// find the branches carrying the mutations, one entry per branch
+		// (the caller already checked getMutationCountAtSite(site) == 2)
+		int[] branches = mutationStore.getMutationBranchesAtSiteReadOnly(site);
 		int[] mutationNodes = new int[2];
-		int found = 0;
-		for (Node node : tree.getNodesAsArray()) {
-			if (node.isRoot()) {
-				continue;
-			}
-			int nodeId = node.getNr();
-			int count = mutationStore.getMutationCount(nodeId);
-			for (int index = 0; index < count; index++) {
-				if (mutationStore.getSiteIndex(nodeId, index) == site) {
-					mutationNodes[found++] = nodeId;
-					break;
-				}
-			}
+		int found;
+		if (branches[0] == branches[1]) {
+			found = 1;
+			mutationNodes[0] = branches[0];
+		} else {
+			found = 2;
+			mutationNodes[0] = branches[0];
+			mutationNodes[1] = branches[1];
 		}
 
 		// both events on the same branch
