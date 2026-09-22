@@ -9,9 +9,14 @@ import org.junit.Test;
 
 import beast.base.evolution.alignment.Alignment;
 import beast.base.evolution.alignment.Sequence;
+import beast.base.evolution.branchratemodel.StrictClockModel;
+import beast.base.evolution.sitemodel.SiteModel;
+import beast.base.evolution.substitutionmodel.JukesCantor;
 import beast.base.evolution.tree.Node;
 import beast.base.evolution.tree.TreeParser;
+import beast.base.inference.parameter.RealParameter;
 import beast.base.util.Randomizer;
+import mixedemat.likelihood.EmatLikelihood;
 import mixedemat.operators.MutationBranchOperator;
 import mixedemat.operators.MutationClassOperator;
 
@@ -36,6 +41,8 @@ public class MutationOperatorHastingsBalanceTest {
     private Alignment constantAlignment(int nSites) {
         StringBuilder seq = new StringBuilder();
         for (int i = 0; i < nSites; i++) seq.append('A');
+        // EmatLikelihood.initCore() needs a fully known constant pattern for every state
+        seq.append("ACGT");
         String s = seq.toString();
         Alignment data = new Alignment();
         data.initByName(
@@ -45,6 +52,24 @@ public class MutationOperatorHastingsBalanceTest {
                 "sequence", new Sequence("t4", s),
                 "dataType", "nucleotide");
         return data;
+    }
+
+    /**
+     * The mutation operators consult the likelihood to avoid placing mutations on branches
+     * where the site is unknown, so one has to exist even here. Its log likelihood is never
+     * evaluated -- this chain still runs on the Hastings ratio alone.
+     */
+    private EmatLikelihood likelihood(Alignment data, TreeParser tree, MutationStore store) {
+        JukesCantor jc = new JukesCantor();
+        jc.initAndValidate();
+        SiteModel siteModel = new SiteModel();
+        siteModel.initByName("substModel", jc);
+        StrictClockModel clock = new StrictClockModel();
+        clock.initByName("clock.rate", new RealParameter("1.0"));
+        EmatLikelihood likelihood = new EmatLikelihood();
+        likelihood.initByName("data", data, "tree", tree, "siteModel", siteModel,
+                "branchRateModel", clock, "mutationStore", store, "substitutionModel", jc);
+        return likelihood;
     }
 
     private TreeParser tree(Alignment data) {
@@ -75,11 +100,15 @@ public class MutationOperatorHastingsBalanceTest {
         MutationStore store = new MutationStore();
         store.initByName("tree", tree, "data", data);
 
+        EmatLikelihood likelihood = likelihood(data, tree, store);
+
         MutationClassOperator classOp = new MutationClassOperator();
-        classOp.initByName("tree", tree, "mutationStore", store, "weight", 1.0);
+        classOp.initByName("tree", tree, "mutationStore", store, "weight", 1.0,
+                "likelihood", likelihood);
 
         MutationBranchOperator branchOp = new MutationBranchOperator();
-        branchOp.initByName("tree", tree, "mutationStore", store, "weight", 1.0);
+        branchOp.initByName("tree", tree, "mutationStore", store, "weight", 1.0,
+                "likelihood", likelihood);
 
         Randomizer.setSeed(42);
 

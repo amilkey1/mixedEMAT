@@ -25,6 +25,15 @@ import mixedemat.mutations.MutationStore;
 public class EmatGammaActiveSiteMarginalizationTest {
 
     private static final double DELTA = 1e-9;
+
+    /**
+     * EmatLikelihood.initCore() needs a fully known constant pattern for every state, so that
+     * non-constant patterns can be folded onto the one for their majority state. These little
+     * hand-built alignments do not contain all four, so every one is padded with an all-A,
+     * all-C, all-G and all-T column. They are ordinary observed constant sites, so each
+     * expected value below adds what they contribute.
+     */
+    private static final String PAD = "ACGT";
     private static final byte A = 0;
     private static final byte C = 1;
 
@@ -42,7 +51,8 @@ public class EmatGammaActiveSiteMarginalizationTest {
         // zero-mutation branch of length 1.0
         double[] rates = siteModel.getCategoryRates(null);
         double[] proportions = siteModel.getCategoryProportions(null);
-        double expected = referenceLogP(rates, proportions, /* branchesWithoutMutation */ 1);
+        double expected = referenceLogP(rates, proportions, /* branchesWithoutMutation */ 1)
+                + paddingLogP(siteModel, newick);
 
         assertEquals(expected, logP, DELTA);
     }
@@ -65,7 +75,8 @@ public class EmatGammaActiveSiteMarginalizationTest {
         // branch (X->TaxonB) -- all length 1.0
         double[] rates = siteModel.getCategoryRates(null);
         double[] proportions = siteModel.getCategoryProportions(null);
-        double expected = referenceLogP(rates, proportions, /* branchesWithoutMutation */ 3);
+        double expected = referenceLogP(rates, proportions, /* branchesWithoutMutation */ 3)
+                + paddingLogP(siteModel, newick);
 
         assertEquals(expected, logP, DELTA);
     }
@@ -86,7 +97,8 @@ public class EmatGammaActiveSiteMarginalizationTest {
         double logOffDiag = Math.log(1.0 / 3.0);
         double roundTripBranch = -1.0 + 2 * logOffDiag; // r=1.0, so 2*log(r)=0
         double plainBranch = -1.0;
-        double expected = logFreq + roundTripBranch + plainBranch;
+        double expected = logFreq + roundTripBranch + plainBranch
+                + paddingLogP(siteModel, newick);
 
         assertEquals(expected, logP, DELTA);
     }
@@ -121,12 +133,45 @@ public class EmatGammaActiveSiteMarginalizationTest {
         // round-trip branch -- symmetric between the two sites, so the total is twice one site's value
         double[] rates = siteModel.getCategoryRates(null);
         double[] proportions = siteModel.getCategoryProportions(null);
-        double expected = 2 * referenceLogP(rates, proportions, /* branchesWithoutMutation */ 5);
+        double expected = 2 * referenceLogP(rates, proportions, /* branchesWithoutMutation */ 5)
+                + paddingLogP(siteModel, newick);
 
         assertEquals(expected, logP, DELTA);
     }
 
     // ---- independent reference (JC69: exitRate=1, off-diagonal rate=1/3, freq=0.25 everywhere) --
+
+    /** What the four padding columns contribute: constant, fully observed, over the whole tree. */
+    private static double paddingLogP(SiteModel siteModel, String newick) {
+        double[] rates = siteModel.getCategoryRates(null);
+        double[] proportions = siteModel.getCategoryProportions(null);
+        return PAD.length() * referenceConstantLogP(rates, proportions, totalBranchLength(newick));
+    }
+
+    /** A single constant, fully observed site: log(freq) + the mixture over categories. */
+    private static double referenceConstantLogP(double[] rates, double[] proportions,
+                                                double totalBranchLength) {
+        double logFreq = Math.log(0.25);
+        int numCat = rates.length;
+        double max = Double.NEGATIVE_INFINITY;
+        double[] terms = new double[numCat];
+        for (int c = 0; c < numCat; c++) {
+            terms[c] = Math.log(proportions[c]) + (-1.0 * totalBranchLength * rates[c]);
+            if (terms[c] > max) max = terms[c];
+        }
+        double sumExp = 0.0;
+        for (int c = 0; c < numCat; c++) sumExp += Math.exp(terms[c] - max);
+        return logFreq + max + Math.log(sumExp);
+    }
+
+    private static double totalBranchLength(String newick) {
+        double total = 0.0;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile(":([0-9.]+)").matcher(newick);
+        while (m.find()) {
+            total += Double.parseDouble(m.group(1));
+        }
+        return total;
+    }
 
     private static double referenceLogP(double[] rates, double[] proportions, int branchesWithoutMutation) {
         double logFreq = Math.log(0.25);
@@ -166,7 +211,7 @@ public class EmatGammaActiveSiteMarginalizationTest {
 
     private static double calculateLogP(String newick, SiteModel siteModel, int numSites, Mutation... mutations) {
         String[] allTaxa = {"TaxonA", "TaxonB", "TaxonC", "TaxonD"};
-        String sequence = repeat("A", numSites);
+        String sequence = repeat("A", numSites) + PAD;
 
         java.util.List<Sequence> sequences = new java.util.ArrayList<>();
         for (String taxon : allTaxa) {

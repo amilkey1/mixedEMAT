@@ -46,6 +46,13 @@ import mixedemat.operators.RootStateOperator;
  * a way the HKY sibling test cannot.
  */
 public class MutationOperatorsExpectedMutationCountGtrTest {
+    /**
+     * EmatLikelihood.initCore() needs a fully known constant pattern for every state, so every
+     * alignment here is padded with an all-A, all-C, all-G and all-T column. Nothing in this
+     * class asserts a likelihood value, so the padding only has to exist.
+     */
+    private static final String PAD = "ACGT";
+
 
     private static final int NUM_STATES = 4;
     private static final int MAX_MUTATIONS_PER_BRANCH = 10;
@@ -153,15 +160,19 @@ public class MutationOperatorsExpectedMutationCountGtrTest {
                 "substitutionModel", gtr, "constantSites", false);
 
         MutationClassOperator classOp = new MutationClassOperator();
-        classOp.initByName("tree", tree, "mutationStore", mcmcStore, "weight", 1.0);
+        classOp.initByName("tree", tree, "mutationStore", mcmcStore, "weight", 1.0,
+                "likelihood", mcmcLikelihood);
         MutationBranchOperator branchOp = new MutationBranchOperator();
-        branchOp.initByName("tree", tree, "mutationStore", mcmcStore, "weight", 1.0);
+        branchOp.initByName("tree", tree, "mutationStore", mcmcStore, "weight", 1.0,
+                "likelihood", mcmcLikelihood);
         MutationDetourOperator detourOp = new MutationDetourOperator();
         detourOp.initByName("tree", tree, "mutationStore", mcmcStore, "weight", 1.0);
         MutationTriangleOperator triangleOp = new MutationTriangleOperator();
-        triangleOp.initByName("tree", tree, "mutationStore", mcmcStore, "weight", 1.0);
+        triangleOp.initByName("tree", tree, "mutationStore", mcmcStore, "weight", 1.0,
+                "likelihood", mcmcLikelihood);
         RootStateOperator rootStateOp = new RootStateOperator();
-        rootStateOp.initByName("tree", tree, "mutationStore", mcmcStore, "weight", 1.0);
+        rootStateOp.initByName("tree", tree, "mutationStore", mcmcStore, "weight", 1.0,
+                "likelihood", mcmcLikelihood);
         MutationTimeOperator timeOp = new MutationTimeOperator();
         timeOp.initByName("tree", tree, "mutationStore", mcmcStore, "weight", 1.0);
 
@@ -384,7 +395,7 @@ public class MutationOperatorsExpectedMutationCountGtrTest {
         Object[] args = new Object[statesByTaxon.length * 2 + 2];
         for (int i = 0; i < statesByTaxon.length; i++) {
             args[i * 2] = "sequence";
-            args[i * 2 + 1] = new Sequence("Taxon" + (i + 1), statesByTaxon[i]);
+            args[i * 2 + 1] = new Sequence("Taxon" + (i + 1), statesByTaxon[i] + PAD);
         }
         args[args.length - 2] = "dataType";
         args[args.length - 1] = "nucleotide";

@@ -30,6 +30,14 @@ import static org.junit.Assert.assertEquals;
  */
 public class EmatMixedConstantAndActiveSiteInteractionTest {
 
+    /**
+     * What one copy of the padding contributes on the two-tip tree: four constant, fully
+     * observed sites under JC69, each log(1/4) - exitRate * treeLength with exitRate 1.
+     */
+    private double paddingOnlyLogP(double branchLength) {
+        return PAD.length() * (Math.log(0.25) - 1.0 * 2.0 * branchLength);
+    }
+
     @Test
     public void combinedCallMatchesSumOfSeparateCalls() {
         byte A = 0;
@@ -105,7 +113,10 @@ public class EmatMixedConstantAndActiveSiteInteractionTest {
         activeStore.addMutationToNode(leafNodeId(activeTree, "t2"), 0, A, C, 0.5);
         double activeOnlyLogP = activeOnly.calculateLogP();
 
-        double separateSum = constantOnlyLogP + activeOnlyLogP;
+        // each of the three alignments carries its own copy of the padding, so the two
+        // separate calls hold it twice while the combined call holds it once
+        double paddingOnlyLogP = paddingOnlyLogP(l);
+        double separateSum = constantOnlyLogP + activeOnlyLogP - paddingOnlyLogP;
 
         System.out.println("combinedLogP=" + combinedLogP);
         System.out.println("constantOnlyLogP=" + constantOnlyLogP);
@@ -155,11 +166,18 @@ public class EmatMixedConstantAndActiveSiteInteractionTest {
         return "ACGT".substring(code, code + 1);
     }
 
+    /**
+     * EmatLikelihood.initCore() needs a fully known constant pattern for every state, so every
+     * alignment is padded with an all-A, all-C, all-G and all-T column. They are ordinary
+     * observed constant sites, so each expected value carries their contribution.
+     */
+    private static final String PAD = "ACGT";
+
     private Alignment alignment(String s1, String s2) {
         Alignment data = new Alignment();
         data.initByName(
-                "sequence", new Sequence("t1", s1),
-                "sequence", new Sequence("t2", s2),
+                "sequence", new Sequence("t1", s1 + PAD),
+                "sequence", new Sequence("t2", s2 + PAD),
                 "dataType", "nucleotide");
         return data;
     }

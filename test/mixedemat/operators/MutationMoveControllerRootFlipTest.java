@@ -42,14 +42,21 @@ import mixedemat.mutations.MutationStore;
  * by Detour and later merged back together becomes eligible again on its own, tag or no tag.
  */
 public class MutationMoveControllerRootFlipTest {
+    /**
+     * EmatLikelihood.initCore() needs a fully known constant pattern for every state, so every
+     * alignment here is padded with an all-A, all-C, all-G and all-T column. Nothing in this
+     * class asserts a likelihood value, so the padding only has to exist.
+     */
+    private static final String PAD = "ACGT";
+
 
     private Alignment alignment(String s1, String s2, String s3, String s4) {
         Alignment data = new Alignment();
         data.initByName(
-                "sequence", new Sequence("t1", s1),
-                "sequence", new Sequence("t2", s2),
-                "sequence", new Sequence("t3", s3),
-                "sequence", new Sequence("t4", s4),
+                "sequence", new Sequence("t1", s1 + PAD),
+                "sequence", new Sequence("t2", s2 + PAD),
+                "sequence", new Sequence("t3", s3 + PAD),
+                "sequence", new Sequence("t4", s4 + PAD),
                 "dataType", "nucleotide");
         return data;
     }

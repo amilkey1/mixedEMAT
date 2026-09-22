@@ -18,6 +18,13 @@ import mixedemat.likelihood.EmatLikelihood;
  * to determine whether {@code EmatLikelihood} itself mishandles two mutations on one branch/site.
  */
 public class ConstantSiteRoundTripDirectDiagnosticTest {
+    /**
+     * EmatLikelihood.initCore() needs a fully known constant pattern for every state, so every
+     * alignment here is padded with an all-A, all-C, all-G and all-T column. Nothing in this
+     * class asserts a likelihood value, so the padding only has to exist.
+     */
+    private static final String PAD = "ACGT";
+
 
     @Test
     public void manualRoundTripOnLeafBranch() {
@@ -27,10 +34,10 @@ public class ConstantSiteRoundTripDirectDiagnosticTest {
 
         Alignment data = new Alignment();
         data.initByName(
-                "sequence", new Sequence("Taxon1", "G"),
-                "sequence", new Sequence("Taxon2", "G"),
-                "sequence", new Sequence("Taxon3", "G"),
-                "sequence", new Sequence("Taxon4", "G"),
+                "sequence", new Sequence("Taxon1", "G" + PAD),
+                "sequence", new Sequence("Taxon2", "G" + PAD),
+                "sequence", new Sequence("Taxon3", "G" + PAD),
+                "sequence", new Sequence("Taxon4", "G" + PAD),
                 "dataType", "nucleotide");
 
         TreeParser tree = new TreeParser();

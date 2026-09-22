@@ -5,6 +5,11 @@ import static org.junit.Assert.assertTrue;
 import java.util.ArrayList;
 import java.util.List;
 
+import beast.base.evolution.branchratemodel.StrictClockModel;
+import beast.base.evolution.sitemodel.SiteModel;
+import beast.base.evolution.substitutionmodel.JukesCantor;
+import beast.base.inference.parameter.RealParameter;
+import mixedemat.likelihood.EmatLikelihood;
 import org.junit.Test;
 
 import beast.base.evolution.alignment.Alignment;
@@ -36,6 +41,13 @@ import mixedemat.operators.MutationTriangleOperator;
  * pushMutationUp's and pushMutationDown's Hastings ratios.
  */
 public class MutationTriangleOperatorHastingsBalanceTest {
+    /**
+     * EmatLikelihood.initCore() needs a fully known constant pattern for every state, so every
+     * alignment here is padded with an all-A, all-C, all-G and all-T column. Nothing in this
+     * class asserts a likelihood value, so the padding only has to exist.
+     */
+    private static final String PAD = "ACGT";
+
 
     private static final int N_PAIRS = 50; // 100 taxa, 50 independent cherries
     private static final int N_ITERATIONS = 300_000;
@@ -44,7 +56,7 @@ public class MutationTriangleOperatorHastingsBalanceTest {
     private Alignment constantAlignment(int nPairs) {
         List<Sequence> sequences = new ArrayList<>();
         for (int i = 0; i < nPairs * 2; i++) {
-            sequences.add(new Sequence("t" + (i + 1), "A"));
+            sequences.add(new Sequence("t" + (i + 1), "A" + PAD));
         }
         Alignment data = new Alignment();
         data.initByName("sequence", sequences, "dataType", "nucleotide");
@@ -109,7 +121,8 @@ public class MutationTriangleOperatorHastingsBalanceTest {
         }
 
         MutationTriangleOperator triangleOp = new MutationTriangleOperator();
-        triangleOp.initByName("tree", tree, "mutationStore", store, "weight", 1.0);
+        triangleOp.initByName("tree", tree, "mutationStore", store, "weight", 1.0,
+                "likelihood", unknownBranchLikelihood(data, tree, store));
 
         Randomizer.setSeed(11);
 
@@ -161,5 +174,24 @@ public class MutationTriangleOperatorHastingsBalanceTest {
                         + "-- possible imbalance between pushMutationUp/pushMutationDown Hastings ratios: "
                         + "first-half mean=" + firstHalfMean + " second-half mean=" + secondHalfMean,
                 Math.abs(secondHalfMean - firstHalfMean) < 0.2 * range);
+    }
+
+    /**
+     * The mutation operators consult the likelihood to avoid placing mutations on branches
+     * where the site is unknown, so one has to exist even where the test does not score
+     * anything. Its log likelihood is never evaluated here.
+     */
+    private static EmatLikelihood unknownBranchLikelihood(Alignment data, TreeParser tree,
+            MutationStore store) {
+        JukesCantor jc = new JukesCantor();
+        jc.initAndValidate();
+        SiteModel siteModel = new SiteModel();
+        siteModel.initByName("substModel", jc);
+        StrictClockModel clock = new StrictClockModel();
+        clock.initByName("clock.rate", new RealParameter("1.0"));
+        EmatLikelihood likelihood = new EmatLikelihood();
+        likelihood.initByName("data", data, "tree", tree, "siteModel", siteModel,
+                "branchRateModel", clock, "mutationStore", store, "substitutionModel", jc);
+        return likelihood;
     }
 }

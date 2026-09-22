@@ -76,7 +76,8 @@ public class EmatMultiSiteMutationTest {
         };
 
         double expected = roundTripContribution(gtr, A, G, 0.2, 0.65)
-                + roundTripContribution(gtr, C, T, 0.15, 0.55);
+                + roundTripContribution(gtr, C, T, 0.15, 0.55)
+                + paddingLogP(gtr);
         assertEquals(expected, calculateLogP(gtr, sequences, mutations), DELTA);
     }
 
@@ -96,7 +97,8 @@ public class EmatMultiSiteMutationTest {
         };
 
         double expected = roundTripContribution(gtr, A, G, 0.1, 0.4)
-                + roundTripContribution(gtr, C, T, 0.2, 0.6);
+                + roundTripContribution(gtr, C, T, 0.2, 0.6)
+                + paddingLogP(gtr);
         assertEquals(expected, calculateLogP(gtr, sequences, mutations), DELTA);
     }
 
@@ -118,7 +120,8 @@ public class EmatMultiSiteMutationTest {
         };
 
         double expected = roundTripContribution(gtr, A, G, 0.25, 0.6)
-                + roundTripContribution(gtr, C, T, 0.1, 0.9);
+                + roundTripContribution(gtr, C, T, 0.1, 0.9)
+                + paddingLogP(gtr);
         assertEquals(expected, calculateLogP(gtr, sequences, mutations), DELTA);
     }
 
@@ -187,7 +190,30 @@ public class EmatMultiSiteMutationTest {
         return freqs;
     }
 
+
+    /**
+     * EmatLikelihood.initCore() needs a fully known constant pattern for every state, so every
+     * alignment here is padded with an all-A, all-C, all-G and all-T column. They are ordinary
+     * observed constant sites, so each expected value carries their contribution.
+     */
+    private static final String PAD = "ACGT";
+
+    /** The four padding columns: each constant and fully observed over the whole tree. */
+    private double paddingLogP(GTR gtr) {
+        double[] exitRate = exitRates(gtr);
+        double[] freq = gtr.getFrequencies();
+        double total = 0.0;
+        for (int state = 0; state < 4; state++) {
+            total += Math.log(freq[state]) - exitRate[state] * TOTAL_TREE_LENGTH;
+        }
+        return total;
+    }
+
     private static double calculateLogP(GTR gtr, String[] sequences, Mutation[] mutations) {
+        sequences = sequences.clone();
+        for (int i = 0; i < sequences.length; i++) {
+            sequences[i] = sequences[i] + PAD;
+        }
         Alignment data = new Alignment();
         data.initByName(
                 "sequence", new Sequence("Taxon1", sequences[0]),

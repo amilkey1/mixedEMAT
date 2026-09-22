@@ -322,11 +322,18 @@ public class EmatVsFelsensteinRealisticTreeMonteCarloTest {
 
     // ---- helpers ---------------------------------------------------------------------------
 
+    /**
+     * EmatLikelihood.initCore() needs a fully known constant pattern for every state, so every
+     * alignment is padded with an all-A, all-C, all-G and all-T column. Both likelihoods being
+     * compared see the same padding and score it identically, so the comparison is unaffected.
+     */
+    private static final String PAD = "ACGT";
+
     private Alignment alignment(String[] statesByTaxon) {
         Object[] args = new Object[statesByTaxon.length * 2 + 2];
         for (int i = 0; i < statesByTaxon.length; i++) {
             args[i * 2] = "sequence";
-            args[i * 2 + 1] = new Sequence("Taxon" + (i + 1), statesByTaxon[i]);
+            args[i * 2 + 1] = new Sequence("Taxon" + (i + 1), statesByTaxon[i] + PAD);
         }
         args[args.length - 2] = "dataType";
         args[args.length - 1] = "nucleotide";

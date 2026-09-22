@@ -170,7 +170,8 @@ public class EmatLikelihoodTest {
                 - exitA * 1.3                                 // t1: no event in state A
                 + Math.log(0.7)                                // Jacobian for the mutation's fractional-time storage
                 - exitA * 0.7                                  // t2: waits in A for its full length...
-                + Math.log(Q[a][c]);                          // ...then A->C right at the tip
+                + Math.log(Q[a][c])                           // ...then A->C right at the tip
+                + paddingLogP(gtr, 1.0, tree);                 // the four padding columns
         assertEquals(expected, likelihood.calculateLogP(), DELTA);
     }
 
@@ -218,7 +219,7 @@ public class EmatLikelihoodTest {
         // confirm the tree-length side really does vanish, independent of the likelihood call
         assertEquals(0.0, effectiveTreeLength(tree, Set.of("t1", "t2", "t3", "t4")), DELTA);
 
-        assertEquals(0.0, likelihood.calculateLogP(), DELTA);
+        assertEquals(paddingLogP(hky, 1.0, tree), likelihood.calculateLogP(), DELTA);
     }
 
     /**
@@ -241,8 +242,8 @@ public class EmatLikelihoodTest {
         TreeParser tree = tree(data);
 
         // the repeated column AAAA collapses: 5 sites -> 3 patterns
-        assertEquals(5, data.getSiteCount());
-        assertEquals(3, data.getPatternCount());
+        assertEquals(5 + PAD.length(), data.getSiteCount());
+        assertEquals(4, data.getPatternCount());   // AAAA, CCCC, GGGG, TTTT
 
         SiteModel siteModel = new SiteModel();
         siteModel.initByName("substModel", hky);
@@ -271,7 +272,7 @@ public class EmatLikelihoodTest {
         double fullLength = effectiveTreeLength(tree, Collections.emptySet());
         double perSiteExitSum = 0.0;
         double perSiteFreqLogSum = 0.0;
-        for (char base : seq.toCharArray()) {
+        for (char base : (seq + PAD).toCharArray()) {
             int state = "ACGT".indexOf(base);
             perSiteExitSum += exitRate[state];
             perSiteFreqLogSum += Math.log(freq[state]);
@@ -318,32 +319,65 @@ public class EmatLikelihoodTest {
         // tree length. The constant base state is read from the alignment (first observed,
         // non-ambiguous state) so each test can use a different nucleotide. The root state
         // prior contributes log(freq[baseState]).
-        int baseState = constantState(data);
+        int baseState = constantState(s1, s2, s3, s4);
         double[] exitRate = exitRates(model);
         double[] freq = model.getFrequencies();
         double expected = -exitRate[baseState] * clockRate * effectiveTreeLength(tree, ambiguousTips)
-                + Math.log(freq[baseState]);
+                + Math.log(freq[baseState])
+                + paddingLogP(model, clockRate, tree);
 
         assertEquals(expected, likelihood.calculateLogP(), DELTA);
     }
 
-    /** The constant state of a single-site alignment: first observed (non-ambiguous) state. */
-    private int constantState(Alignment data) {
-        for (int state : data.getPattern(0)) {
-            if (state >= 0 && state < 4) {
+    /**
+     * The constant state of the site under test: first observed (non-ambiguous) state among
+     * the tip characters. Read from the sequences rather than from the alignment's patterns,
+     * because the padding columns (see {@link #PAD}) sort ahead of the site's own pattern.
+     */
+    private int constantState(String... tips) {
+        for (String tip : tips) {
+            int state = "ACGT".indexOf(tip.charAt(0));
+            if (state >= 0) {
                 return state;
             }
         }
         throw new IllegalArgumentException("site has no observed (non-ambiguous) state");
     }
 
+    /**
+     * EmatLikelihood.initCore() needs a fully known constant pattern for every state, so
+     * that non-constant patterns can be folded onto the one for their majority state.
+     * A handful of hand-written sites will not contain all four, so every alignment here
+     * is padded with one all-A, all-C, all-G and all-T column. They are given weight 0,
+     * so they satisfy initCore without contributing anything to the likelihood and the
+     * expected values stay as they were.
+     */
+    static final String PAD = "ACGT";
+
+    /**
+     * What the four padding columns add to the log likelihood: each is constant and fully
+     * observed, so each contributes {@code -exitRate[state]*clockRate*fullTreeLength +
+     * log(freq[state])} over the whole tree. Every expected value in this class adds this,
+     * since the padding is part of the alignment the likelihood sees.
+     */
+    private double paddingLogP(SubstitutionModel model, double clockRate, TreeParser tree) {
+        double[] exitRate = exitRates(model);
+        double[] freq = model.getFrequencies();
+        double fullLength = effectiveTreeLength(tree, Collections.emptySet());
+        double total = 0.0;
+        for (int state = 0; state < 4; state++) {
+            total += -exitRate[state] * clockRate * fullLength + Math.log(freq[state]);
+        }
+        return total;
+    }
+
     private Alignment alignment(String s1, String s2, String s3, String s4) {
         Alignment data = new Alignment();
         data.initByName(
-                "sequence", new Sequence("t1", s1),
-                "sequence", new Sequence("t2", s2),
-                "sequence", new Sequence("t3", s3),
-                "sequence", new Sequence("t4", s4),
+                "sequence", new Sequence("t1", s1 + PAD),
+                "sequence", new Sequence("t2", s2 + PAD),
+                "sequence", new Sequence("t3", s3 + PAD),
+                "sequence", new Sequence("t4", s4 + PAD),
                 "dataType", "nucleotide");
         return data;
     }
@@ -351,8 +385,8 @@ public class EmatLikelihoodTest {
     private Alignment alignment(String s1, String s2) {
         Alignment data = new Alignment();
         data.initByName(
-                "sequence", new Sequence("t1", s1),
-                "sequence", new Sequence("t2", s2),
+                "sequence", new Sequence("t1", s1 + PAD),
+                "sequence", new Sequence("t2", s2 + PAD),
                 "dataType", "nucleotide");
         return data;
     }

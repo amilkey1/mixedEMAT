@@ -44,6 +44,13 @@ import mixedemat.operators.RootStateOperator;
  * moderate number of iterations (see MutationOperatorsExploreLongBranchPosteriorTest).
  */
 public class EmatLikelihoodConstantSiteCacheConsistencyTest {
+    /**
+     * EmatLikelihood.initCore() needs a fully known constant pattern for every state, so every
+     * alignment here is padded with an all-A, all-C, all-G and all-T column. Nothing in this
+     * class asserts a likelihood value, so the padding only has to exist.
+     */
+    private static final String PAD = "ACGT";
+
 
     private static final long SEED = 20260831L;
     private static final int ITERATIONS = 50_000;
@@ -91,15 +98,19 @@ public class EmatLikelihoodConstantSiteCacheConsistencyTest {
                 "substitutionModel", hky, "cacheMutationLikelihood", true);
 
         MutationClassOperator classOp = new MutationClassOperator();
-        classOp.initByName("tree", tree, "mutationStore", mutationStore, "weight", 1.0);
+        classOp.initByName("tree", tree, "mutationStore", mutationStore, "weight", 1.0,
+                "likelihood", withCache);
         MutationBranchOperator branchOp = new MutationBranchOperator();
-        branchOp.initByName("tree", tree, "mutationStore", mutationStore, "weight", 1.0);
+        branchOp.initByName("tree", tree, "mutationStore", mutationStore, "weight", 1.0,
+                "likelihood", withCache);
         MutationDetourOperator detourOp = new MutationDetourOperator();
         detourOp.initByName("tree", tree, "mutationStore", mutationStore, "weight", 1.0);
         MutationTriangleOperator triangleOp = new MutationTriangleOperator();
-        triangleOp.initByName("tree", tree, "mutationStore", mutationStore, "weight", 1.0);
+        triangleOp.initByName("tree", tree, "mutationStore", mutationStore, "weight", 1.0,
+                "likelihood", withCache);
         RootStateOperator rootStateOp = new RootStateOperator();
-        rootStateOp.initByName("tree", tree, "mutationStore", mutationStore, "weight", 1.0);
+        rootStateOp.initByName("tree", tree, "mutationStore", mutationStore, "weight", 1.0,
+                "likelihood", withCache);
         MutationTimeOperator timeOp = new MutationTimeOperator();
         timeOp.initByName("tree", tree, "mutationStore", mutationStore, "weight", 1.0);
 
@@ -169,6 +180,12 @@ public class EmatLikelihoodConstantSiteCacheConsistencyTest {
     }
 
     private void assertClose(double a, double b, String context) {
+        // two -Infinity results agree, but their difference is NaN, and NaN fails every
+        // comparison. A rejected proposal scores -Infinity whenever the mutation history is
+        // one the likelihood has no closed form for, so both paths land there together.
+        if (Double.compare(a, b) == 0) {
+            return;
+        }
         assertTrue("cached and uncached logP diverged at " + context + ": noCache=" + a
                         + " withCache=" + b + " diff=" + Math.abs(a - b),
                 Math.abs(a - b) < TOLERANCE);
@@ -184,7 +201,7 @@ public class EmatLikelihoodConstantSiteCacheConsistencyTest {
         Object[] a = new Object[statesByTaxon.length * 2 + 2];
         for (int i = 0; i < statesByTaxon.length; i++) {
             a[i * 2] = "sequence";
-            a[i * 2 + 1] = new Sequence("Taxon" + (i + 1), statesByTaxon[i]);
+            a[i * 2 + 1] = new Sequence("Taxon" + (i + 1), statesByTaxon[i] + PAD);
         }
         a[a.length - 2] = "dataType";
         a[a.length - 1] = "nucleotide";

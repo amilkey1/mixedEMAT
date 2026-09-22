@@ -5,6 +5,11 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertTrue;
 
+import beast.base.evolution.branchratemodel.StrictClockModel;
+import beast.base.evolution.sitemodel.SiteModel;
+import beast.base.evolution.substitutionmodel.JukesCantor;
+import beast.base.inference.parameter.RealParameter;
+import mixedemat.likelihood.EmatLikelihood;
 import org.junit.Test;
 
 import beast.base.evolution.alignment.Alignment;
@@ -29,6 +34,13 @@ import mixedemat.mutations.MutationStore;
  * {@code log(gapEndBeforeMove)}, off by {@code log(2)}).
  */
 public class RootUniformOperatorDualEligibleTest {
+    /**
+     * EmatLikelihood.initCore() needs a fully known constant pattern for every state, so every
+     * alignment here is padded with an all-A, all-C, all-G and all-T column. Nothing in this
+     * class asserts a likelihood value, so the padding only has to exist.
+     */
+    private static final String PAD = "ACGT";
+
 
     private static final byte A = 0;
     private static final byte C = 1;
@@ -40,8 +52,8 @@ public class RootUniformOperatorDualEligibleTest {
     private Alignment twoTaxonAlignment() {
         Alignment data = new Alignment();
         data.initByName(
-                "sequence", new Sequence("TaxonA", "A"),
-                "sequence", new Sequence("TaxonB", "A"),
+                "sequence", new Sequence("TaxonA", "A" + PAD),
+                "sequence", new Sequence("TaxonB", "A" + PAD),
                 "dataType", "nucleotide");
         return data;
     }
@@ -80,7 +92,8 @@ public class RootUniformOperatorDualEligibleTest {
         assertEquals(2, mutationCountBefore);
 
         RootUniformOperator op = new RootUniformOperator();
-        op.initByName("tree", tree, "mutationStore", store, "weight", 1.0);
+        op.initByName("tree", tree, "mutationStore", store, "weight", 1.0,
+                "likelihood", unknownBranchLikelihood(data, tree, store));
 
         Randomizer.setSeed(42);
         double logHastings = op.proposal();
@@ -120,5 +133,25 @@ public class RootUniformOperatorDualEligibleTest {
                             + "for this dual-eligible site (gapEnd = T_LEFT before the move)",
                     expectedRatio, logHastings, 1e-9);
         }
+    }
+
+    /**
+     * The mutation operators consult the likelihood to avoid placing mutations on branches
+     * where the site is unknown, so one has to exist even where the test does not score
+     * anything. Its log likelihood is never evaluated here.
+     */
+    private static EmatLikelihood unknownBranchLikelihood(Alignment data,
+            beast.base.evolution.tree.TreeParser tree,
+            MutationStore store) {
+        JukesCantor jc = new JukesCantor();
+        jc.initAndValidate();
+        SiteModel siteModel = new SiteModel();
+        siteModel.initByName("substModel", jc);
+        StrictClockModel clock = new StrictClockModel();
+        clock.initByName("clock.rate", new RealParameter("1.0"));
+        EmatLikelihood likelihood = new EmatLikelihood();
+        likelihood.initByName("data", data, "tree", tree, "siteModel", siteModel,
+                "branchRateModel", clock, "mutationStore", store, "substitutionModel", jc);
+        return likelihood;
     }
 }

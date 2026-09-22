@@ -115,6 +115,12 @@ public class EmatLikelihood extends TreeLikelihood {
 	}
 
 	protected void initCore() {
+		// +I adds a zero-rate category, so it changes the category count. calculateLogP()
+		// decides between the single rate and the gamma path on that count, and so does
+		// the core chosen below, so it has to be settled before either reads it -- this
+		// runs from super.initAndValidate(), which is before initAndValidate() gets to it
+		m_siteModel.setPropInvariantIsCategory(true);
+
 		final int nodeCount = treeInput.get().getNodeCount();
 		final int patternCount = dataInput.get().getPatternCount();
 		final Alignment data = dataInput.get();

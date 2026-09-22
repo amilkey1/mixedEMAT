@@ -108,10 +108,20 @@ public class EmatRoundTripMutationTest {
 
     // ---- helpers ------------------------------------------------------------------
 
+    /**
+     * EmatLikelihood.initCore() needs a fully known constant pattern for every state, so the
+     * all-A alignment is padded with an all-A, all-C, all-G and all-T column. They are
+     * ordinary observed constant sites, so every expected value carries their contribution.
+     */
+    private static final String PAD = "ACGT";
+
+    /** One constant, fully observed site under JC69: log(freq) - exitRate * treeLength. */
+    private static final double PADDING_LOG_P = PAD.length() * (Math.log(0.25) - 1.0 * TOTAL_TREE_LENGTH);
+
     private static double expectedLogP(int nMutations) {
         double exitRate = 1.0; // JC69: state-independent exit rate
         double logQ = Math.log(1.0 / 3.0); // JC69: off-diagonal rate
-        return Math.log(0.25) - exitRate * TOTAL_TREE_LENGTH + nMutations * logQ;
+        return Math.log(0.25) - exitRate * TOTAL_TREE_LENGTH + nMutations * logQ + PADDING_LOG_P;
     }
 
     private static Mutation mutation(String taxon, double time, byte fromState, byte toState) {
@@ -121,11 +131,11 @@ public class EmatRoundTripMutationTest {
     private static double calculateLogP(Mutation... mutations) {
         Alignment data = new Alignment();
         data.initByName(
-                "sequence", new Sequence("Taxon1", "A"),
-                "sequence", new Sequence("Taxon2", "A"),
-                "sequence", new Sequence("Taxon3", "A"),
-                "sequence", new Sequence("Taxon4", "A"),
-                "sequence", new Sequence("Taxon5", "A"),
+                "sequence", new Sequence("Taxon1", "A" + PAD),
+                "sequence", new Sequence("Taxon2", "A" + PAD),
+                "sequence", new Sequence("Taxon3", "A" + PAD),
+                "sequence", new Sequence("Taxon4", "A" + PAD),
+                "sequence", new Sequence("Taxon5", "A" + PAD),
                 "dataType", "nucleotide");
 
         TreeParser tree = new TreeParser();

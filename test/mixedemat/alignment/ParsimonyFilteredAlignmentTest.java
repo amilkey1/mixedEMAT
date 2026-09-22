@@ -24,14 +24,20 @@ import beast.base.evolution.alignment.Sequence;
  *   t5       A  A  N  T |  N  N  A  C |  G  C   C   -  |  -
  *
  *   constant sites            : c0(AAAAA) c1(AAAAA) c2(AAAAN) c3(T-TTT) c12(AN-N-)
- *   informative variable sites: c4(AAGGN) c5(AAGGN) c6(CCTTA) c7(GGAAC) c11(AAAC-)
- *   uninformative variable    : c8(AAACG) c9(AAAAC) c10(AAAAC)
+ *   informative variable sites: c4(AAGGN) c5(AAGGN) c6(CCTTA) c7(GGAAC) c8(AAACG) c11(AAAC-)
+ *   uninformative variable    : c9(AAAAC) c10(AAAAC)
  * </pre>
  *
  * <p>c12 is a "singleton + ambiguity" column: exactly one taxon carries a real base
  * (A) while the rest are {@code N}/{@code -}. Since ambiguous codes are ignored, only
  * one state is observed, so the site is <b>constant</b> and must not be treated as an
  * informative or uninformative variable site.
+ *
+ * <p>c8 (A,A,A,C,G) has two taxa differing from the majority, each in its own state. By
+ * the classic rule it is uninformative, since only A appears twice or more, but
+ * MutationStore would seed it with two mutations on two different tip branches. A variable
+ * site only stays on the EMAT side when a single taxon differs, so c8 goes to the
+ * informative group.
  *
  * <p>c11 is a non-constant site (two real states, A and C) that would otherwise be
  * parsimony-<em>un</em>informative (only A appears &ge;2 times), but it also carries an
@@ -88,22 +94,24 @@ public class ParsimonyFilteredAlignmentTest {
 
     @Test
     public void keepsInformativeVariableSites() {
-        // c4, c5, c6, c7, c11 -> 5 sites; patterns AAGGN(x2), CCTTA, GGAAC, AAAC- -> 4 patterns.
-        // c11 joins this group despite not being parsimony-informative by the standard rule,
-        // because it is non-constant and carries an unknown (see class-level comment).
+        // c4, c5, c6, c7, c8, c11 -> 6 sites;
+        // patterns AAGGN(x2), CCTTA, GGAAC, AAACG, AAAC- -> 5 patterns.
+        // c8 and c11 join this group despite not being parsimony-informative by the standard
+        // rule: c8 has two taxa differing from the majority, c11 carries an unknown. Neither
+        // can be left to the EMAT side (see class-level comment).
         ParsimonyFilteredAlignment filtered = filter(false, true);
-        assertEquals(5, filtered.getSiteCount());
-        assertEquals(4, filtered.getPatternCount());
+        assertEquals(6, filtered.getSiteCount());
+        assertEquals(5, filtered.getPatternCount());
     }
 
     @Test
     public void keepsUninformativeVariableSites() {
-        // c8, c9, c10 -> 3 sites; patterns AAACG, AAAAC(x2) -> 2 patterns.
-        // c11 is excluded here (moved to the informative group instead) despite being
-        // parsimony-uninformative, because it carries an unknown.
+        // c9, c10 -> 2 sites; pattern AAAAC(x2) -> 1 pattern. Only sites where exactly one
+        // taxon differs from the majority, with nothing unknown, land here, since those are
+        // the ones MutationStore seeds with a single mutation. c8 and c11 are both excluded.
         ParsimonyFilteredAlignment filtered = filter(false, false);
-        assertEquals(3, filtered.getSiteCount());
-        assertEquals(2, filtered.getPatternCount());
+        assertEquals(2, filtered.getSiteCount());
+        assertEquals(1, filtered.getPatternCount());
     }
 
     @Test
@@ -138,6 +146,35 @@ public class ParsimonyFilteredAlignmentTest {
         uninformative.setID("uninformative");
         uninformative.initByName("alignment", data, "keepConstant", false, "keepInformative", false);
         // no real site landed here -- only the empty-selection zero-weight placeholder
+        assertEquals(1, uninformative.getSiteCount());
+        assertEquals(0, uninformative.getPatternWeight(0));
+    }
+
+    @Test
+    public void twoDerivedTipsMoveToInformativeGroup() {
+        // A, A, A, C, G: two taxa differ from the majority, each in its own state. Only A
+        // appears twice or more, so the classic parsimony rule calls this uninformative --
+        // but MutationStore seeds one mutation per taxon differing from the majority, so it
+        // would arrive on the EMAT side carrying two. It must go to the informative group.
+        Alignment data = new Alignment();
+        data.initByName(
+                "sequence", new Sequence("t1", "A"),
+                "sequence", new Sequence("t2", "A"),
+                "sequence", new Sequence("t3", "A"),
+                "sequence", new Sequence("t4", "C"),
+                "sequence", new Sequence("t5", "G"),
+                "dataType", "nucleotide");
+
+        ParsimonyFilteredAlignment informative = new ParsimonyFilteredAlignment();
+        informative.setID("informative");
+        informative.initByName("alignment", data, "keepConstant", false, "keepInformative", true);
+        assertEquals(1, informative.getSiteCount());
+        assertEquals(1, informative.getPatternWeight(0));
+
+        ParsimonyFilteredAlignment uninformative = new ParsimonyFilteredAlignment();
+        uninformative.setID("uninformative");
+        uninformative.initByName("alignment", data, "keepConstant", false, "keepInformative", false);
+        // nothing real landed here -- only the empty-selection zero-weight placeholder
         assertEquals(1, uninformative.getSiteCount());
         assertEquals(0, uninformative.getPatternWeight(0));
     }

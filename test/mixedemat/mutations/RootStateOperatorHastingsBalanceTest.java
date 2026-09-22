@@ -5,6 +5,11 @@ import static org.junit.Assert.assertTrue;
 import java.util.ArrayList;
 import java.util.List;
 
+import beast.base.evolution.branchratemodel.StrictClockModel;
+import beast.base.evolution.sitemodel.SiteModel;
+import beast.base.evolution.substitutionmodel.JukesCantor;
+import beast.base.inference.parameter.RealParameter;
+import mixedemat.likelihood.EmatLikelihood;
 import org.junit.Test;
 
 import beast.base.evolution.alignment.Alignment;
@@ -41,6 +46,13 @@ import mixedemat.operators.RootStateOperator;
  * imbalance between proposeUp's and proposeDown's Hastings ratios.
  */
 public class RootStateOperatorHastingsBalanceTest {
+    /**
+     * EmatLikelihood.initCore() needs a fully known constant pattern for every state, so every
+     * alignment here is padded with an all-A, all-C, all-G and all-T column. Nothing in this
+     * class asserts a likelihood value, so the padding only has to exist.
+     */
+    private static final String PAD = "ACGT";
+
 
     private static final int N_SITES = 100;
     private static final int N_ITERATIONS = 300_000;
@@ -52,6 +64,7 @@ public class RootStateOperatorHastingsBalanceTest {
     private Alignment constantAlignment(int nSites) {
         StringBuilder seq = new StringBuilder();
         for (int i = 0; i < nSites; i++) seq.append('A');
+        seq.append(PAD);
         String s = seq.toString();
         Alignment data = new Alignment();
         data.initByName(
@@ -110,7 +123,8 @@ public class RootStateOperatorHastingsBalanceTest {
         }
 
         RootStateOperator rootStateOp = new RootStateOperator();
-        rootStateOp.initByName("tree", tree, "mutationStore", store, "weight", 1.0);
+        rootStateOp.initByName("tree", tree, "mutationStore", store, "weight", 1.0,
+                "likelihood", unknownBranchLikelihood(data, tree, store));
 
         Randomizer.setSeed(23);
 
@@ -166,5 +180,24 @@ public class RootStateOperatorHastingsBalanceTest {
                         + "between proposeUp/proposeDown Hastings ratios: "
                         + "first-half mean=" + firstHalfMean + " second-half mean=" + secondHalfMean,
                 Math.abs(secondHalfMean - firstHalfMean) < 0.2 * firstHalfMean);
+    }
+
+    /**
+     * The mutation operators consult the likelihood to avoid placing mutations on branches
+     * where the site is unknown, so one has to exist even where the test does not score
+     * anything. Its log likelihood is never evaluated here.
+     */
+    private static EmatLikelihood unknownBranchLikelihood(Alignment data, TreeParser tree,
+            MutationStore store) {
+        JukesCantor jc = new JukesCantor();
+        jc.initAndValidate();
+        SiteModel siteModel = new SiteModel();
+        siteModel.initByName("substModel", jc);
+        StrictClockModel clock = new StrictClockModel();
+        clock.initByName("clock.rate", new RealParameter("1.0"));
+        EmatLikelihood likelihood = new EmatLikelihood();
+        likelihood.initByName("data", data, "tree", tree, "siteModel", siteModel,
+                "branchRateModel", clock, "mutationStore", store, "substitutionModel", jc);
+        return likelihood;
     }
 }

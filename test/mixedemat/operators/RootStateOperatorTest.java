@@ -3,6 +3,11 @@ package mixedemat.operators;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
+import beast.base.evolution.branchratemodel.StrictClockModel;
+import beast.base.evolution.sitemodel.SiteModel;
+import beast.base.evolution.substitutionmodel.JukesCantor;
+import beast.base.inference.parameter.RealParameter;
+import mixedemat.likelihood.EmatLikelihood;
 import org.junit.Test;
 
 import beast.base.evolution.alignment.Alignment;
@@ -28,16 +33,23 @@ import mixedemat.mutations.MutationStore;
  * </ul>
  */
 public class RootStateOperatorTest {
+    /**
+     * EmatLikelihood.initCore() needs a fully known constant pattern for every state, so every
+     * alignment here is padded with an all-A, all-C, all-G and all-T column. Nothing in this
+     * class asserts a likelihood value, so the padding only has to exist.
+     */
+    private static final String PAD = "ACGT";
+
 
     private static final double DELTA = 1e-9;
 
     private Alignment alignment(String s1, String s2, String s3, String s4) {
         Alignment data = new Alignment();
         data.initByName(
-                "sequence", new Sequence("t1", s1),
-                "sequence", new Sequence("t2", s2),
-                "sequence", new Sequence("t3", s3),
-                "sequence", new Sequence("t4", s4),
+                "sequence", new Sequence("t1", s1 + PAD),
+                "sequence", new Sequence("t2", s2 + PAD),
+                "sequence", new Sequence("t3", s3 + PAD),
+                "sequence", new Sequence("t4", s4 + PAD),
                 "dataType", "nucleotide");
         return data;
     }
@@ -58,9 +70,10 @@ public class RootStateOperatorTest {
         return store;
     }
 
-    private RootStateOperator operator(TreeParser tree, MutationStore store) {
+    private RootStateOperator operator(Alignment data, TreeParser tree, MutationStore store) {
         RootStateOperator op = new RootStateOperator();
-        op.initByName("tree", tree, "mutationStore", store, "weight", 1.0);
+        op.initByName("tree", tree, "mutationStore", store, "weight", 1.0,
+                "likelihood", unknownBranchLikelihood(data, tree, store));
         return op;
     }
 
@@ -80,7 +93,7 @@ public class RootStateOperatorTest {
         Alignment data = alignment("A", "A", "A", "A");
         TreeParser tree = tree(data);
         MutationStore store = mutationStore(data, tree);
-        RootStateOperator op = operator(tree, store);
+        RootStateOperator op = operator(data, tree, store);
 
         byte before = store.getRootState(0);
         Randomizer.setSeed(1);
@@ -101,7 +114,7 @@ public class RootStateOperatorTest {
         Alignment data = alignment("A", "A", "A", "A");
         TreeParser tree = tree(data);
         MutationStore store = mutationStore(data, tree);
-        RootStateOperator op = operator(tree, store);
+        RootStateOperator op = operator(data, tree, store);
 
         byte originalRoot = store.getRootState(0);
         int leftId = tree.getRoot().getLeft().getNr();
@@ -127,7 +140,7 @@ public class RootStateOperatorTest {
         Alignment data = alignment("A", "C", "A", "A");
         TreeParser tree = tree(data);
         MutationStore store = mutationStore(data, tree);
-        RootStateOperator op = operator(tree, store);
+        RootStateOperator op = operator(data, tree, store);
 
         Randomizer.setSeed(3);
         double logHastings = op.proposeUp(0.5);
@@ -149,7 +162,7 @@ public class RootStateOperatorTest {
         Alignment data = alignment("A", "A", "A", "A"); // single site
         TreeParser tree = tree(data);
         MutationStore store = mutationStore(data, tree);
-        RootStateOperator op = operator(tree, store);
+        RootStateOperator op = operator(data, tree, store);
 
         // block both of the root's children at t=0 for the only site -> nothing eligible
         int leftId = tree.getRoot().getLeft().getNr();
@@ -159,5 +172,24 @@ public class RootStateOperatorTest {
 
 		// move is invalid when the children have mutations at time 0s
         assertEquals(Double.NEGATIVE_INFINITY, op.proposeUp(0.5), DELTA);
+    }
+
+    /**
+     * The mutation operators consult the likelihood to avoid placing mutations on branches
+     * where the site is unknown, so one has to exist even where the test does not score
+     * anything. Its log likelihood is never evaluated here.
+     */
+    private static EmatLikelihood unknownBranchLikelihood(Alignment data, TreeParser tree,
+            MutationStore store) {
+        JukesCantor jc = new JukesCantor();
+        jc.initAndValidate();
+        SiteModel siteModel = new SiteModel();
+        siteModel.initByName("substModel", jc);
+        StrictClockModel clock = new StrictClockModel();
+        clock.initByName("clock.rate", new RealParameter("1.0"));
+        EmatLikelihood likelihood = new EmatLikelihood();
+        likelihood.initByName("data", data, "tree", tree, "siteModel", siteModel,
+                "branchRateModel", clock, "mutationStore", store, "substitutionModel", jc);
+        return likelihood;
     }
 }

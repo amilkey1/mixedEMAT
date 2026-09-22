@@ -46,6 +46,14 @@ import mixedemat.mutations.MutationStore;
  */
 public class EmatInformativeSiteModelSeparationTest {
 
+    /**
+     * EmatLikelihood.initCore() needs a fully known constant pattern for every state, so every
+     * alignment is padded with an all-A, all-C, all-G and all-T column. They are ordinary
+     * observed constant sites, so each expected value carries their contribution.
+     */
+    private static final String PAD = "ACGT";
+
+
     private static final double DELTA = 1e-12;
 
     @Test
@@ -176,8 +184,8 @@ public class EmatInformativeSiteModelSeparationTest {
     }
 
     private static Alignment twoTaxonConstantAlignment() {
-        Sequence s1 = new Sequence("A", "AAAA");
-        Sequence s2 = new Sequence("B", "AAAA");
+        Sequence s1 = new Sequence("A", "AAAA" + PAD);
+        Sequence s2 = new Sequence("B", "AAAA" + PAD);
         Alignment data = new Alignment();
         data.initByName("sequence", s1, "sequence", s2, "dataType", "nucleotide");
         return data;

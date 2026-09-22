@@ -54,6 +54,13 @@ import mixedemat.operators.RootStateOperator;
  * could be muddied by e.g. one run getting unlucky with more expensive proposals.
  */
 public class EmatLikelihoodConstantSiteCacheBenchmark {
+    /**
+     * EmatLikelihood.initCore() needs a fully known constant pattern for every state, so every
+     * alignment here is padded with an all-A, all-C, all-G and all-T column. Nothing in this
+     * class asserts a likelihood value, so the padding only has to exist.
+     */
+    private static final String PAD = "ACGT";
+
 
     private static final long SEED = 20260831L;
     private static final int WARMUP_ITERATIONS = 2_000;
@@ -136,15 +143,19 @@ public class EmatLikelihoodConstantSiteCacheBenchmark {
                 "substitutionModel", gtr, "cacheMutationLikelihood", cache);
 
         MutationClassOperator classOp = new MutationClassOperator();
-        classOp.initByName("tree", tree, "mutationStore", mutationStore, "weight", 1.0);
+        classOp.initByName("tree", tree, "mutationStore", mutationStore, "weight", 1.0,
+                "likelihood", likelihood);
         MutationBranchOperator branchOp = new MutationBranchOperator();
-        branchOp.initByName("tree", tree, "mutationStore", mutationStore, "weight", 1.0);
+        branchOp.initByName("tree", tree, "mutationStore", mutationStore, "weight", 1.0,
+                "likelihood", likelihood);
         MutationDetourOperator detourOp = new MutationDetourOperator();
         detourOp.initByName("tree", tree, "mutationStore", mutationStore, "weight", 1.0);
         MutationTriangleOperator triangleOp = new MutationTriangleOperator();
-        triangleOp.initByName("tree", tree, "mutationStore", mutationStore, "weight", 1.0);
+        triangleOp.initByName("tree", tree, "mutationStore", mutationStore, "weight", 1.0,
+                "likelihood", likelihood);
         RootStateOperator rootStateOp = new RootStateOperator();
-        rootStateOp.initByName("tree", tree, "mutationStore", mutationStore, "weight", 1.0);
+        rootStateOp.initByName("tree", tree, "mutationStore", mutationStore, "weight", 1.0,
+                "likelihood", likelihood);
         MutationTimeOperator timeOp = new MutationTimeOperator();
         timeOp.initByName("tree", tree, "mutationStore", mutationStore, "weight", 1.0);
         Operator[] operators = {classOp, branchOp, detourOp, triangleOp, rootStateOp, timeOp};
@@ -205,7 +216,7 @@ public class EmatLikelihoodConstantSiteCacheBenchmark {
         Object[] args = new Object[taxaAndSequences.length * 2 + 2];
         for (int i = 0; i < taxaAndSequences.length; i++) {
             args[i * 2] = "sequence";
-            args[i * 2 + 1] = new Sequence(taxaAndSequences[i][0], taxaAndSequences[i][1]);
+            args[i * 2 + 1] = new Sequence(taxaAndSequences[i][0], taxaAndSequences[i][1] + PAD);
         }
         args[args.length - 2] = "dataType";
         args[args.length - 1] = "nucleotide";

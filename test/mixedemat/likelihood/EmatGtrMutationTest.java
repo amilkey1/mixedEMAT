@@ -67,7 +67,8 @@ public class EmatGtrMutationTest {
     public void zeroMutationBaselineMatchesClosedForm() {
         GTR gtr = newGtr();
         double[] exitRate = exitRates(gtr);
-        double expected = Math.log(gtr.getFrequencies()[A]) - exitRate[A] * TOTAL_TREE_LENGTH;
+        double expected = Math.log(gtr.getFrequencies()[A]) - exitRate[A] * TOTAL_TREE_LENGTH
+                + paddingLogP(gtr);
         assertEquals(expected, calculateLogP(gtr, allA(), noMutations()), DELTA);
     }
 
@@ -177,7 +178,8 @@ public class EmatGtrMutationTest {
         // 7 branches stay A for their full length.
         double expected = Math.log(gtr.getFrequencies()[A])
                 - exitRate[A] * (TOTAL_TREE_LENGTH - 1.0) // the 7 non-mutating branches
-                - exitRate[A] * t1 - exitRate[G] * (1.0 - t1) + Math.log(Q[A][G]);
+                - exitRate[A] * t1 - exitRate[G] * (1.0 - t1) + Math.log(Q[A][G])
+                + paddingLogP(gtr);
 
         assertEquals(expected, logP, DELTA);
     }
@@ -197,7 +199,8 @@ public class EmatGtrMutationTest {
                 - exitRate[A] * t1
                 - exitRate[G] * (t2 - t1)
                 - exitRate[A] * (1.0 - t2)
-                + Math.log(Q[A][G]) + Math.log(Q[G][A]);
+                + Math.log(Q[A][G]) + Math.log(Q[G][A])
+                + paddingLogP(gtr);
     }
 
     /**
@@ -213,7 +216,8 @@ public class EmatGtrMutationTest {
                 - exitRate[A] * t1
                 - exitRate[mid] * (t2 - t1)
                 - exitRate[end] * (1.0 - t2)
-                + Math.log(Q[A][mid]) + Math.log(Q[mid][end]);
+                + Math.log(Q[A][mid]) + Math.log(Q[mid][end])
+                + paddingLogP(gtr);
     }
 
     /** Per-state exit rate exitRate[s] = -Q[s][s], reconstructed from the model's eigen decomposition. */
@@ -266,7 +270,30 @@ public class EmatGtrMutationTest {
         return freqs;
     }
 
+
+    /**
+     * EmatLikelihood.initCore() needs a fully known constant pattern for every state, so every
+     * alignment here is padded with an all-A, all-C, all-G and all-T column. They are ordinary
+     * observed constant sites, so each expected value carries their contribution.
+     */
+    private static final String PAD = "ACGT";
+
+    /** The four padding columns: each constant and fully observed over the whole tree. */
+    private double paddingLogP(GTR gtr) {
+        double[] exitRate = exitRates(gtr);
+        double[] freq = gtr.getFrequencies();
+        double total = 0.0;
+        for (int state = 0; state < 4; state++) {
+            total += Math.log(freq[state]) - exitRate[state] * TOTAL_TREE_LENGTH;
+        }
+        return total;
+    }
+
     private static double calculateLogP(GTR gtr, String[] sequences, Mutation[] mutations) {
+        sequences = sequences.clone();
+        for (int i = 0; i < sequences.length; i++) {
+            sequences[i] = sequences[i] + PAD;
+        }
         String[] taxa = {"Taxon1", "Taxon2", "Taxon3", "Taxon4", "Taxon5"};
         Alignment data = new Alignment();
         data.initByName(
