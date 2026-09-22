@@ -10,6 +10,7 @@ import org.junit.Test;
 import beast.base.evolution.alignment.Alignment;
 import beast.base.evolution.alignment.Sequence;
 import beast.base.evolution.branchratemodel.StrictClockModel;
+import beast.base.evolution.likelihood.TreeLikelihood;
 import beast.base.evolution.sitemodel.SiteModel;
 import beast.base.evolution.substitutionmodel.GTR;
 import beast.base.evolution.tree.Node;
@@ -31,17 +32,24 @@ import mixedemat.mutations.MutationStore;
  *
  * <pre>
  *   P(data) = sum over root states r of [ freq(r) * P(r-&gt;obs1, l1) * P(r-&gt;obs2, l2) ]
- *           = sum over r of the integral, over every explicit per-branch mutation history,
- *             of EmatLikelihood's joint density (which is exactly zero for any history that
- *             does not reproduce the observed tip states)
+ *           = sum over r of the integral, over every explicit per-branch mutation history
+ *             CONSISTENT WITH THE OBSERVED TIPS, of EmatLikelihood's joint density
  * </pre>
+ *
+ * <p>{@code EmatLikelihood.calculateLogP()} itself no longer enforces that consistency --
+ * the check was intentionally removed for performance (see df75d94, "removed extra check
+ * history consistency function to speed things up"), so it now returns a finite density for
+ * a history regardless of whether it reproduces the observed tips. This test therefore
+ * filters candidate draws against the observed tip states itself before scoring them, rather
+ * than relying on {@code calculateLogP()} to return {@code -Infinity} for the inconsistent
+ * ones.
  *
  * <p>This test estimates that integral by self-normalized importance sampling: for each of
  * the 4 possible root states, it draws random candidate mutation histories on each branch
  * from an easy-to-evaluate proposal (mutation count ~ truncated Poisson, times ~ sorted
  * uniforms, destination states ~ uniform over the 3 alternatives), evaluates
- * {@code EmatLikelihood.calculateLogP()} on each candidate (built via real
- * {@link MutationStore} calls, exactly as MCMC operators would), and averages
+ * {@code EmatLikelihood.calculateLogP()} on each candidate that reproduces the observed tips
+ * (built via real {@link MutationStore} calls, exactly as MCMC operators would), and averages
  * exp(logP)/proposalDensity. Summed over root states, the Monte Carlo estimate should
  * converge to the true marginal likelihood computed independently via matrix exponentials.
  */
@@ -55,15 +63,7 @@ public class EmatVsFelsensteinMonteCarloTest {
 
     @Test
     public void ematJointDensityIntegratesToStandardMarginalLikelihood() {
-        GTR gtr = new GTR();
-        gtr.initByName(
-                "rateAC", new RealParameter("1.4"),
-                "rateAG", new RealParameter("3.0"),
-                "rateAT", new RealParameter("0.8"),
-                "rateCG", new RealParameter("1.1"),
-                "rateCT", new RealParameter("2.6"),
-                "rateGT", new RealParameter("1.0"),
-                "frequencies", frequencies("0.4 0.15 0.3 0.15"));
+        GTR gtr = newGtr();
 
         double l1 = 0.15;
         double l2 = 0.25;
@@ -100,19 +100,20 @@ public class EmatVsFelsensteinMonteCarloTest {
         clearMutations(mutationStore, t1NodeId);
         clearMutations(mutationStore, t2NodeId);
 
-        double[] frequencies = gtr.getFrequencies();
-
-        // ground truth: standard BEAST pruning-algorithm marginal likelihood, via the actual
-        // transition-probability matrices the substitution model would hand a real TreeLikelihood
-        double[] p1 = new double[NUM_STATES * NUM_STATES];
-        double[] p2 = new double[NUM_STATES * NUM_STATES];
-        gtr.getTransitionProbabilities(tree.getRoot(), l1, 0.0, 1.0, p1);
-        gtr.getTransitionProbabilities(tree.getRoot(), l2, 0.0, 1.0, p2);
-
-        double trueLikelihood = 0.0;
-        for (int r = 0; r < NUM_STATES; r++) {
-            trueLikelihood += frequencies[r] * p1[r * NUM_STATES + obs1] * p2[r * NUM_STATES + obs2];
-        }
+        // ground truth: a plain, unaugmented TreeLikelihood on the same padded alignment --
+        // EmatLikelihood.calculateLogP() scores the padding sites too (they're ordinary
+        // patterns in the same alignment), so the reference value has to include them as
+        // well, the same way the other EmatVsFelsenstein* tests do, or the two aren't
+        // comparable
+        SiteModel siteModel2 = new SiteModel();
+        siteModel2.initByName("substModel", newGtr());
+        StrictClockModel clock2 = new StrictClockModel();
+        clock2.initByName("clock.rate", new RealParameter("1.0"));
+        TreeParser tree2 = tree(data, "(t1:" + l1 + ",t2:" + l2 + "):0.0");
+        TreeLikelihood plainLikelihood = new TreeLikelihood();
+        plainLikelihood.initByName("data", data, "tree", tree2, "siteModel", siteModel2,
+                "branchRateModel", clock2);
+        double trueLikelihood = Math.exp(plainLikelihood.calculateLogP());
 
         // Monte Carlo estimate of the same quantity, built entirely from EmatLikelihood.calculateLogP()
         Random rand = new Random(SEED);
@@ -136,13 +137,23 @@ public class EmatVsFelsensteinMonteCarloTest {
                 BranchDraw draw1 = drawBranchHistory(r, rand, poissonPmf, poissonCdfAtMax);
                 BranchDraw draw2 = drawBranchHistory(r, rand, poissonPmf, poissonCdfAtMax);
 
-                applyDraw(mutationStore, t1NodeId, site, r, draw1);
-                applyDraw(mutationStore, t2NodeId, site, r, draw2);
-
-                double logDensity = likelihood.calculateLogP();
                 double weight = 0.0;
-                if (!Double.isInfinite(logDensity)) {
-                    weight = Math.exp(logDensity - draw1.logProposalDensity - draw2.logProposalDensity);
+                byte end1 = draw1.n > 0 ? draw1.toStates[draw1.n - 1] : r;
+                byte end2 = draw2.n > 0 ? draw2.toStates[draw2.n - 1] : r;
+                // EmatLikelihood.calculateLogP() no longer rejects a drawn history that fails
+                // to reproduce the observed tips -- that check was intentionally removed for
+                // performance (see df75d94, "removed extra check history consistency function
+                // to speed things up") -- so the importance-sampling estimator has to filter
+                // those draws itself to still estimate the data-conditioned marginal
+                // likelihood rather than an unconditioned one.
+                if (end1 == obs1 && end2 == obs2) {
+                    applyDraw(mutationStore, t1NodeId, site, r, draw1);
+                    applyDraw(mutationStore, t2NodeId, site, r, draw2);
+
+                    double logDensity = likelihood.calculateLogP();
+                    if (!Double.isInfinite(logDensity)) {
+                        weight = Math.exp(logDensity - draw1.logProposalDensity - draw2.logProposalDensity);
+                    }
                 }
                 sumWeight += weight;
                 sumWeightSq += weight * weight;
@@ -277,6 +288,19 @@ public class EmatVsFelsensteinMonteCarloTest {
     }
 
     // ---- helpers (mirroring EmatLikelihoodTest's helpers) -------------------------------
+
+    private GTR newGtr() {
+        GTR gtr = new GTR();
+        gtr.initByName(
+                "rateAC", new RealParameter("1.4"),
+                "rateAG", new RealParameter("3.0"),
+                "rateAT", new RealParameter("0.8"),
+                "rateCG", new RealParameter("1.1"),
+                "rateCT", new RealParameter("2.6"),
+                "rateGT", new RealParameter("1.0"),
+                "frequencies", frequencies("0.4 0.15 0.3 0.15"));
+        return gtr;
+    }
 
     private int leafNodeId(TreeParser tree, String taxon) {
         for (Node leaf : tree.getExternalNodes()) {

@@ -107,6 +107,7 @@ public class EmatVsFelsensteinFixedTreeGtrTest {
         double trueValue = Math.exp(plainLikelihood.calculateLogP());
 
         double[] exitRate = computeExitRates(gtr);
+        Map<Integer, Byte> expectedTipState = expectedTipStates(tree, tipStatesByTaxon);
 
         Random rand = new Random(SEED);
         double totalEstimate = 0.0;
@@ -124,14 +125,16 @@ public class EmatVsFelsensteinFixedTreeGtrTest {
                 double[] logQTotal = {0.0};
                 drawSubtree(tree.getRoot(), r, exitRate, rand, draws, enteringStates, logQTotal);
 
-                for (int nodeId : nonRootNodeIds) {
-                    applyDraw(mutationStore, nodeId, site, enteringStates.get(nodeId), draws.get(nodeId));
-                }
-
-                double logDensity = likelihood.calculateLogP();
                 double weight = 0.0;
-                if (!Double.isInfinite(logDensity)) {
-                    weight = Math.exp(logDensity - logQTotal[0]);
+                if (isConsistentWithTips(expectedTipState, enteringStates, draws)) {
+                    for (int nodeId : nonRootNodeIds) {
+                        applyDraw(mutationStore, nodeId, site, enteringStates.get(nodeId), draws.get(nodeId));
+                    }
+
+                    double logDensity = likelihood.calculateLogP();
+                    if (!Double.isInfinite(logDensity)) {
+                        weight = Math.exp(logDensity - logQTotal[0]);
+                    }
                 }
                 sumWeight += weight;
                 sumWeightSq += weight * weight;
@@ -289,6 +292,39 @@ public class EmatVsFelsensteinFixedTreeGtrTest {
                 .filter(node -> !node.isRoot())
                 .mapToInt(Node::getNr)
                 .toArray();
+    }
+
+    private Map<Integer, Byte> expectedTipStates(TreeParser tree, String[] tipStatesByTaxon) {
+        Map<Integer, Byte> expected = new HashMap<>();
+        for (int i = 0; i < tipStatesByTaxon.length; i++) {
+            String taxon = "Taxon" + (i + 1);
+            for (Node leaf : tree.getExternalNodes()) {
+                if (leaf.getID().equals(taxon)) {
+                    expected.put(leaf.getNr(), (byte) "ACGT".indexOf(tipStatesByTaxon[i]));
+                    break;
+                }
+            }
+        }
+        return expected;
+    }
+
+    /**
+     * EmatLikelihood.calculateLogP() no longer rejects a drawn history that fails to
+     * reproduce the observed tips -- that check was intentionally removed for performance
+     * (see df75d94, "removed extra check history consistency function to speed things up")
+     * -- so the importance-sampling estimator has to filter those draws itself to still
+     * estimate the data-conditioned marginal likelihood rather than an unconditioned one.
+     */
+    private boolean isConsistentWithTips(Map<Integer, Byte> expectedTipState,
+            Map<Integer, Byte> enteringStates, Map<Integer, BranchDraw> draws) {
+        for (Map.Entry<Integer, Byte> entry : expectedTipState.entrySet()) {
+            BranchDraw draw = draws.get(entry.getKey());
+            byte endState = draw.n > 0 ? draw.toStates[draw.n - 1] : enteringStates.get(entry.getKey());
+            if (endState != entry.getValue()) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private double[] computeExitRates(GTR gtr) {

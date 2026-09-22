@@ -223,17 +223,12 @@ public class MutationBranchOperator extends Operator {
 		int stateCount = 4;
 		
 		int[] mutationCounts = mutationStore.getMutationCountsPerSiteReadOnly();
-//		int[] pairCounts = mutationStore.getPairCountsPerSite();
-//		List<int[]> eligiblePairs = MutationMoveController.filterPairsBySiteCountRange(mutationPairs, mutationStore, pairCounts, 2, Integer.MAX_VALUE);
 		List<int[]> eligiblePairs = MutationMoveController.filterPairsBySiteCountRange(mutationPairs, mutationStore, mutationCounts, 4, Integer.MAX_VALUE);
 		
 		if (eligiblePairs.isEmpty()) {
 			return Double.NEGATIVE_INFINITY	;
 		}
-
-//		int nHigh = MutationMoveController.sitesInCountRange(pairCounts, 1, Integer.MAX_VALUE).size();
 		
-//		int nHigh = MutationMoveController.sitesInCountRange(mutationCounts, 1, Integer.MAX_VALUE).size();
 		int nHigh = MutationMoveController.sitesInCountRange(mutationCounts, 2, Integer.MAX_VALUE).size();
 		
 		int[] pair = MutationMoveController.pickPairWeightedByBranchLength(eligiblePairs, tree); // choose from only eligible mutations

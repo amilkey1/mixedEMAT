@@ -324,7 +324,7 @@ public class MutationMoveController {
     }
     
     // sites eligible for root state operator's flip down move
-    // need to check the entire tree, not just children of root, because of topology-changing operators
+    // TODO: if there's a topology change, a root flip mutation could possibly get stranded
     // returns {site, nodeIdA, indexA, nodeIdB, indexB}
     static List<int[]> findRootFlipDownEligibleSites(MutationStore mutationStore, TreeInterface tree) {
     	int stateCount = 4;
@@ -333,7 +333,7 @@ public class MutationMoveController {
     	Map<Integer, List<int[]>> buckets = new HashMap<>();
 
     	for (int nodeId = 0; nodeId < tree.getNodeCount(); nodeId++) {
-    		if (tree.getNode(nodeId).isRoot()) {
+    		if (tree.getNode(nodeId).isRoot() || !tree.getNode(nodeId).getParent().isRoot()) {
     			continue;
     		}
     		int count = mutationStore.getMutationCount(nodeId);

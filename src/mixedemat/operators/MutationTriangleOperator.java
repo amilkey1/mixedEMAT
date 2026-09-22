@@ -68,17 +68,15 @@ public class MutationTriangleOperator extends Operator {
 	}
 
 	private double pushMutationDown(double pUp) {
-		// find two sibling branches (either may be a tip or an internal branch) that share the
-		// same first mutation (closest to the parent), and merge that shared mutation onto the
-		// parent branch -- if it's not part of a pair, push it up onto child branches
-		// on child branches, find the gap on the bottom part of the branch, draw uniform time, then add mutation
+		// find two sibling branches, tip or internal, that share same first mutation (closest to parent)
+		// merge shared mutation onto the parent branch
 
 		TreeInterface tree = treeInput.get();
 		MutationStore mutationStore = mutationStoreInput.get();
 
 		// find sibling branch pairs that share the same first mutation (closest to the parent)
 		// the mutation MAY be part of a round-trip pair
-		// in which case, pushing it down breaks that pair
+		// in which case, pushing it down breaks that pair and pair identity needs to be removed
 		List<Node[]> eligiblePairs = findEligibleDownMoveCandidates(tree, mutationStore);
 
 	        if (eligiblePairs.isEmpty()) {
@@ -101,24 +99,17 @@ public class MutationTriangleOperator extends Operator {
 	        byte fromState = mutationStore.getFromState(branchOneNodeId, branchOneFirst);
 	        byte toState = mutationStore.getToState(branchOneNodeId, branchOneFirst);
 	        
-			// check if this merge's exact reverse (pushMutationUp splitting the merged mutation
-			// back onto branchOne/branchTwo) would itself be achievable -- pushMutationUp always
-			// rejects if EITHER child is unknown for the site (it must place a new mutation on
-			// both), so checking only parentNodeId here (isUnknown(parent) = isUnknown(child1) &&
-			// isUnknown(child2)) missed the case where exactly one child is unknown and the other
-			// is known: parent would read as "known" (guard passes), letting this merge succeed
-			// with no way back, an irreversible one-way transition. Match pushMutationUp's own
-			// condition exactly instead.
+	        // check if reverse move (pushMutationUp) is allowed
+	        // if either child is unknown, the parent wouldn't be able to push the mutation back up to the children
+	        // this shouldn't happen but check as as safeguard
 			if (likelihoodInput.get().isUnknownBranch(branchOneNodeId, site)
 					|| likelihoodInput.get().isUnknownBranch(branchTwoNodeId, site)) {
 				return Double.NEGATIVE_INFINITY;
 			}
 
-	        // this candidate may have been found purely via a shared crossPairId (see
-	        // findEligibleDownMoveCandidates), which stays valid even after the two sides' states
-	        // have drifted apart (e.g. one side got split by MutationDetourOperator since the group
-	        // was tagged). A merge is only actually valid if the states still genuinely match --
-	        // otherwise reject outright rather than attempt to merge mismatched histories.
+			// candidate may have been found through shared crossPairId
+			// crossPairId may still be valid even if two sides' states have been split
+			// check that the merge is still valid (states match)
 	        if (mutationStore.getSiteIndex(branchTwoNodeId, branchTwoFirst) != site
 	                || mutationStore.getFromState(branchTwoNodeId, branchTwoFirst) != fromState
 	                || mutationStore.getToState(branchTwoNodeId, branchTwoFirst) != toState) {
@@ -132,14 +123,9 @@ public class MutationTriangleOperator extends Operator {
 	        double[] gap = MutationMoveController.findGapBounds(mutationStore, parentNodeId, site, 1.0);
 	        double newTime = gap[0] + Randomizer.nextDouble() * (gap[1] - gap[0]);
 
-	        // if both halves being merged carry the SAME cross-branch pair tag (the usual case:
-	        // they were split from one originally-tagged parent mutation by an earlier
-	        // pushMutationUp, and neither has been independently touched since), propagate that
-	        // tag onto the merged mutation instead of releasing it, so the original pairing (e.g.
-	        // a root-flip compensation) survives the round trip. Otherwise (untagged, or somehow
-	        // mismatched -- e.g. one side was independently retagged by something else in the
-	        // meantime) release both sides safely rather than guess -- pairPartner links don't
-	        // need this since removeMutation clears those automatically
+	        // if both sides being merged carry the same cross-branch pair tag
+	        // propagate that tag onto the merged mutation instead of releasing it
+	        // so the new merged mutation can maintain its original pair
 	        long branchOneFlipId = mutationStore.getRootFlipId(branchOneNodeId, branchOneFirst);
 	        long branchTwoFlipId = mutationStore.getRootFlipId(branchTwoNodeId, branchTwoFirst);
 	        long mergedFlipId = (branchOneFlipId != -1 && branchOneFlipId == branchTwoFlipId) ? branchOneFlipId : -1;
@@ -148,13 +134,8 @@ public class MutationTriangleOperator extends Operator {
 	            mutationStore.releaseRootFlipCompensation(branchTwoNodeId, branchTwoFirst);
 	        }
 
-	        // release any crossPairId on the two mutations being merged -- once they're reunited
-	        // onto a single branch, tagIfFormsRoundTrip (below) naturally re-establishes an ordinary
-	        // same-branch pairPartner tag against whatever residual is already there (if the group
-	        // was originally smeared by pushMutationUp, that residual is exactly this branch's own
-	        // leftover half), so the cross-branch tag has served its purpose and would otherwise be
-	        // left stale. releaseCrossPair is tree-wide by id, so this also clears the group's third
-	        // member (the residual) in one call, not just the two being merged here.
+	        // release any crossPairId on the mutations being merged
+	        // tagIfFormsRoundTrip will reestablish necessary pairings
 	        mutationStore.releaseCrossPair(branchOneNodeId, branchOneFirst);
 	        mutationStore.releaseCrossPair(branchTwoNodeId, branchTwoFirst);
 
@@ -214,7 +195,6 @@ public class MutationTriangleOperator extends Operator {
 		// find the eligible branches (have a mutation and exactly two children)
 		// for each child, calculate the gap time and draw a uniform time for the mutation to be placed in that gap
 		// add and remove mutations as needed
-		// calculate the hastings ratio
 
 		TreeInterface tree = treeInput.get();
 		MutationStore mutationStore = mutationStoreInput.get();
@@ -261,35 +241,25 @@ public class MutationTriangleOperator extends Operator {
 		double[] gap = MutationMoveController.findGapBoundsExcluding(mutationStore, parentNodeId, site, 1.0, lastIndex, -1);
 		double gapLength = gap[1] - gap[0];
 
-		// if the mutation being pushed up was itself part of a cross-branch pair (e.g. a
-		// root-flip compensation, tagged with some other mutation elsewhere in the tree),
-		// propagate that same tag onto BOTH new child-side mutations instead of releasing it --
-		// releasing would permanently sever the original pairing (stranding its other half) the
-		// moment this parent happens to become split, even though the split/merge is otherwise a
-		// pure relocation of the same mutation and should preserve everything about it, tag
-		// included. Only release (safe no-op if untagged) when there's no tag to propagate.
+		// if the mutation being pushed up was part of a cross-branch pair
+		// propagate that same tag onto both new child mutations instead of releasing it
+		// because releasing would strand the original pairing
+		// only release if no tag
 		long existingFlipId = mutationStore.getRootFlipId(parentNodeId, lastIndex);
 		if (existingFlipId == -1) {
 			mutationStore.releaseRootFlipCompensation(parentNodeId, lastIndex);
 		}
 
-		// if the mutation being pushed up is the surviving half of a same-branch pairPartner
-		// round-trip pair, removing it will (per removeMutation's own auto-untagging) leave its
-		// partner as an ordinary, untagged singleton -- disconnecting it from the rest of the pair
-		// entirely, since the two halves now live on different branches. Capture the partner's
-		// index before removal (adjusting below for the array shift removeMutation causes) so it
-		// can be re-tagged, alongside both new child-side copies, with a shared crossPairId --
-		// this keeps the group findable/mergeable later even if the structural match (identical
-		// states on both children) that Triangle's own down-move relies on gets broken by some
-		// other operator touching just one copy in the meantime.
+		// if the mutation being pushed up is the surviving half of a same-branch pairPartner round-trip pair
+		// removing would leave the partner as a stranded singleton
+		// so save the partner's index before removal
+		// and retag with shared crossPairId
 		int pairPartnerIndex = mutationStore.getPairPartner(parentNodeId, lastIndex);
 		long existingCrossPairId = pairPartnerIndex != -1
 				? mutationStore.getCrossPairId(parentNodeId, pairPartnerIndex) : -1;
-		// the mutation being relocated might itself already be a cross-pair group member from an
-		// earlier smearing -- that membership doesn't carry forward automatically (its identity is
-		// about to be duplicated onto two new branches, which the earlier group knows nothing
-		// about), so release it rather than leave the rest of that group pointing at a mutation
-		// that's about to disappear
+		
+		// release cross pair if the mutation being moved was part of a cross pair
+		// don't propagate the pair id because the mutation will be removed
 		mutationStore.releaseCrossPair(parentNodeId, lastIndex);
 
 		mutationStore.removeMutation(parentNodeId, lastIndex);
@@ -397,9 +367,9 @@ public class MutationTriangleOperator extends Operator {
 	    return null;
 	}
 	
-	// count internal branches with exactly two children (either may be tips or internal
-	// branches) whose last mutation (closest to child) exists -- can be part of a round trip
-	// pair or root flip pair; splitting it breaks that tag which will be handled in pushMutationUp
+	// count internal branches with exactly 2 children (tips or internal branches)
+	// whose last mutation (closest to child) exists
+	// can be part of any existing pairing
 	private List<Node> findEligibleUpMoveCandidates(TreeInterface tree, MutationStore mutationStore) {
 		List<Node> candidates = new ArrayList<>();
 
@@ -410,10 +380,7 @@ public class MutationTriangleOperator extends Operator {
 
 			List<Node> children = node.getChildren();
 			if (children.size() != 2) {
-				continue; // must have exactly two children to push a mutation onto both -- see
-				// triangle_generalized_rootflip_smear_regression memory: known to fail
-				// MutationOperatorsExpectedMutationCountTest/GtrTest (rootFlipId smearing across an
-				// internal+leaf pair), kept enabled anyway at user's explicit request
+				continue; // must have exactly two children to push a mutation onto both
 			}
 
 			int nodeId = node.getNr();
@@ -421,15 +388,6 @@ public class MutationTriangleOperator extends Operator {
 			if (lastIndex < 0) {
 				continue;
 			}
-			// EXPERIMENT (temporarily disabled 2026-09-03, trying again): this exclusion was
-			// added because pushing a root-flip-tagged mutation calls releaseRootFlipCompensation,
-			// which demotes both sides of the flip to ordinary/untagged mutations -- previously
-			// treated as "stranding" the untouched sibling, but that's a safe, tree-wide, no-op-if-
-			// untagged demotion (confirmed via MutationStore.releaseRootFlipCompensation), not an
-			// invalid state. Re-enable this guard (uncomment below) if it causes problems again.
-//			if (mutationStore.getRootFlipId(nodeId, lastIndex) != -1) {
-//				continue;
-//			}
 			candidates.add(node);
 		}
 		return candidates;
@@ -439,21 +397,14 @@ public class MutationTriangleOperator extends Operator {
 		return findEligibleUpMoveCandidates(tree, mutationStore).size();
 	}
 	
+	// count sibling branch pairs (tip or internal branch) that share same first mutation (closest to parent)
+	
 	private List<Node[]> findEligibleDownMoveCandidates(TreeInterface tree, MutationStore mutationStore) {
-		// find sibling branch pairs (either may be a tip or an internal branch) that share the
-		// same first mutation (closest to the parent). This must stay the exact reverse of
-		// findEligibleUpMoveCandidates: pushMutationUp can place a mutation onto any pair of
-		// sibling children, so this search must be able to find it again regardless of whether
-		// either sibling is a tip or an internal branch, or up moves would become irreversible.
-		// pushMutationDown handles removing tags if mutations are part of a pair (round trip or
-		// root flip). KNOWN ISSUE: see triangle_generalized_rootflip_smear_regression memory --
-		// kept enabled at user's explicit request despite the known rootFlipId 3-member-group bug.
 	      List<Node[]> eligiblePairs = new ArrayList<>();
 
-	      // iterate over every non-root node (tips and internal branches alike) as the first half
-	      // of a candidate pair -- each unordered sibling pair is naturally visited twice this way
-	      // (once from each side), matching the existing "eligiblePairs counts every pair twice"
-	      // convention baked into the Hastings ratio below
+	      // walk through every non-root node
+	      // every unordered sibling pair visited twice (once from each side)
+	      // TODO: maybe just visit each one once and remove the log(2) from the hastings ratio
 	      for (Node branch : tree.getNodesAsArray()) {
 	              Node parent = branch.getParent();
 	              if (parent == null || parent.isRoot()) {

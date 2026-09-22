@@ -598,8 +598,12 @@ public class EmatLikelihood extends TreeLikelihood {
 				}
 				
 				if (!node.isLeaf()) {
-					// TODO: fill this in
 					// mutations may be on internal nodes (can happen if root state is not the most common tip state)
+					TwoMutationPieces pieces = notClosedFormPieces(site, logQ, exitRate, logFreq);
+					if (pieces == null) {
+						return Double.NEGATIVE_INFINITY;
+					}
+					logPcorrection += pieces.freqDiff() + pieces.event() + pieces.difference();
 					continue;
 				}
 
@@ -648,8 +652,13 @@ public class EmatLikelihood extends TreeLikelihood {
 				}
 				
 				if (!node.isLeaf()) {
-					// TODO: fill this in
 					// mutations may be on internal nodes (can happen if root state is not the most common tip state)
+					TwoMutationPieces pieces = notClosedFormPieces(site, logQ, exitRate, logFreq);
+					if (pieces == null) {
+						return Double.NEGATIVE_INFINITY;
+					}
+					logPcorrection += pieces.freqDiff()
+					        + categoryCorrection(pieces.charged(), pieces.event(), pieces.difference(), 1);
 					continue;
 				}
 
@@ -707,6 +716,7 @@ public class EmatLikelihood extends TreeLikelihood {
 		final TreeInterface tree = treeInput.get();
 
 		// the state the constant calculation assumed for the whole tree
+		// except root flip case, where baseState is what the root was changed to
 		byte baseState = mutationStore.getRootState(site);
 
 		// find the branches carrying the mutations, one entry per branch
@@ -758,9 +768,8 @@ public class EmatLikelihood extends TreeLikelihood {
 				// if there are only 2 mutations for the site and they are on the same branch
 				// they will usually be on a tip branch, so this is the only affected branch
 				if (!node.isLeaf()) {
-					// TODO: fill this in
 					// mutations may be on internal nodes (can happen if root state is not the most common tip state)
-					return null;
+					return notClosedFormPieces(site, logQ, exitRate, logFreq);
 				}
 				double length = node.getLength() * branchRateModel.getRateForBranch(node);
 				double between = mutationStore.getMutationTimes(nodeId, second)
@@ -797,8 +806,8 @@ public class EmatLikelihood extends TreeLikelihood {
 			if (!node1.getParent().isRoot() || !node2.getParent().isRoot()) {
 				// mutations can be on different branches but this not be a root flip
 				if (!node1.isLeaf() || !node2.isLeaf()) {
-					// TODO: fill in for case of two mutations on different branches being on internal nodes
-					return null;
+					// mutations can be on different branches but one or more of the branches is internal
+					return notClosedFormPieces(site, logQ, exitRate, logFreq);
 				}
 				
 				// two mutations on different tip nodes
@@ -843,8 +852,7 @@ public class EmatLikelihood extends TreeLikelihood {
 			byte chargedState = mutationStore.getToState(nodeId1, index1);
 			if (mutationStore.getToState(nodeId2, index2) != chargedState) {
 				// mutations may be on root's children but end in different states
-				// TODO: fill in
-				return null;
+				return notClosedFormPieces(site, logQ, exitRate, logFreq);
 			}
 
 			double branchTime1 = node1.getLength() * branchRateModel.getRateForBranch(node1);
@@ -868,25 +876,139 @@ public class EmatLikelihood extends TreeLikelihood {
 
 		return null;
 	}
-
+	
+	// use for case of 3+ mutations or edge cases where mutations are on internal branches
+	// not covered easily by closed form expressions
+	private TwoMutationPieces notClosedFormPieces(int site, double[][] logQ, double[] exitRate, double[] logFreq) {
+		MutationStore mutationStore = mutationStoreInput.get();
+		final TreeInterface tree = treeInput.get();
+		
+		// traverse tree and add all branches that descend from a branch with a mutation
+		// those branches will inherit a state different from the base state
+		
+		// the state the root is in now after the proposal
+		byte recordedRoot = mutationStore.getRootState(site);
+		
+		// the state the constant calculation assumed for the whole tree
+		byte referenceState = referenceStateForSite(site, recordedRoot);
+		
+		double freqDiff = (referenceState == recordedRoot) ? 0.0
+				: logFreq[recordedRoot] - logFreq[referenceState];
+		double charged = -exitRate[referenceState] * totalBranchLength; // charged is constant site category rate
+		
+		
+		// collect all branches with mutations
+		int[] branchesWithMutations = mutationStore.getMutationBranchesAtSiteReadOnly(site);
+		int mutationCount = mutationStore.getMutationCountAtSite(site);
+		
+		// make a map of mutation counts by branch
+		Map<Integer, Integer> mutationCountByBranch = new HashMap<>();
+		for (int i = 0; i < mutationCount; i++) {
+			// increment a counter for this key
+			// if key is not in the map, stores value
+			// if key is there, replaces existing value with incremented value
+		    mutationCountByBranch.merge(branchesWithMutations[i], 1, Integer::sum);
+		}
+		
+		// get the ancestors of every branch with a mutation
+		// use this to avoid uninvolved siblings
+		Set<Integer> mutationBackbone = new HashSet<>();
+		for (int nodeId : mutationCountByBranch.keySet()) {
+			Node n = tree.getNode(nodeId);
+			while (n != null && mutationBackbone.add(n.getNr()) ) {
+				n = n.getParent();
+			}
+		}
+		
+		double[] accumulated = new double[2]; // [event, difference]
+		boolean[] invalid = new boolean[1];
+		
+		for (int nodeId : mutationCountByBranch.keySet()) {
+			Node node = tree.getNode(nodeId);
+			if (isNestedUnderAnotherMutation(node, mutationCountByBranch.keySet())) {
+				continue; // the ancestor reached it already
+			}
+			
+			// get the branch's entering state if it's changed
+			byte enteringState = node.getParent().isRoot() ? recordedRoot : referenceState;
+			walkMutations(node, referenceState, enteringState, site, mutationBackbone, mutationCountByBranch, 
+					logQ, exitRate, accumulated, invalid);
+			if (invalid[0]) {
+				return null;
+			}
+		}
+		
+		return new TwoMutationPieces(charged, accumulated[0], accumulated[1], freqDiff);
+	}
+	
+	// true if some ancestor of this node also has a mutation at this site
+	private boolean isNestedUnderAnotherMutation(Node node, Set<Integer> mutationBearingSet) {
+		Node n = node.getParent();
+		while (n != null) {
+			if (mutationBearingSet.contains(n.getNr())) {
+				return true;
+			}
+			n = n.getParent();
+		}
+		return false;
+	}
+	
+	// check for root flip
+	// if root flip occurred, get the original state that the constant baseline assumed
+	private byte referenceStateForSite(int site, byte recordedRoot) {
+		Node root = treeInput.get().getRoot();
+		byte leftToState = earliestMutation(root.getLeft(), site, recordedRoot);
+		byte rightToState = earliestMutation(root.getRight(), site, recordedRoot);
+		
+		if (leftToState != recordedRoot && leftToState == rightToState) {
+			return leftToState;
+		}
+		
+		return recordedRoot;
+	}
+	
+	private byte earliestMutation(Node node, int site, byte defaultState) {
+		MutationStore mutationStore = mutationStoreInput.get();
+		
+		int nodeId = node.getNr();
+		int count = mutationStore.getMutationCount(nodeId);
+		int earliestIndex = -1;
+		double earliestTime = Double.POSITIVE_INFINITY;
+		
+		for (int i = 0; i < count; i++) {
+			if (mutationStore.getSiteIndex(nodeId, i) != site) {
+				continue;
+			}
+			
+			double t = mutationStore.getMutationTimes(nodeId, i);
+			if (t < earliestTime) {
+				earliestTime = t;
+				earliestIndex = i;
+			}
+		}
+		return earliestIndex < 0 ? defaultState : mutationStore.getToState(nodeId, earliestIndex);
+	}
+	
 	// sites with more than one mutation, single rate category
 	private double computeMultipleMutationLogPSingleCat(double[][] logQ, double[] exitRate, double[] logFreq) {
 		Set<Integer> multiSites = collectMultiSites();
 		if (multiSites.isEmpty()) {
 			return 0.0;
 		}
+		
+		TwoMutationPieces pieces;
 
 		MutationStore mutationStore = mutationStoreInput.get();
 		double logPcorrection = 0.0;
 
 		for (int site : multiSites) {
-			// three or more mutations at one site has no closed form here yet
+			// small tree traversal for 3+ mutations needed
 			if (mutationStore.getMutationCountAtSite(site) != 2) {
-				// TODO: add 3+ mutation calculation
-				return Double.NEGATIVE_INFINITY;
+				pieces = notClosedFormPieces(site, logQ, exitRate, logFreq);
 			}
-
-			TwoMutationPieces pieces = twoMutationPieces(site, logQ, exitRate, logFreq);
+			else {
+				pieces = twoMutationPieces(site, logQ, exitRate, logFreq);
+			}
 			if (pieces == null) {
 				return Double.NEGATIVE_INFINITY;
 			}
@@ -903,25 +1025,116 @@ public class EmatLikelihood extends TreeLikelihood {
 		if (multiSites.isEmpty()) {
 			return 0.0;
 		}
+		
+		TwoMutationPieces pieces;
+		int nMutations = 2;
 
 		MutationStore mutationStore = mutationStoreInput.get();
 		double logPcorrection = 0.0;
 
 		for (int site : multiSites) {
-			if (mutationStore.getMutationCountAtSite(site) != 2) {
-				return Double.NEGATIVE_INFINITY;
+			int count = mutationStore.getMutationCountAtSite(site);
+			if (count != 2) {
+				pieces = notClosedFormPieces(site, logQ, exitRate, logFreq);
+				nMutations = count;
 			}
-
-			TwoMutationPieces pieces = twoMutationPieces(site, logQ, exitRate, logFreq);
+			else {
+				pieces = twoMutationPieces(site, logQ, exitRate, logFreq);
+				nMutations = 2;
+			}
 			if (pieces == null) {
 				return Double.NEGATIVE_INFINITY;
 			}
 
 			logPcorrection += pieces.freqDiff()
-					+ categoryCorrection(pieces.charged(), pieces.event(), pieces.difference(), 2);
+					+ categoryCorrection(pieces.charged(), pieces.event(), pieces.difference(), nMutations);
 		}
 
 		return logPcorrection;
+	}
+	
+	// mini traversal through only branches with mutations and their children
+	// avoid going through unaffected parts of the tree
+	private byte walkMutations(Node node, byte referenceState, byte inheritedState, int site,
+			Set<Integer> mutationBackbone, Map<Integer, Integer> mutationCountByBranch, double[][] logQ,
+			double[] exitRate, double[] accumulated, boolean[] invalid) {
+		
+		MutationStore mutationStore = mutationStoreInput.get();
+		
+		int nodeId = node.getNr();
+		double branchTime = node.getLength() * branchRateModel.getRateForBranch(node);
+		
+		Integer found = mutationCountByBranch.get(nodeId);
+		byte endState;
+		
+		if (found == null) {
+			// there's no mutation on this branch for this site
+			if (inheritedState != referenceState) {
+				accumulated[1] += (exitRate[referenceState] - exitRate[inheritedState]) * branchTime;
+			}
+			endState = inheritedState;
+		}
+		else {
+			int[] index = new int[found];
+			int count = mutationStore.getMutationCount(nodeId);
+			int k = 0;
+			for (int i = 0; i < count; i++) {
+				if (mutationStore.getSiteIndex(nodeId, i) == site) {
+					index[k++] = i;
+				}
+			}
+			
+			// sort mutations by time
+			for (int a = 1; a < index.length; a++) {
+				int v = index[a];
+				double t = mutationStore.getMutationTimes(nodeId, v);
+				int b = a - 1;
+				
+				while (b >= 0 && mutationStore.getMutationTimes(nodeId,  index[b]) > t) {
+					index[b+1] = index[b];
+					b--;
+				}
+				index[b+1] = v;
+			}
+			
+			byte segmentState = inheritedState;
+			double segmentStart = 0.0;
+			for (int i : index) {
+				double t = mutationStore.getMutationTimes(nodeId, i);
+				byte to = mutationStore.getToState(nodeId, i);
+				if (to == segmentState) {
+					// topology move can break mutation history
+					invalid[0] = true;
+					return inheritedState;
+				}
+				if (segmentState != referenceState) {
+					accumulated[1] += (exitRate[referenceState] - exitRate[segmentState]) * (t - segmentStart) * branchTime;
+				}
+				accumulated[0] += logQ[segmentState][to] + Math.log(branchTime);
+				segmentState = to;
+				segmentStart = t;
+			}
+			if (segmentState != referenceState) {
+				accumulated[1] += (exitRate[referenceState] - exitRate[segmentState]) * (1.0 - segmentStart) * branchTime;
+			}
+			endState = segmentState;
+		}
+		
+		if (!node.isLeaf()) {
+			// recurse into parts of tree that are different from the constant baseline
+			Node left = node.getLeft();
+			Node right = node.getRight();
+			if (endState != referenceState || mutationBackbone.contains(left.getNr())) {
+				walkMutations(left, referenceState, endState, site, mutationBackbone, mutationCountByBranch,
+	                    logQ, exitRate, accumulated, invalid);
+			}
+			if (endState != referenceState || mutationBackbone.contains(right.getNr()) ) {
+				walkMutations(right, referenceState, endState, site, mutationBackbone, mutationCountByBranch,
+	                    logQ, exitRate, accumulated, invalid);
+			}
+		}
+		
+		return endState;
 	}
 
 	protected int traverseUnknown(final Node node) {

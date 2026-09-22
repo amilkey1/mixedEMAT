@@ -16,7 +16,7 @@
     <data id="alignment" dataType="nucleotide">
         <sequence id="seq_Taxon1" taxon="Taxon1" totalcount="4">ACGTA</sequence>
         <sequence id="seq_Taxon2" taxon="Taxon2" totalcount="4">ACGTA</sequence>
-        <sequence id="seq_Taxon3" taxon="Taxon3" totalcount="4">ACGTC</sequence>
+        <sequence id="seq_Taxon3" taxon="Taxon3" totalcount="4">ACGTT</sequence>
 
     </data>
     
