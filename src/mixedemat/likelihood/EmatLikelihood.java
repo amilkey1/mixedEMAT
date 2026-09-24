@@ -72,6 +72,14 @@ public class EmatLikelihood extends TreeLikelihood {
 
 	// keep track of whether topology has changed and unknowns need to be updated
 	private int unknownTraversalUpdate = Tree.IS_CLEAN;
+	
+	// track mutation consistency
+	private int[] derivedTaxonId;
+	private byte[] derivedTaxonValue;
+	private List<Node>[] rootToLeafPath;
+
+	// the reference state constant base likelihood assumes
+	private byte[] siteReferenceState;
 
 	//NFM additions
 
@@ -157,6 +165,59 @@ public class EmatLikelihood extends TreeLikelihood {
 				nNonconstantPatterns++;
 			}
 			 unknownPatternIndex[i] = unknownSomewhere ? nUnknownPatterns++ : -1;
+		}
+
+		// find site's derived taxon and value for tip consistency check later
+		// find by comparing majority state to taxon state
+		int[] derivedTaxonIdByPattern = new int[patternCount];
+		byte[] derivedTaxonValueByPattern = new byte[patternCount];
+		byte[] majorityStateByPattern = new byte[patternCount];
+		Arrays.fill(derivedTaxonIdByPattern, -1);
+
+		int stateCount = data.getDataType().getStateCount();
+		int[] stateCounts = new int[stateCount];
+		for (int i = 0; i < patternCount; i++) {
+			Arrays.fill(stateCounts, 0);
+			for (int taxon = 0; taxon < data.getTaxonCount(); taxon++) {
+				int code = data.getPattern(taxon, i);
+				if (code < stateCount) {
+					stateCounts[code]++;
+				}
+			}
+			int majorityState = -1;
+			int majorityCount = -1;
+			for (int s = 0; s < stateCount; s++) {
+				if (stateCounts[s] > majorityCount) {
+					majorityCount = stateCounts[s];
+					majorityState = s;
+				}
+			}
+			if (majorityState < 0) {
+				continue; // every taxon unknown at this site, nothing to identify
+			}
+			majorityStateByPattern[i] = (byte) majorityState;
+			for (int taxon = 0; taxon < data.getTaxonCount(); taxon++) {
+				int code = data.getPattern(taxon, i);
+				if (code < stateCount && code != majorityState) {
+					// at most one derived taxon can enter emat
+					derivedTaxonIdByPattern[i] = taxon;
+					derivedTaxonValueByPattern[i] = (byte) code;
+					break;
+				}
+			}
+		}
+
+		// MutationStore indexes mutations by site, not pattern
+		// expand patterns out to sites to initialize derivedTaxonId, derivedTaxonValue and
+		// siteReferenceState
+		derivedTaxonId = new int[data.getSiteCount()];
+		derivedTaxonValue = new byte[data.getSiteCount()];
+		siteReferenceState = new byte[data.getSiteCount()];
+		for (int site = 0; site < data.getSiteCount(); site++) {
+			int patternIndex = data.getPatternIndex(site);
+			derivedTaxonId[site] = derivedTaxonIdByPattern[patternIndex];
+			derivedTaxonValue[site] = derivedTaxonValueByPattern[patternIndex];
+			siteReferenceState[site] = majorityStateByPattern[patternIndex];
 		}
 
 		// unfolded per taxon / pattern that has missing data anywhere
@@ -345,14 +406,18 @@ public class EmatLikelihood extends TreeLikelihood {
 		SubstitutionModel substModel = substModelInput.get();
 		m_siteModel.setPropInvariantIsCategory(true); // make sure pinvar 0 category is true; even if no pinvar, this
 														// will still work
-
+		
 		// If alignment has 0 sites, return 0.0
 		if (dataInput.get() == null || dataInput.get().getPatternCount() == 0
 				|| dataInput.get().getPatternWeight(0) == 0) {
 			return logP;
 		}
-
-		MutationStore mutationStore = mutationStoreInput.get();
+		
+		// check mutation history consistency before doing anything else
+		buildRootToLeafPaths();
+		if (!allSitesConsistent()) {
+			return Double.NEGATIVE_INFINITY;
+		}
 
 		EigenDecomposition eigen = substModel.getEigenDecomposition(null);
 
@@ -438,7 +503,7 @@ public class EmatLikelihood extends TreeLikelihood {
 				: computeSingleMutationLogPSingleCat(logQ, exitRate, cachedLogFreq);
 		double mlogP = gamma ? computeMultipleMutationLogPGamma(logQ, exitRate, cachedLogFreq)
 				: computeMultipleMutationLogPSingleCat(logQ, exitRate, cachedLogFreq);
-		
+
 		if (unknownTraversalUpdate != Tree.IS_CLEAN && strandedMutationExists()) {
 			return Double.NEGATIVE_INFINITY;
 		}
@@ -718,6 +783,7 @@ public class EmatLikelihood extends TreeLikelihood {
 		// the state the constant calculation assumed for the whole tree
 		// except root flip case, where baseState is what the root was changed to
 		byte baseState = mutationStore.getRootState(site);
+		byte referenceState = findFlipReferenceState(site, baseState);
 
 		// find the branches carrying the mutations, one entry per branch
 		// (the caller already checked getMutationCountAtSite(site) == 2)
@@ -735,6 +801,10 @@ public class EmatLikelihood extends TreeLikelihood {
 
 		// both events on the same branch
 		if (found == 1) {
+			if (referenceState != baseState) {
+				return notClosedFormPieces(site, logQ, exitRate, logFreq);
+			}
+			   
 			Node node = tree.getNode(mutationNodes[0]);
 			int nodeId = node.getNr();
 			int count = mutationStore.getMutationCount(nodeId);
@@ -804,6 +874,10 @@ public class EmatLikelihood extends TreeLikelihood {
 			Node node2 = tree.getNode(mutationNodes[1]);
 
 			if (!node1.getParent().isRoot() || !node2.getParent().isRoot()) {
+				if (referenceState != baseState) {
+					return notClosedFormPieces(site, logQ, exitRate, logFreq);
+				}
+				   
 				// mutations can be on different branches but this not be a root flip
 				if (!node1.isLeaf() || !node2.isLeaf()) {
 					// mutations can be on different branches but one or more of the branches is internal
@@ -829,6 +903,15 @@ public class EmatLikelihood extends TreeLikelihood {
 				
 				// no freqDiff because the root did not change
 				return new TwoMutationPieces(-exitRate[baseState] * totalBranchLength, event1 + event2, difference1 + difference2, 0.0);
+			}
+
+			if (!node1.isLeaf() || !node2.isLeaf()) {
+				// genuine root flip, but one or both compensating branches is internal --
+				// the closed-form pieces below are still exact (mutationCountAtSite == 2
+				// guarantees nothing else in the tree touches this site), but unlike every
+				// other branch here this one never checks tip consistency, so an internal
+				// branch needs the general walker for that check alone
+				return notClosedFormPieces(site, logQ, exitRate, logFreq);
 			}
 
 			int nodeId1 = node1.getNr();
@@ -890,7 +973,7 @@ public class EmatLikelihood extends TreeLikelihood {
 		byte recordedRoot = mutationStore.getRootState(site);
 		
 		// the state the constant calculation assumed for the whole tree
-		byte referenceState = referenceStateForSite(site, recordedRoot);
+		byte referenceState = findFlipReferenceState(site, recordedRoot);
 		
 		double freqDiff = (referenceState == recordedRoot) ? 0.0
 				: logFreq[recordedRoot] - logFreq[referenceState];
@@ -929,8 +1012,8 @@ public class EmatLikelihood extends TreeLikelihood {
 				continue; // the ancestor reached it already
 			}
 			
-			// get the branch's entering state if it's changed
-			byte enteringState = node.getParent().isRoot() ? recordedRoot : referenceState;
+			// get branch's true entering state traced from root
+			byte enteringState = enteringStateFor(node, site, recordedRoot);
 			walkMutations(node, referenceState, enteringState, site, mutationBackbone, mutationCountByBranch, 
 					logQ, exitRate, accumulated, invalid);
 			if (invalid[0]) {
@@ -951,42 +1034,6 @@ public class EmatLikelihood extends TreeLikelihood {
 			n = n.getParent();
 		}
 		return false;
-	}
-	
-	// check for root flip
-	// if root flip occurred, get the original state that the constant baseline assumed
-	private byte referenceStateForSite(int site, byte recordedRoot) {
-		Node root = treeInput.get().getRoot();
-		byte leftToState = earliestMutation(root.getLeft(), site, recordedRoot);
-		byte rightToState = earliestMutation(root.getRight(), site, recordedRoot);
-		
-		if (leftToState != recordedRoot && leftToState == rightToState) {
-			return leftToState;
-		}
-		
-		return recordedRoot;
-	}
-	
-	private byte earliestMutation(Node node, int site, byte defaultState) {
-		MutationStore mutationStore = mutationStoreInput.get();
-		
-		int nodeId = node.getNr();
-		int count = mutationStore.getMutationCount(nodeId);
-		int earliestIndex = -1;
-		double earliestTime = Double.POSITIVE_INFINITY;
-		
-		for (int i = 0; i < count; i++) {
-			if (mutationStore.getSiteIndex(nodeId, i) != site) {
-				continue;
-			}
-			
-			double t = mutationStore.getMutationTimes(nodeId, i);
-			if (t < earliestTime) {
-				earliestTime = t;
-				earliestIndex = i;
-			}
-		}
-		return earliestIndex < 0 ? defaultState : mutationStore.getToState(nodeId, earliestIndex);
 	}
 	
 	// sites with more than one mutation, single rate category
@@ -1119,7 +1166,14 @@ public class EmatLikelihood extends TreeLikelihood {
 			}
 			endState = segmentState;
 		}
-		
+
+		// check branch's derived state against the real data if it's a leaf
+		if (node.isLeaf() && !isUnknownBranch(nodeId, site)
+				&& dataInput.get().getPattern(nodeId, dataInput.get().getPatternIndex(site)) != endState) {
+			invalid[0] = true;
+			return endState;
+		}
+
 		if (!node.isLeaf()) {
 			// recurse into parts of tree that are different from the constant baseline
 			Node left = node.getLeft();
@@ -1133,7 +1187,7 @@ public class EmatLikelihood extends TreeLikelihood {
 	                    logQ, exitRate, accumulated, invalid);
 			}
 		}
-		
+
 		return endState;
 	}
 
@@ -1294,7 +1348,148 @@ public class EmatLikelihood extends TreeLikelihood {
 		}
 		return false;
 	}
+	
+	// get the reference state assumed for this site, obtained directly from the data
+	private byte findFlipReferenceState(int site, byte recordedRoot) {
+	    return siteReferenceState[site];
+	}
+	
+	// check mutation history is consistent with data
+	private boolean allSitesConsistent() {
+		MutationStore mutationStore = mutationStoreInput.get();
+		Set<Integer> checkedSites = new HashSet<>();
+		
+		for (Node node : treeInput.get().getNodesAsArray()) {
+			if (node.isRoot()) continue;
+			int nodeId = node.getNr();
+			int count = mutationStore.getMutationCount(nodeId);
+	        for (int i = 0; i < count; i++) {
+	            int site = mutationStore.getSiteIndex(nodeId, i);
+	            if (!checkedSites.add(site)) continue;
+	            byte recordedRoot = mutationStore.getRootState(site);
+	            byte referenceState = findFlipReferenceState(site, recordedRoot);
 
+	            if (!rootChildrenCovered(site, recordedRoot, referenceState)) {
+	                return false; // check 3
+	            }
+	            if (siteHasInternalMutation(site) && !isDerivedTaxonConsistent(site, recordedRoot)) {
+	                return false; // check 2
+	            }
+	        }
+		}
+		return true;
+	}
+
+	// call only for sites with an internal branch mutation after topology change
+	// check if a taxon gets orphaned after a topology change
+	private boolean isDerivedTaxonConsistent(int site, byte recordedRoot) {
+		int leafId = derivedTaxonId[site];
+		if (leafId < 0) {
+			return true; // there is no derived taxon
+		}
+		byte state = recordedRoot;
+		for (Node n : getRootToLeafPath(leafId)) {
+			state = lastToStateOnBranch(n.getNr(), site, state);
+		}
+		return state == derivedTaxonValue[site];
+	}
+
+	// resets per-node path cache
+	// don't rebuild each time for efficiency
+	private void buildRootToLeafPaths() {
+		rootToLeafPath = new List[treeInput.get().getNodeCount()];
+	}
+
+	// build root to node path for any node
+	// parent -> child
+	private List<Node> getRootToLeafPath(int nodeId) {
+		List<Node> path = rootToLeafPath[nodeId];
+		if (path != null) {
+			return path;
+		}
+		path = new ArrayList<>();
+		for (Node n = treeInput.get().getNode(nodeId); !n.isRoot(); n = n.getParent()) {
+			path.add(n);
+		}
+		Collections.reverse(path); // root's child first, target node last
+		rootToLeafPath[nodeId] = path;
+		return path;
+	}
+
+	// check if site has an internal mutations
+	// leaf only mutations can't be broken by topology changes
+	private boolean siteHasInternalMutation(int site) {
+		MutationStore mutationStore = mutationStoreInput.get();
+		TreeInterface tree = treeInput.get();
+		int[] branches = mutationStore.getMutationBranchesAtSiteReadOnly(site);
+		int count = mutationStore.getMutationCountAtSite(site);
+		for (int i = 0; i < count; i++) {
+			if (!tree.getNode(branches[i]).isLeaf()) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	// get state entering node starting from root
+	private byte enteringStateFor(Node node, int site, byte recordedRoot) {
+	    byte state = recordedRoot;
+	    for (Node n : getRootToLeafPath(node.getParent().getNr())) {
+	        state = lastToStateOnBranch(n.getNr(), site, state);
+	    }
+	    return state;
+	}
+	
+	// when site has a root flip:
+	// root's children must have a mutation in their subtree
+	// or the subtree must end in the single derived taxon
+	private boolean rootChildrenCovered(int site, byte recordedRoot, byte referenceState) {
+	      if (recordedRoot == referenceState) {
+	          return true; // no active flip, nothing to check
+	      }
+	      MutationStore mutationStore = mutationStoreInput.get();
+	      TreeInterface tree = treeInput.get();
+	      Node root = tree.getRoot();
+	      int leftId = root.getLeft().getNr();
+	      int rightId = root.getRight().getNr();
+	      boolean leftCovered = false, rightCovered = false;
+
+	      int[] branches = mutationStore.getMutationBranchesAtSiteReadOnly(site);
+	      int count = mutationStore.getMutationCountAtSite(site);
+	      for (int i = 0; i < count && !(leftCovered && rightCovered); i++) {
+	          for (Node n = tree.getNode(branches[i]); !n.isRoot(); n = n.getParent()) {
+	              if (n.getNr() == leftId) { leftCovered = true; break; }
+	              if (n.getNr() == rightId) { rightCovered = true; break; }
+	          }
+	      }
+	      if (!leftCovered && !isSoleDerivedTaxon(root.getLeft(), site)) return false;
+	      if (!rightCovered && !isSoleDerivedTaxon(root.getRight(), site)) return false;
+	      return true;
+	  }
+	  
+	// check if node is a derived tip
+	private boolean isSoleDerivedTaxon(Node child, int site) {
+		return child.isLeaf() && child.getNr() == derivedTaxonId[site];
+	}
+	
+	// get single branch's state after applying the mutations at the site
+	private byte lastToStateOnBranch(int nodeId, int site, byte inheritedState) {
+		MutationStore mutationStore = mutationStoreInput.get();
+		int count = mutationStore.getMutationCount(nodeId);
+		int latestIndex = -1;
+		double latestTime = -1.0;
+		for (int i = 0; i < count; i++) {
+			if (mutationStore.getSiteIndex(nodeId, i) != site) {
+				continue;
+			}
+			double t = mutationStore.getMutationTimes(nodeId, i);
+			if (t > latestTime) {
+				latestTime = t;
+				latestIndex = i;
+			}
+		}
+		return latestIndex < 0 ? inheritedState : mutationStore.getToState(nodeId, latestIndex);
+	}
 
 	@Override
 	public void store() {
