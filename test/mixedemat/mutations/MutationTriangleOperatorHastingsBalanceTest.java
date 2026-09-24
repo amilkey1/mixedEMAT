@@ -178,8 +178,11 @@ public class MutationTriangleOperatorHastingsBalanceTest {
 
     /**
      * The mutation operators consult the likelihood to avoid placing mutations on branches
-     * where the site is unknown, so one has to exist even where the test does not score
-     * anything. Its log likelihood is never evaluated here.
+     * where the site is unknown, so one has to exist even where the test does not assert on
+     * any particular log likelihood value. A real MCMC run always evaluates the full posterior
+     * (building EmatLikelihood's lazy per-call caches, e.g. rootToLeafPath) before the first
+     * operator proposal, so calculateLogP() is called once here too, matching that ordering --
+     * pushMutationDown now calls likelihood.enteringStateFor(), which needs it.
      */
     private static EmatLikelihood unknownBranchLikelihood(Alignment data, TreeParser tree,
             MutationStore store) {
@@ -192,6 +195,7 @@ public class MutationTriangleOperatorHastingsBalanceTest {
         EmatLikelihood likelihood = new EmatLikelihood();
         likelihood.initByName("data", data, "tree", tree, "siteModel", siteModel,
                 "branchRateModel", clock, "mutationStore", store, "substitutionModel", jc);
+        likelihood.calculateLogP();
         return likelihood;
     }
 }

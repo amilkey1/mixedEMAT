@@ -27,13 +27,7 @@ public class MutationDetourOperator extends Operator {
 	private boolean lastMoveWasSplit = true;
 	private boolean debug = false;
 	private int splitAttempts = 0, splitAccepts = 0, mergeAttempts = 0, mergeAccepts = 0;
-	// TEMP DIAGNOSTIC (2026-09-03): distinguish genuine splits from the resamplePairIntermediateState
-	// shortcut taken when the chosen candidate is already pairPartner-linked, to check whether a real
-	// dataset's high Detour acceptance rate is mostly this cheap, near-neutral resample move.
 	private int genuineSplitCount = 0, resampleShortcutCount = 0;
-	// TEMP DIAGNOSTIC: how many split candidates in the pool are pairPartner-tagged vs not,
-	// sampled every time proposeSplit runs -- to check whether paired mutations are rare in the
-	// candidate pool at all (as opposed to just rarely getting randomly selected)
 	private long totalCandidatesSeen = 0, totalPairedCandidatesSeen = 0;
 	private int candidatePoolSamples = 0;
 

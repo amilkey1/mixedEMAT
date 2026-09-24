@@ -105,7 +105,7 @@ public class RootUniformOperator extends Operator {
 			}
 		}
 		
-		// before making the move, record how many mutations are eligible on each sie
+		// before making the move, record how many mutations are eligible on each site
 		boolean chosenSiteLeftEligibleBefore = MutationMoveController.isEligibleForUniformRoot(mutationStore, leftId, rightId, site);
 		boolean chosenSiteRightEligibleBefore = MutationMoveController.isEligibleForUniformRoot(mutationStore, rightId, leftId, site);
 		int siteEligibleCountBefore = (chosenSiteLeftEligibleBefore ? 1 : 0) + (chosenSiteRightEligibleBefore ? 1 : 0);
@@ -114,7 +114,7 @@ public class RootUniformOperator extends Operator {
 		int mutationIndex = MutationMoveController.earliestMutationIndex(mutationStore, candidateId, site);
 		
 		// get mutation start and end state
-		byte startState = mutationStore.getFromState(candidateId, mutationIndex);		
+		byte startState = mutationStore.getRootState(site); // use actual root not the potentially stale fromState
 		byte endState = mutationStore.getToState(candidateId, mutationIndex);
 		
 		// change root state to that start state

@@ -96,7 +96,7 @@ public class MutationTriangleOperator extends Operator {
 	        int branchTwoFirst = getFirstMutationIndex(mutationStore, branchTwoNodeId);
 
 	        int site = mutationStore.getSiteIndex(branchOneNodeId, branchOneFirst);
-	        byte fromState = mutationStore.getFromState(branchOneNodeId, branchOneFirst);
+	        byte fromState = likelihoodInput.get().enteringStateFor(branchOne, site, mutationStore.getRootState(site));
 	        byte toState = mutationStore.getToState(branchOneNodeId, branchOneFirst);
 	        
 	        // check if reverse move (pushMutationUp) is allowed
@@ -111,7 +111,6 @@ public class MutationTriangleOperator extends Operator {
 			// crossPairId may still be valid even if two sides' states have been split
 			// check that the merge is still valid (states match)
 	        if (mutationStore.getSiteIndex(branchTwoNodeId, branchTwoFirst) != site
-	                || mutationStore.getFromState(branchTwoNodeId, branchTwoFirst) != fromState
 	                || mutationStore.getToState(branchTwoNodeId, branchTwoFirst) != toState) {
 	            return Double.NEGATIVE_INFINITY;
 	        }
@@ -429,7 +428,6 @@ public class MutationTriangleOperator extends Operator {
 	              boolean sameSite = mutationStore.getSiteIndex(branch.getNr(), branchFirst)
 	                              == mutationStore.getSiteIndex(sister.getNr(), sisterFirst);
 	              boolean statesMatch = sameSite
-	                              && mutationStore.getFromState(branch.getNr(), branchFirst) == mutationStore.getFromState(sister.getNr(), sisterFirst)
 	                              && mutationStore.getToState(branch.getNr(), branchFirst) == mutationStore.getToState(sister.getNr(), sisterFirst);
 
 	              long branchCrossPairId = mutationStore.getCrossPairId(branch.getNr(), branchFirst);

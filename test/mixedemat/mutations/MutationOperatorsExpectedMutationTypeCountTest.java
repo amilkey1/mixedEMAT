@@ -104,6 +104,7 @@ public class MutationOperatorsExpectedMutationTypeCountTest {
 
         int site = 0;
         int[] nonRootNodeIds = nonRootNodeIds(tree);
+        Map<Integer, Byte> realLeafState = realLeafStates(tree, tipStates);
 
         // ---- ground truth: E[count of each (from,to) type | data] via importance sampling ----
         double[] exitRate = computeExitRates(hky);
@@ -124,8 +125,15 @@ public class MutationOperatorsExpectedMutationTypeCountTest {
                     applyDraw(mutationStore, nodeId, site, enteringStates.get(nodeId), draws.get(nodeId));
                 }
 
+                // calculateLogP() alone doesn't enforce tip consistency for a draw with zero
+                // mutations anywhere (EmatLikelihood's constant-site baseline never reads the
+                // real per-taxon data, and the tip-consistency checks only ever traverse FROM
+                // existing mutations, so a mutation-free site is never visited at all) -- verify
+                // independently here rather than trusting calculateLogP() to reject it. See
+                // emat_root_flip_and_tip_consistency_fix_status memory, Part 5.
                 double logDensity = likelihood.calculateLogP();
-                if (!Double.isInfinite(logDensity)) {
+                if (!Double.isInfinite(logDensity)
+                        && manuallyConsistent(tree, draws, enteringStates, realLeafState)) {
                     double weight = Math.exp(logDensity - logQTotal[0]);
                     for (int from = 0; from < NUM_STATES; from++) {
                         for (int to = 0; to < NUM_STATES; to++) {
@@ -283,6 +291,41 @@ public class MutationOperatorsExpectedMutationTypeCountTest {
                             + (logRatio < 0 ? "too low" : "too high") + ")",
                     Math.abs(logRatio) < Math.log(3.0));
         }
+    }
+
+    private Map<Integer, Byte> realLeafStates(TreeParser tree, String[] tipStates) {
+        Map<Integer, Byte> realLeafState = new HashMap<>();
+        for (Node leaf : tree.getExternalNodes()) {
+            int taxonIndex = Integer.parseInt(leaf.getID().replace("Taxon", "")) - 1;
+            realLeafState.put(leaf.getNr(), stateOf(tipStates[taxonIndex]));
+        }
+        return realLeafState;
+    }
+
+    private static byte stateOf(String s) {
+        switch (s) {
+            case "A": return 0;
+            case "C": return 1;
+            case "G": return 2;
+            case "T": return 3;
+            default: throw new IllegalArgumentException(s);
+        }
+    }
+
+    // independent check that every leaf's own final derived state (per this trial's draw)
+    // matches the real alignment data, bypassing calculateLogP()'s zero-mutation gap
+    private boolean manuallyConsistent(TreeParser tree, Map<Integer, BranchDraw> draws,
+            Map<Integer, Byte> enteringStates, Map<Integer, Byte> realLeafState) {
+        for (Node leaf : tree.getExternalNodes()) {
+            int leafId = leaf.getNr();
+            BranchDraw d = draws.get(leafId);
+            byte entering = enteringStates.get(leafId);
+            byte finalState = (d.n > 0) ? d.toStates[d.n - 1] : entering;
+            if (finalState != realLeafState.get(leafId)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private void addTypeCounts(MutationStore store, int[] nonRootNodeIds, double[][] sumTypeCount) {

@@ -245,9 +245,11 @@ public class EmatLikelihood extends TreeLikelihood {
 		}
 
 		constantPatternIndexOfState = new int[] { -1, -1, -1, -1 };
-		byte[] stateOfPattern = new byte[patternCount-nNonconstantPatterns];
-		int[] siteCountOfPattern = new int[patternCount-nNonconstantPatterns];
-		boolean[][] leafIsUnknown = new boolean[data.getTaxonCount()][patternCount-nNonconstantPatterns];
+		// add 4 extra slots to leave room for a zero-weight placeholder if alignment doesn't have data for a base
+		// this gets trimmed back once real count of slots used is known
+		byte[] stateOfPattern = new byte[patternCount-nNonconstantPatterns+4];
+		int[] siteCountOfPattern = new int[patternCount-nNonconstantPatterns+4];
+		boolean[][] leafIsUnknown = new boolean[data.getTaxonCount()][patternCount-nNonconstantPatterns+4];
 		int j = 0;
 		for (int i = 0; i < patternCount; i++) {
 			int codeOfPattern=-1;
@@ -287,12 +289,26 @@ public class EmatLikelihood extends TreeLikelihood {
 			}
 		}
 
-		for (int s = 0; s < 4; s++) {
+		// if an alignment has no constant pattern with one of the 4 bases
+		// add a zero-weight placeholder to precalculate the constant value
+		// in case it's needed later
+		for (byte s = 0; s < 4; s++) {
 			if (constantPatternIndexOfState[s] < 0) {
-				throw new IllegalArgumentException("alignment " + data.getID()
-						+ " has no fully known constant pattern for state " + s
-						+ " (states are ordered A, C, G, T), so non-constant patterns cannot be"
-						+ " folded into it");
+				stateOfPattern[j] = s;
+				siteCountOfPattern[j] = 0;
+				for (int taxon = 0; taxon < data.getTaxonCount(); taxon++) {
+					leafIsUnknown[taxon][j] = false;
+				}
+				constantPatternIndexOfState[s] = j;
+				j++;
+			}
+		}
+
+		if (j < stateOfPattern.length) {
+			stateOfPattern = Arrays.copyOf(stateOfPattern, j);
+			siteCountOfPattern = Arrays.copyOf(siteCountOfPattern, j);
+			for (int taxon = 0; taxon < data.getTaxonCount(); taxon++) {
+				leafIsUnknown[taxon] = Arrays.copyOf(leafIsUnknown[taxon], j);
 			}
 		}
 
@@ -672,7 +688,8 @@ public class EmatLikelihood extends TreeLikelihood {
 					continue;
 				}
 
-				byte from = mutationStore.getFromState(nodeId, index);
+				byte recordedRoot = mutationStore.getRootState(site);
+				byte from = enteringStateFor(node, site, recordedRoot);
 				byte to = mutationStore.getToState(nodeId, index);
 
 				// a single mutation on an internal branch would put two or more tips in
@@ -727,7 +744,8 @@ public class EmatLikelihood extends TreeLikelihood {
 					continue;
 				}
 
-				byte from = mutationStore.getFromState(nodeId, index);
+				byte recordedRoot = mutationStore.getRootState(site);
+				byte from = enteringStateFor(node, site, recordedRoot);
 				byte to = mutationStore.getToState(nodeId, index);
 
 				double branchTime = node.getLength() * branchRateModel.getRateForBranch(node);
@@ -1432,7 +1450,7 @@ public class EmatLikelihood extends TreeLikelihood {
 	}
 
 	// get state entering node starting from root
-	private byte enteringStateFor(Node node, int site, byte recordedRoot) {
+	public byte enteringStateFor(Node node, int site, byte recordedRoot) {
 	    byte state = recordedRoot;
 	    for (Node n : getRootToLeafPath(node.getParent().getNr())) {
 	        state = lastToStateOnBranch(n.getNr(), site, state);

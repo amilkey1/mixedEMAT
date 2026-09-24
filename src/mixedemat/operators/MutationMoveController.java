@@ -103,6 +103,7 @@ public class MutationMoveController {
 
 		// stack of {state, eventIndex}; eventIndex == -1 marks the base state (no event to pair with)
 		Deque<int[]> stack = new ArrayDeque<>();
+		
 		stack.push(new int[] {mutationStore.getFromState(nodeId, indices.get(0)), -1});
 
 		for (int idx : indices) {
@@ -444,9 +445,6 @@ public class MutationMoveController {
 	    int earliestIndex = earliestMutationIndex(mutationStore, nodeId, site);
 	    if (earliestIndex == -1) {
 	        return false; // no mutation for this site on this branch
-	    }
-	    if (mutationStore.getFromState(nodeId, earliestIndex) != mutationStore.getRootState(site)) {
-	        return false; // earliest mutation isn't same state as root (shouldn't happen but check)
 	    }
 	    return MutationMoveController.gapBeforeEarliestMutation(mutationStore, otherId, site, -1) > 0.0;
 	}
