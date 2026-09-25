@@ -25,3 +25,5 @@ src/beast/mascot/operators/BitFlipBSSVSOperator.java
 *.trees
 *.xml.state
 .beast/
+*.fasta
+*.nex

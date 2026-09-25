@@ -56,6 +56,11 @@ public class EmatLikelihood extends TreeLikelihood {
 	private double[] cachedCategoryRates;
 	private double[] cachedCategoryProportions;
 	private boolean categoryCacheValid = false;
+
+	// reusable scratch buffers for categoryCorrection, avoiding a pair of fresh
+	// allocations on every call (one call per active mutation site per calculateLogP())
+	private double[] categoryCorrectionWith;
+	private double[] categoryCorrectionWithout;
 	
 	private int[] siteUnknownIndex;
 	private int[] unknownPatternIndex;
@@ -624,8 +629,12 @@ public class EmatLikelihood extends TreeLikelihood {
 		double[] categRates = cachedCategoryRates;
 		double[] categProportions = cachedCategoryProportions;
 
-		double[] with = new double[numCat];
-		double[] without = new double[numCat];
+		if (categoryCorrectionWith == null || categoryCorrectionWith.length != numCat) {
+			categoryCorrectionWith = new double[numCat];
+			categoryCorrectionWithout = new double[numCat];
+		}
+		double[] with = categoryCorrectionWith;
+		double[] without = categoryCorrectionWithout;
 
 		double maxWith = Double.NEGATIVE_INFINITY;
 		double maxWithout = Double.NEGATIVE_INFINITY;
