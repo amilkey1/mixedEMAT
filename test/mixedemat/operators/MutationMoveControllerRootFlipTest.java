@@ -24,11 +24,15 @@ import mixedemat.mutations.MutationStore;
  * general (any-site) design: {@code findRootFlipUpEligibleSites}/{@code findRootFlipDownEligibleSites},
  * and {@code MutationStore.releaseRootFlipCompensation}.
  *
- * <p>The key property under test in {@code findRootFlipDownEligibleSitesFindsTaggedPairRegardlessOfTreePosition}
- * is that a compensating pair is found by matching {@code rootFlipId} anywhere in the tree,
- * not by asking which nodes are the root's <em>current</em> children - the fix for the bug where
- * a compensating mutation became permanently unreachable once WilsonBalding/SubtreeSlide moved
- * its branch away from the root.
+ * <p>An earlier design let {@code findRootFlipDownEligibleSites} match a compensating pair by
+ * {@code rootFlipId}/{@code toState} anywhere in the tree, not just among the root's <em>current</em>
+ * children -- meant to survive WilsonBalding/SubtreeSlide moving a compensating mutation's branch
+ * away from the root. That was found unsafe: matching by tag/toState alone, without requiring the
+ * candidate's parent to actually be root, could collapse a pair that only *looks* like a genuine
+ * flip pair into a tip-inconsistent history (see {@code rootstateoperator_proposedown_
+ * noncchildren_collapse_bug} in memory -- the fix now requires each candidate's parent to be root).
+ * {@code findRootFlipDownEligibleSitesExcludesNonRootChildren} and {@code
+ * rootFlipDownExcludesGenuineLookingNonSisterPair} below test that current, safer contract.
  *
  * <p>Detour and Triangle are both now allowed to touch root-flip-tagged mutations (see
  * {@code findDetourSplitCandidatesIncludesRootFlipTaggedMutations} below, and the matching
@@ -95,12 +99,26 @@ public class MutationMoveControllerRootFlipTest {
         return false;
     }
 
+    // eligible entries are {site, nodeIdA, indexA, nodeIdB, indexB}; order between A/B is
+    // unspecified, so check both orderings
+    private boolean containsPair(List<int[]> eligible, int nodeIdA, int indexA, int nodeIdB, int indexB) {
+        for (int[] pair : eligible) {
+            boolean forward = pair[1] == nodeIdA && pair[2] == indexA && pair[3] == nodeIdB && pair[4] == indexB;
+            boolean backward = pair[1] == nodeIdB && pair[2] == indexB && pair[3] == nodeIdA && pair[4] == indexA;
+            if (forward || backward) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     @Test
-    public void findRootFlipDownEligibleSitesFindsTaggedPairRegardlessOfTreePosition() {
+    public void findRootFlipDownEligibleSitesExcludesNonRootChildren() {
         Alignment data = alignment("A", "A", "A", "A");
-        // t1 and t3 are tip branches, neither of which is a child of the root
-        // assign them compensatory mutations
-        // this test should flag both as eligible sites even though t1 and t3 are not children of the root
+        // t1 and t3 are tip branches, neither of which is a child of the root (i12/i34 are) --
+        // even though they carry a genuinely matching, correctly-tagged compensating pair, they
+        // must NOT be found eligible: collapsing a pair whose parent isn't literally root could
+        // produce a tip-inconsistent history (rootstateoperator_proposedown_noncchildren_collapse_bug).
         TreeParser tree = tree("((t1:0.1,t2:0.1):0.1,(t3:0.1,t4:0.1):0.1):0.0", data);
         MutationStore store = mutationStore(data, tree);
 
@@ -115,12 +133,9 @@ public class MutationMoveControllerRootFlipTest {
 
         List<int[]> eligible = MutationMoveController.findRootFlipDownEligibleSites(store, tree);
 
-        assertEquals(1, eligible.size());
-        int[] found = eligible.get(0);
-        assertEquals(0, found[0]); // site
-        boolean matchesForward = found[1] == t1 && found[2] == 0 && found[3] == t3 && found[4] == 0;
-        boolean matchesBackward = found[1] == t3 && found[2] == 0 && found[3] == t1 && found[4] == 0;
-        assertTrue(matchesForward || matchesBackward);
+        assertFalse("t1/t3 are not root's current children, so they must not be found eligible "
+                        + "even though they carry a matching tagged pair",
+                containsPair(eligible, t1, 0, t3, 0));
     }
 
     @Test
@@ -221,7 +236,7 @@ public class MutationMoveControllerRootFlipTest {
     }
 
     @Test
-    public void rootFlipDownOnNonSisterBranchesStaysTipConsistent() {
+    public void rootFlipDownExcludesGenuineLookingNonSisterPair() {
         // a genuine (not hand-waved) root-flip pair on t1/t3, which are NOT siblings (t1's
         // sibling is t2, t3's sibling is t4) and NOT the root's current children (i12/i34 are).
         // the alignment stays fully constant (all A) throughout -- t1/t3's mutations flip back
@@ -232,6 +247,13 @@ public class MutationMoveControllerRootFlipTest {
         // t2/t4 each carry their own "insulating" mutation (toState=A) so their observed state
         // doesn't depend on rootStates[0] at all -- realistic in that ordinary operators
         // routinely add invisible mutation history to constant sites over a real MCMC run.
+        //
+        // Even though this t1/t3 pair matches perfectly on every structural criterion
+        // (rootFlipId tag, toState, each independently the earliest mutation on its own branch)
+        // and even looks like a real flip pair by eye, it must still be EXCLUDED from
+        // findRootFlipDownEligibleSites, because neither t1 nor t3 is root's current child --
+        // exactly the rootstateoperator_proposedown_noncchildren_collapse_bug case this fix
+        // guards against.
         Alignment data = alignment("A", "A", "A", "A");
         TreeParser tree = tree("((t1:0.1,t2:0.1):0.1,(t3:0.1,t4:0.1):0.1):0.0", data);
         MutationStore store = mutationStore(data, tree);
@@ -260,35 +282,13 @@ public class MutationMoveControllerRootFlipTest {
         store.tagRootFlipCompensation(t1, 0, flipId);
         store.tagRootFlipCompensation(t3, 0, flipId);
 
-        // structural eligibility: t1/t3 found as a pair despite not being siblings or root
-        // children. t2/t4's own insulating mutations ALSO end in toState=A (they have to, to
-        // match the constant alignment), so they correctly join the same bucket too -- this
-        // isn't restricted to "genuine" flip pairs, so check t1/t3 is PRESENT, not that it's
-        // the only eligible pair (with 4 same-toState candidates there are C(4,2)=6 total).
-        List<int[]> eligible = MutationMoveController.findRootFlipDownEligibleSites(store, tree);
-        boolean foundT1T3Pair = false;
-        for (int[] pair : eligible) {
-            if (pair[0] != 0) continue; // site
-            boolean matchesForward = pair[1] == t1 && pair[2] == 0 && pair[3] == t3 && pair[4] == 0;
-            boolean matchesBackward = pair[1] == t3 && pair[2] == 0 && pair[3] == t1 && pair[4] == 0;
-            if (matchesForward || matchesBackward) foundT1T3Pair = true;
-        }
-        assertTrue("expected the non-sister t1/t3 pair to be eligible", foundT1T3Pair);
-
         double logPBefore = calculateLogP(data, tree, store);
-        assertTrue("expected a finite logP before the down-move", Double.isFinite(logPBefore));
+        assertTrue("expected a finite logP before any down-move", Double.isFinite(logPBefore));
 
-        // replicate RootStateOperator.proposeDown's exact removal logic directly
-        // (t1/t3 are different branches, so removal order between them doesn't matter)
-        byte restoredRoot = store.getToState(t1, 0); // A
-        store.removeMutation(t1, 0);
-        store.removeMutation(t3, 0);
-        store.setRootState(0, restoredRoot);
-
-        double logPAfter = calculateLogP(data, tree, store);
-        assertTrue("expected a finite logP after the down-move -- t2/t4 stay consistent via their "
-                + "own insulating mutations, t1/t3 inherit the restored root state directly",
-                Double.isFinite(logPAfter));
+        List<int[]> eligible = MutationMoveController.findRootFlipDownEligibleSites(store, tree);
+        assertFalse("t1/t3 must not be eligible -- neither is root's current child, even though "
+                        + "the pair matches on every other criterion",
+                containsPair(eligible, t1, 0, t3, 0));
     }
 
     @Test

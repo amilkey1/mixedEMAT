@@ -153,13 +153,6 @@ public class ConstantSiteClassUpAcceptanceDiagnosticTest {
                 + " mean logAlpha=" + (sumLogAlpha / finiteTrials)
                 + " max logAlpha=" + maxLogAlpha);
         System.out.println("empirical acceptance rate = " + ((double) accepted / finiteTrials));
-
-        for (String fieldName : new String[] {"rejectedBranchTimeOverflow", "rejectedOutOfOrderOnBranch",
-                "rejectedImpossibleSubstitution", "rejectedTipMismatch", "totalCalls"}) {
-            java.lang.reflect.Field f = EmatLikelihood.class.getDeclaredField(fieldName);
-            f.setAccessible(true);
-            System.out.println(fieldName + " = " + f.get(likelihood));
-        }
     }
 
     private beast.base.evolution.substitutionmodel.Frequencies frequencies(String values) {

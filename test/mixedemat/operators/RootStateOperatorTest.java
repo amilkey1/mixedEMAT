@@ -33,23 +33,20 @@ import mixedemat.mutations.MutationStore;
  * </ul>
  */
 public class RootStateOperatorTest {
-    /**
-     * EmatLikelihood.initCore() needs a fully known constant pattern for every state, so every
-     * alignment here is padded with an all-A, all-C, all-G and all-T column. Nothing in this
-     * class asserts a likelihood value, so the padding only has to exist.
-     */
-    private static final String PAD = "ACGT";
-
-
+    // EmatLikelihood.initCore() no longer requires every state to be present in the alignment
+    // (synthesizes an inert zero-weight placeholder for any missing one instead), so these
+    // alignments are deliberately NOT padded with extra all-A/all-C/all-G/all-T columns -- most
+    // tests in this class check behavior specific to site 0 (the only site), which padding would
+    // silently break by giving proposeUp() other, unrelated sites to pick instead.
     private static final double DELTA = 1e-9;
 
     private Alignment alignment(String s1, String s2, String s3, String s4) {
         Alignment data = new Alignment();
         data.initByName(
-                "sequence", new Sequence("t1", s1 + PAD),
-                "sequence", new Sequence("t2", s2 + PAD),
-                "sequence", new Sequence("t3", s3 + PAD),
-                "sequence", new Sequence("t4", s4 + PAD),
+                "sequence", new Sequence("t1", s1),
+                "sequence", new Sequence("t2", s2),
+                "sequence", new Sequence("t3", s3),
+                "sequence", new Sequence("t4", s4),
                 "dataType", "nucleotide");
         return data;
     }

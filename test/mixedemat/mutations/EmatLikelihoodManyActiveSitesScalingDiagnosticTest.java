@@ -2,6 +2,8 @@ package mixedemat.mutations;
 
 import static org.junit.Assert.assertTrue;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -62,32 +64,39 @@ public class EmatLikelihoodManyActiveSitesScalingDiagnosticTest {
                 "frequencies", frequencies(freqParameter));
 
         Alignment fullAlignment = alignment(taxaAndSequences);
-        TreeParser tree = tree(fullAlignment, REAL_NEWICK);
 
-        ParsimonyFilteredAlignment uninformativeSites = new ParsimonyFilteredAlignment();
-        uninformativeSites.initByName(
-                "alignment", fullAlignment,
-                "keepInformative", false,
-                "keepConstant", false,
-                "includeConstantSites", true);
-
-        SiteModel siteModel = new SiteModel();
-        siteModel.initByName("substModel", gtr);
-        StrictClockModel clock = new StrictClockModel();
-        clock.initByName("clock.rate", new RealParameter("1.0"));
-
-        MutationStore mutationStore = new MutationStore();
-        mutationStore.initByName("tree", tree, "data", uninformativeSites);
-
-        EmatLikelihood likelihood = new EmatLikelihood();
-        likelihood.initByName("data", uninformativeSites, "tree", tree, "siteModel", siteModel,
-                "branchRateModel", clock, "mutationStore", mutationStore,
-                "substitutionModel", gtr, "cacheMutationLikelihood", true);
-
-        int totalMutations = 0;
-        for (int c : mutationStore.getAllMutationCounts()) {
-            totalMutations += c;
+        // build once at the natural (unscaled) branch lengths to capture the mutation history
+        // MutationStore.initializeMutations() auto-seeds -- this project's own docs note that
+        // initialization can place mutations on branches somewhat non-deterministically for some
+        // site classes, so this history is captured ONCE and REPLAYED identically onto each fresh
+        // MutationStore below, rather than re-running initializeMutations() fresh at every scale
+        // and risking a different mutation count/placement (and hence a non-comparable logP) each
+        // time.
+        List<int[]> capturedMutations = new ArrayList<>(); // {nodeId, site, from, to}
+        List<Double> capturedTimes = new ArrayList<>();
+        {
+            TreeParser captureTree = tree(fullAlignment, REAL_NEWICK);
+            ParsimonyFilteredAlignment captureData = new ParsimonyFilteredAlignment();
+            captureData.initByName(
+                    "alignment", fullAlignment,
+                    "keepInformative", false,
+                    "keepConstant", false,
+                    "includeConstantSites", true);
+            MutationStore captureStore = new MutationStore();
+            captureStore.initByName("tree", captureTree, "data", captureData);
+            for (Node n : captureTree.getNodesAsArray()) {
+                if (n.isRoot()) continue;
+                int nodeId = n.getNr();
+                int count = captureStore.getMutationCount(nodeId);
+                for (int i = 0; i < count; i++) {
+                    capturedMutations.add(new int[] {
+                            nodeId, captureStore.getSiteIndex(nodeId, i),
+                            captureStore.getFromState(nodeId, i), captureStore.getToState(nodeId, i)});
+                    capturedTimes.add(captureStore.getMutationTimes(nodeId, i));
+                }
+            }
         }
+        int totalMutations = capturedMutations.size();
         System.out.println("naturally-seeded totalMutations across the tree: " + totalMutations);
         assertTrue("test setup sanity: this alignment must naturally seed a REALISTIC number of "
                         + "active mutations (dozens+), not just 1-2, to actually test the "
@@ -97,18 +106,57 @@ public class EmatLikelihoodManyActiveSitesScalingDiagnosticTest {
         double[] scales = {1.0, 10.0, 100.0, 1000.0, 10_000.0};
         double[] logPs = new double[scales.length];
 
-        double[] baseHeights = new double[tree.getNodeCount()];
-        for (Node n : tree.getNodesAsArray()) {
-            baseHeights[n.getNr()] = n.getHeight();
-        }
-
         for (int i = 0; i < scales.length; i++) {
             double s = scales[i];
+
+            // fresh tree/MutationStore/EmatLikelihood at each scale, rather than mutating node
+            // heights on one long-lived instance in place: EmatLikelihood only invalidates its
+            // constant-site baseline cache (constantLogPValid) via requiresRecalculation(), which
+            // depends on super.requiresRecalculation() detecting the tree as dirty through BEAST's
+            // normal State-based dirty-propagation -- a bare TreeParser/Node never wired into a
+            // real State doesn't reliably trigger that, so node.setHeight() on a shared tree
+            // silently leaves the baseline frozen at its scale=1.0 value no matter how many
+            // explicit tree.setEverythingDirty(true)/likelihood.requiresRecalculation() calls are
+            // tried in between -- confirmed live via SingleMutationBranchScalingVerifyDiag
+            // (scratchpad) before this fix. A fresh EmatLikelihood.initCore() call has no cache to
+            // go stale.
+            TreeParser tree = tree(fullAlignment, REAL_NEWICK);
             for (Node n : tree.getNodesAsArray()) {
                 if (!n.isLeaf()) {
-                    n.setHeight(baseHeights[n.getNr()] * s);
+                    n.setHeight(n.getHeight() * s);
                 }
             }
+
+            ParsimonyFilteredAlignment uninformativeSites = new ParsimonyFilteredAlignment();
+            uninformativeSites.initByName(
+                    "alignment", fullAlignment,
+                    "keepInformative", false,
+                    "keepConstant", false,
+                    "includeConstantSites", true);
+
+            SiteModel siteModel = new SiteModel();
+            siteModel.initByName("substModel", gtr);
+            StrictClockModel clock = new StrictClockModel();
+            clock.initByName("clock.rate", new RealParameter("1.0"));
+
+            MutationStore mutationStore = new MutationStore();
+            mutationStore.initByName("tree", tree, "data", uninformativeSites);
+            for (Node n : tree.getNodesAsArray()) {
+                if (n.isRoot()) continue;
+                for (int idx = mutationStore.getMutationCount(n.getNr()) - 1; idx >= 0; idx--) {
+                    mutationStore.removeMutation(n.getNr(), idx);
+                }
+            }
+            for (int m = 0; m < capturedMutations.size(); m++) {
+                int[] entry = capturedMutations.get(m);
+                mutationStore.addMutationToNode(entry[0], entry[1], (byte) entry[2], (byte) entry[3],
+                        capturedTimes.get(m));
+            }
+
+            EmatLikelihood likelihood = new EmatLikelihood();
+            likelihood.initByName("data", uninformativeSites, "tree", tree, "siteModel", siteModel,
+                    "branchRateModel", clock, "mutationStore", mutationStore,
+                    "substitutionModel", gtr, "cacheMutationLikelihood", true);
 
             logPs[i] = likelihood.calculateLogP();
             System.out.println("scale=" + s + " EmatLikelihood.logP=" + logPs[i]

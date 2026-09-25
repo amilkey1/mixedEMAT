@@ -121,6 +121,19 @@ public class StrandedMutationOnTopologyChangeReproTest {
             n.makeDirty(Tree.IS_FILTHY);
         }
 
+        // EmatLikelihood only recomputes its unknown-branch bookkeeping (traverseUnknown(), gated
+        // by unknownLengthsValid) and its constant-site baseline (constantLogPValid) when
+        // requiresRecalculation() sees the tree as dirty via BEAST's normal State-based
+        // dirty-propagation. A bare TreeParser/Node never wired into a real State (as here, and
+        // throughout this hand-rolled harness) doesn't reliably trigger that even via
+        // makeDirty(Tree.IS_FILTHY) -- confirmed live (StrandedDebug, scratchpad): both flags stay
+        // true straight through the swap and the next calculateLogP() call, so traverseUnknown()
+        // never runs and isUnknownBranch() keeps reporting N1's PRE-swap status. Force both caches
+        // off directly, matching what real State-based dirty-propagation would do for this exact
+        // topology change, so the very next calculateLogP() actually recomputes them.
+        forceCacheInvalid(likelihood, "unknownLengthsValid");
+        forceCacheInvalid(likelihood, "constantLogPValid");
+
         assertEquals("the mutations themselves must still physically be on N1's branch -- nothing "
                         + "about the swap touches MutationStore",
                 2, mutationStore.getMutationCount(n1.getNr()));
@@ -146,6 +159,12 @@ public class StrandedMutationOnTopologyChangeReproTest {
                         + "unknown branch must be rejected (-Infinity), not silently accepted with "
                         + "an unconstrained mutation history -- got " + logPAfterStranding,
                 Double.isInfinite(logPAfterStranding) && logPAfterStranding < 0);
+    }
+
+    private void forceCacheInvalid(EmatLikelihood likelihood, String fieldName) throws Exception {
+        java.lang.reflect.Field f = EmatLikelihood.class.getDeclaredField(fieldName);
+        f.setAccessible(true);
+        f.setBoolean(likelihood, false);
     }
 
     private Node findNode(TreeParser tree, String id) {

@@ -31,67 +31,67 @@ public class EmatLikelihoodBranchLengthScalingDiagnosticTest {
 
     @Test
     public void logPMustStrictlyDecreaseAsBranchesScaleUp() throws Exception {
-        // 4 taxa: site 0 is an active-mutation site (all descend from a shared ancestral A/state0,
-        // with one observed difference forcing a mutation somewhere); site 1 has missing data at
-        // taxon D so the constant-site "unknown branch" term is exercised too; site 2 is fully
-        // constant/known.
-        Alignment fullAlignment = alignment(new String[][] {
-                {"A", "AAA"},
-                {"B", "AAA"},
-                {"C", "GAA"},
-                {"D", "ANA"},
-        });
-        TreeParser tree = tree(fullAlignment, "((A:1.0,B:1.0)N1:1.0,(C:1.0,D:1.0)N2:1.0)R:0.0");
-
-        ParsimonyFilteredAlignment uninformativeSites = new ParsimonyFilteredAlignment();
-        uninformativeSites.initByName(
-                "alignment", fullAlignment,
-                "keepInformative", false,
-                "keepConstant", false,
-                "includeConstantSites", true);
-
-        JukesCantor jc = new JukesCantor();
-        jc.initByName();
-        SiteModel siteModel = new SiteModel();
-        siteModel.initByName("substModel", jc);
-        StrictClockModel clock = new StrictClockModel();
-        clock.initByName("clock.rate", new RealParameter("1.0"));
-
-        MutationStore mutationStore = new MutationStore();
-        mutationStore.initByName("tree", tree, "data", uninformativeSites);
-
-        EmatLikelihood likelihood = new EmatLikelihood();
-        likelihood.initByName("data", uninformativeSites, "tree", tree, "siteModel", siteModel,
-                "branchRateModel", clock, "mutationStore", mutationStore,
-                "substitutionModel", jc, "cacheMutationLikelihood", true);
-
-        // site 0 (C observed as G, A/B/D observed as A) is parsimony-uninformative (single taxon
-        // differs), so MutationStore.initializeMutations() should already have auto-seeded exactly
-        // the mutation needed to explain it -- don't duplicate that by hand, just confirm it's
-        // there so there's a genuine active-mutation-site likelihood term in play too.
-        Node nodeC = findNode(tree, "C");
-        System.out.println("pre-existing mutation count on C's branch for site 0: "
-                + mutationStore.getMutationCount(nodeC.getNr()));
-        if (mutationStore.getMutationCount(nodeC.getNr()) == 0) {
-            tree.startEditing(null);
-            mutationStore.addMutationToNode(nodeC.getNr(), 0, (byte) 0, (byte) 2, 0.5);
-        }
-
         double[] scales = {1.0, 10.0, 100.0, 1000.0, 10_000.0, 100_000.0, 1_000_000.0};
         double[] logPs = new double[scales.length];
 
-        Node n1 = findNode(tree, "N1");
-        Node n2 = findNode(tree, "N2");
-        Node root = tree.getRoot();
-        double n1Base = n1.getHeight();
-        double n2Base = n2.getHeight();
-        double rootBase = root.getHeight();
-
         for (int i = 0; i < scales.length; i++) {
             double s = scales[i];
-            root.setHeight(rootBase * s);
-            n1.setHeight(n1Base * s);
-            n2.setHeight(n2Base * s);
+
+            // build a completely fresh tree/MutationStore/EmatLikelihood at each scale, rather
+            // than mutating node heights on a single long-lived instance in place: EmatLikelihood
+            // caches its constant-site baseline (constantLogPValid) and only invalidates it via
+            // requiresRecalculation(), which is driven by super.requiresRecalculation() detecting
+            // the tree as dirty through BEAST's normal State-based dirty-propagation -- a bare
+            // TreeParser/Node never wired into a real State doesn't reliably trigger that, so
+            // node.setHeight() on a shared tree silently leaves the baseline frozen at whatever it
+            // was computed at scale=1.0, no matter how set the current explicit
+            // tree.setEverythingDirty(true)/likelihood.requiresRecalculation() calls are tried --
+            // confirmed live via SingleMutationBranchScalingVerifyDiag (scratchpad) before this fix.
+            // A fresh EmatLikelihood.initCore() call every iteration has no cache to go stale.
+            Alignment fullAlignment = alignment(new String[][] {
+                    {"A", "AAA"},
+                    {"B", "AAA"},
+                    {"C", "GAA"},
+                    {"D", "ANA"},
+            });
+            TreeParser tree = tree(fullAlignment, "((A:1.0,B:1.0)N1:1.0,(C:1.0,D:1.0)N2:1.0)R:0.0");
+
+            Node n1 = findNode(tree, "N1");
+            Node n2 = findNode(tree, "N2");
+            Node root = tree.getRoot();
+            n1.setHeight(n1.getHeight() * s);
+            n2.setHeight(n2.getHeight() * s);
+            root.setHeight(root.getHeight() * s);
+
+            ParsimonyFilteredAlignment uninformativeSites = new ParsimonyFilteredAlignment();
+            uninformativeSites.initByName(
+                    "alignment", fullAlignment,
+                    "keepInformative", false,
+                    "keepConstant", false,
+                    "includeConstantSites", true);
+
+            JukesCantor jc = new JukesCantor();
+            jc.initByName();
+            SiteModel siteModel = new SiteModel();
+            siteModel.initByName("substModel", jc);
+            StrictClockModel clock = new StrictClockModel();
+            clock.initByName("clock.rate", new RealParameter("1.0"));
+
+            MutationStore mutationStore = new MutationStore();
+            mutationStore.initByName("tree", tree, "data", uninformativeSites);
+
+            EmatLikelihood likelihood = new EmatLikelihood();
+            likelihood.initByName("data", uninformativeSites, "tree", tree, "siteModel", siteModel,
+                    "branchRateModel", clock, "mutationStore", mutationStore,
+                    "substitutionModel", jc, "cacheMutationLikelihood", true);
+
+            // site 0 (C observed as G, A/B/D observed as A) is parsimony-uninformative (single
+            // taxon differs), so MutationStore.initializeMutations() deterministically auto-seeds
+            // exactly the mutation needed to explain it on every fresh construction -- confirm it's
+            // there so there's a genuine active-mutation-site likelihood term in play, same as before.
+            Node nodeC = findNode(tree, "C");
+            assertTrue("MutationStore must auto-seed C's mutation deterministically at every scale",
+                    mutationStore.getMutationCount(nodeC.getNr()) > 0);
 
             logPs[i] = likelihood.calculateLogP();
             System.out.println("scale=" + s + " EmatLikelihood.logP=" + logPs[i]
