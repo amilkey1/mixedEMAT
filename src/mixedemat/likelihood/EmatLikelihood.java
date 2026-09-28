@@ -115,7 +115,17 @@ public class EmatLikelihood extends TreeLikelihood {
 		// are always populated, whether or not the BEAGLE library is installed.
 		implementationInput.setValue("beast.base.evolution.likelihood.TreeLikelihood", this);
 
-		super.initAndValidate();
+		String previousJavaOnly = System.getProperty("java.only");
+		System.setProperty("java.only", "true");
+		try {
+			super.initAndValidate();
+		} finally {
+			if (previousJavaOnly == null) {
+				System.clearProperty("java.only");
+			} else {
+				System.setProperty("java.only", previousJavaOnly);
+			}
+		}
 
 		m_siteModel.setPropInvariantIsCategory(true); // set +I, will default to 0.0 if not provided in xml
 		// super.initAndValidate() leaves branchRateModel unset when it finds a usable
