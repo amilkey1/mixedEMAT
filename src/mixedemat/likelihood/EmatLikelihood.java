@@ -45,8 +45,8 @@ public class EmatLikelihood extends TreeLikelihood {
 	// what the traversal works out depends only on the tree shape, the node heights and
 	// the branch rates. a substitution model or rate category move leaves it alone and
 	// needs no more than the final combination redone
-	private boolean unknownLengthsValid;
-	private boolean storedUnknownLengthsValid;
+	private boolean noUnknownTraversalNeeded;
+	private boolean storedNoUnknownTraversalNeeded;
 
 	private double[][] cachedLogQ;
 	private double[] cachedExitRate;
@@ -61,7 +61,7 @@ public class EmatLikelihood extends TreeLikelihood {
 	// allocations on every call (one call per active mutation site per calculateLogP())
 	private double[] categoryCorrectionWith;
 	private double[] categoryCorrectionWithout;
-	
+
 	private int[] siteUnknownIndex;
 	private int[] unknownPatternIndex;
 	private int nUnknownPatterns;
@@ -549,9 +549,9 @@ public class EmatLikelihood extends TreeLikelihood {
 	private double computeConstantLogPSingleCat(double[] exitRate, double[] logFreq) {
 		// which sites are known on each branch, skipped entirely when only the model
 		// changed since that leaves the geometry alone
-		if (!unknownLengthsValid) {
+		if (!noUnknownTraversalNeeded) {
 			unknownTraversalUpdate = traverseUnknown(treeInput.get().getRoot());
-			unknownLengthsValid = true;
+			noUnknownTraversalNeeded = true;
 		} else {
 			unknownTraversalUpdate = Tree.IS_CLEAN;
 		}
@@ -589,9 +589,9 @@ public class EmatLikelihood extends TreeLikelihood {
 	private double computeConstantLogPGamma(double[] exitRate, double[] logFreq) {
 		// the unknown lengths only move with the geometry, so a substitution model or
 		// gamma shape change needs nothing but the combination below
-		if (!unknownLengthsValid) {
+		if (!noUnknownTraversalNeeded) {
 			unknownTraversalUpdate = traverseUnknownGamma(treeInput.get().getRoot());
-			unknownLengthsValid = true;
+			noUnknownTraversalNeeded = true;
 		}
 		else {
 			unknownTraversalUpdate = Tree.IS_CLEAN;
@@ -1329,8 +1329,12 @@ public class EmatLikelihood extends TreeLikelihood {
 			boolean ratesDirty = (branchRateModel instanceof CalculationNode)
 					&& ((CalculationNode) branchRateModel).isDirtyCalculation();
 
+			if (ratesDirty) {
+				hasDirt = Tree.IS_DIRTY;
+			}
+			
 			if (treeDirty || ratesDirty) {
-				unknownLengthsValid = false;
+				noUnknownTraversalNeeded = false;
 			}
 		}
 
@@ -1532,7 +1536,7 @@ public class EmatLikelihood extends TreeLikelihood {
 	public void store() {
 		storedConstantLogP = constantLogP;
 		storedConstantLogPValid = constantLogPValid;
-		storedUnknownLengthsValid = unknownLengthsValid;
+		storedNoUnknownTraversalNeeded = noUnknownTraversalNeeded;
 		storedTotalBranchLength = totalBranchLength;
 
 		if (constantCore != null) {
@@ -1550,7 +1554,7 @@ public class EmatLikelihood extends TreeLikelihood {
 	public void restore() {
 		constantLogP = storedConstantLogP;
 		constantLogPValid = storedConstantLogPValid;
-		unknownLengthsValid = storedUnknownLengthsValid;
+		noUnknownTraversalNeeded = storedNoUnknownTraversalNeeded;
 		totalBranchLength = storedTotalBranchLength;
 
 		// a rejected move leaves these holding what was computed for the proposal that
