@@ -74,15 +74,19 @@ public class MutationTriangleOperator extends Operator {
 		TreeInterface tree = treeInput.get();
 		MutationStore mutationStore = mutationStoreInput.get();
 
+        // start by picking a random site
+		int nSites = mutationStore.dataInput.get().getSiteCount();
+		int site =  Randomizer.nextInt(nSites);
+		
 		// find sibling branch pairs that share the same first mutation (closest to the parent)
 		// the mutation MAY be part of a round-trip pair
 		// in which case, pushing it down breaks that pair and pair identity needs to be removed
-		List<Node[]> eligiblePairs = findEligibleDownMoveCandidates(tree, mutationStore);
+		List<Node[]> eligiblePairs = findEligibleDownMoveCandidates(tree, mutationStore, site);
 
 	        if (eligiblePairs.isEmpty()) {
 	        	return Double.NEGATIVE_INFINITY; // no eligible mutations to move
 	        }
-
+	        
 	        Node[] chosen = eligiblePairs.get(Randomizer.nextInt(eligiblePairs.size()));
 	        Node branchOne = chosen[0];
 	        Node branchTwo = chosen[1];
@@ -92,10 +96,11 @@ public class MutationTriangleOperator extends Operator {
 	        int branchTwoNodeId = branchTwo.getNr();
 	        int parentNodeId = parent.getNr();
 
-	        int branchOneFirst = getFirstMutationIndex(mutationStore, branchOneNodeId);
-	        int branchTwoFirst = getFirstMutationIndex(mutationStore, branchTwoNodeId);
+	        int branchOneFirst = getFirstMutationIndex(mutationStore, branchOneNodeId, site);
+	        int branchTwoFirst = getFirstMutationIndex(mutationStore, branchTwoNodeId, site);
 
-	        int site = mutationStore.getSiteIndex(branchOneNodeId, branchOneFirst);
+			
+//	        int site = mutationStore.getSiteIndex(branchOneNodeId, branchOneFirst);
 	        byte fromState = likelihoodInput.get().enteringStateFor(branchOne, site, mutationStore.getRootState(site));
 	        byte toState = mutationStore.getToState(branchOneNodeId, branchOneFirst);
 	        
@@ -159,7 +164,7 @@ public class MutationTriangleOperator extends Operator {
 	        double gapLength_one = gapOne[1] - gapOne[0];
 	        double gapLength_two = gapTwo[1] - gapTwo[0];
 
-	        int eligibleUpMoves = countEligibleUpMoves(tree, mutationStore);
+	        int eligibleUpMoves = countEligibleUpMoves(tree, mutationStore, site);
 	        
 	        double gapLength = gap[1] - gap[0];
 	        
@@ -198,7 +203,11 @@ public class MutationTriangleOperator extends Operator {
 		TreeInterface tree = treeInput.get();
 		MutationStore mutationStore = mutationStoreInput.get();
 
-		List<Node> eligibleCandidates = findEligibleUpMoveCandidates(tree, mutationStore);
+		// start by picking a random site
+		int nSites = mutationStore.dataInput.get().getSiteCount();
+		int site =  Randomizer.nextInt(nSites);
+		
+		List<Node> eligibleCandidates = findEligibleUpMoveCandidates(tree, mutationStore, site);
 
 		if (eligibleCandidates.isEmpty()) {
 			return Double.NEGATIVE_INFINITY; // no eligible mutations
@@ -212,8 +221,9 @@ public class MutationTriangleOperator extends Operator {
 		int childOneNodeId = childOne.getNr();
 		int childTwoNodeId = childTwo.getNr();
 
-		int lastIndex = getLastMutationIndex(mutationStore, parentNodeId);
-		int site = mutationStore.getSiteIndex(parentNodeId, lastIndex);
+		// TODO: need to do this by site not across all sites
+		
+		int lastIndex = getLastMutationIndex(mutationStore, parentNodeId, site);
 		
 		// check if proposal is on an unknown branch
 		if (likelihoodInput.get().isUnknownBranch(childOneNodeId, site) || likelihoodInput.get().isUnknownBranch(childTwoNodeId, site)) {
@@ -292,7 +302,7 @@ public class MutationTriangleOperator extends Operator {
 
 		// find the eligible candidates after the move
 		// for the hastings ratio
-		int eligiblePairsAfter = findEligibleDownMoveCandidates(tree, mutationStore).size();
+		int eligiblePairsAfter = findEligibleDownMoveCandidates(tree, mutationStore, site).size();
 		
         // Q(reverse) =
         // prob choosing down move = 1 - pUp
@@ -314,43 +324,51 @@ public class MutationTriangleOperator extends Operator {
 		double logHastingsRatio = qReverse - qForward;
 		return logHastingsRatio;
 	}
-
-	// this function gets the index of the mutation closest to the parent (smallest time = lowest time on branch)
-	private int getFirstMutationIndex(MutationStore mutationStore, int nodeId) {
-		int count = mutationStore.getMutationCount(nodeId);
-		if (count == 0) {
+	
+	// this function gets the index of the mutation farthest from the parent (largest time)
+	private int getFirstMutationIndex(MutationStore mutationStore, int nodeId, int site) {
+		// get mutation times on branch
+		List<Integer> mutationIndices =  mutationStore.getMutationsAtSiteAndBranch(nodeId, site);
+		if (mutationIndices.isEmpty()) {
 			return -1;
 		}
-		
-		int firstIndex = 0;
-		double bestTime = mutationStore.getMutationTimes(nodeId, 0);
-		for (int i = 1; i < count; i++) {
-			double time = mutationStore.getMutationTimes(nodeId, i);
-			if (time < bestTime) {
-				bestTime = time;
-				firstIndex = i;
+		else {
+			// sort mutations by time
+			int first = mutationIndices.get(0);
+			double firstTime = mutationStore.getMutationTimes(nodeId,  first);
+			
+			for (int i : mutationIndices) {
+				double t = mutationStore.getMutationTimes(nodeId, i);
+				if (t < firstTime) {
+					firstTime = t;
+					first = i;
+				}
 			}
+			return first;
 		}
-		return firstIndex;
 	}
 	
 	// this function gets the index of the mutation farthest from the parent (largest time)
-	private int getLastMutationIndex(MutationStore mutationStore, int nodeId) {
-		int count = mutationStore.getMutationCount(nodeId);
-		if (count == 0) {
+	private int getLastMutationIndex(MutationStore mutationStore, int nodeId, int site) {
+		// get mutation times on branch
+		List<Integer> mutationIndices =  mutationStore.getMutationsAtSiteAndBranch(nodeId, site);
+		if (mutationIndices.isEmpty()) {
 			return -1;
 		}
-		
-		int lastIndex = 0;
-		double bestTime = mutationStore.getMutationTimes(nodeId, 0);
-		for (int i = 1; i < count; i++) {
-			double time = mutationStore.getMutationTimes(nodeId, i);
-			if (time > bestTime) {
-				bestTime = time;
-				lastIndex = i;
+		else {
+			// sort mutations by time
+			int last = mutationIndices.get(0);
+			double lastTime = mutationStore.getMutationTimes(nodeId,  last);
+			
+			for (int i : mutationIndices) {
+				double t = mutationStore.getMutationTimes(nodeId, i);
+				if (t > lastTime) {
+					lastTime = t;
+					last = i;
+				}
 			}
+			return last;
 		}
-		return lastIndex;
 	}
 	
 	private Node getSister(Node node) {
@@ -369,7 +387,7 @@ public class MutationTriangleOperator extends Operator {
 	// count internal branches with exactly 2 children (tips or internal branches)
 	// whose last mutation (closest to child) exists
 	// can be part of any existing pairing
-	private List<Node> findEligibleUpMoveCandidates(TreeInterface tree, MutationStore mutationStore) {
+	private List<Node> findEligibleUpMoveCandidates(TreeInterface tree, MutationStore mutationStore, int site) {
 		List<Node> candidates = new ArrayList<>();
 
 		for (Node node : tree.getInternalNodes()) {
@@ -383,7 +401,7 @@ public class MutationTriangleOperator extends Operator {
 			}
 
 			int nodeId = node.getNr();
-			int lastIndex = getLastMutationIndex(mutationStore, nodeId);
+			int lastIndex = getLastMutationIndex(mutationStore, nodeId, site);
 			if (lastIndex < 0) {
 				continue;
 			}
@@ -392,13 +410,13 @@ public class MutationTriangleOperator extends Operator {
 		return candidates;
 	}
 	
-	private int countEligibleUpMoves(TreeInterface tree, MutationStore mutationStore) {
-		return findEligibleUpMoveCandidates(tree, mutationStore).size();
+	private int countEligibleUpMoves(TreeInterface tree, MutationStore mutationStore, int site) {
+		return findEligibleUpMoveCandidates(tree, mutationStore, site).size();
 	}
 	
 	// count sibling branch pairs (tip or internal branch) that share same first mutation (closest to parent)
 	
-	private List<Node[]> findEligibleDownMoveCandidates(TreeInterface tree, MutationStore mutationStore) {
+	private List<Node[]> findEligibleDownMoveCandidates(TreeInterface tree, MutationStore mutationStore, int site) {
 	      List<Node[]> eligiblePairs = new ArrayList<>();
 
 	      // walk through every non-root node
@@ -415,12 +433,12 @@ public class MutationTriangleOperator extends Operator {
 	                      continue;
 	              }
 
-	              int branchFirst = getFirstMutationIndex(mutationStore, branch.getNr());
+	              int branchFirst = getFirstMutationIndex(mutationStore, branch.getNr(), site);
 	              if (branchFirst < 0) {
 	                      continue;
 	              }
 
-	              int sisterFirst = getFirstMutationIndex(mutationStore, sister.getNr());
+	              int sisterFirst = getFirstMutationIndex(mutationStore, sister.getNr(), site);
 	              if (sisterFirst < 0) {
 	                      continue;
 	              }

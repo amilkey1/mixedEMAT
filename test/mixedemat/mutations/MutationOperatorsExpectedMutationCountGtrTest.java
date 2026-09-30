@@ -28,6 +28,7 @@ import mixedemat.operators.MutationDetourOperator;
 import mixedemat.operators.MutationTimeOperator;
 import mixedemat.operators.MutationTriangleOperator;
 import mixedemat.operators.RootStateOperator;
+import mixedemat.operators.RootUniformOperator;
 
 /**
  * Same check as {@link MutationOperatorsExpectedMutationCountTest} (do the real mutation
@@ -181,10 +182,13 @@ public class MutationOperatorsExpectedMutationCountGtrTest {
         RootStateOperator rootStateOp = new RootStateOperator();
         rootStateOp.initByName("tree", tree, "mutationStore", mcmcStore, "weight", 1.0,
                 "likelihood", mcmcLikelihood);
+        RootUniformOperator rootUniformOp = new RootUniformOperator();
+        rootUniformOp.initByName("tree", tree, "mutationStore", mcmcStore, "weight", 1.0,
+                "likelihood", mcmcLikelihood);
         MutationTimeOperator timeOp = new MutationTimeOperator();
         timeOp.initByName("tree", tree, "mutationStore", mcmcStore, "weight", 1.0);
 
-        Operator[] operators = {classOp, branchOp, detourOp, triangleOp, rootStateOp, timeOp};
+        Operator[] operators = {classOp, branchOp, detourOp, triangleOp, rootStateOp, rootUniformOp, timeOp};
 
         Randomizer.setSeed(MCMC_SEED);
         double sumS = 0.0;

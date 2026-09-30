@@ -207,10 +207,14 @@ public class MutationBranchOperator extends Operator {
 //		double logQDelete = Math.log(1 - pAdd) - Math.log(treeLengthWithPairs) - Math.log(totalLocalPairsAfter)
 //				+ Math.log(branchLength);
 		
-		double logQAdd = Math.log(pAdd) - Math.log(totalTreeLength) - Math.log(nHigh) // TODO: check through this - what about gap length?
-				+ Math.log(2.0) - Math.log(gapLength) - Math.log(gapLength) - Math.log(stateCount - 1);
-		double logQDelete = Math.log(1 - pAdd) - Math.log(treeLengthWithPairs) - Math.log(totalLocalPairsAfter)
-				+ Math.log(branchLength);
+//		double logQAdd = Math.log(pAdd) - Math.log(totalTreeLength) - Math.log(nHigh) // TODO: check through this - what about gap length?
+//				+ Math.log(2.0) - Math.log(gapLength) - Math.log(gapLength) - Math.log(stateCount - 1);
+//		double logQDelete = Math.log(1 - pAdd) - Math.log(treeLengthWithPairs) - Math.log(totalLocalPairsAfter)
+//				+ Math.log(branchLength);
+
+		double logQAdd = Math.log(pAdd) - Math.log(totalTreeLength) - Math.log(nHigh) + Math.log(branchLength)
+        + Math.log(2.0) - Math.log(gapLength) - Math.log(stateCount - 1);
+		double logQDelete = Math.log(1 - pAdd) - Math.log(MutationMoveController.totalPairWeight(eligiblePairsAfter, tree)) + Math.log(branchLength);
 
         return logQDelete - logQAdd;
 	}
@@ -281,11 +285,17 @@ public class MutationBranchOperator extends Operator {
 //		double logQAdd = Math.log(pAdd) - Math.log(totalTreeLength) - Math.log(nHigh)
 //				+ Math.log(2.0) - Math.log(gapLengthAfterRemoval * branchLength) - Math.log(gapLengthAfterRemoval * branchLength) - Math.log(stateCount - 1);
 	
-		double logQDelete = Math.log(1 - pAdd) - Math.log(treeLengthWithPairs) - Math.log(eligiblePairs.size())
+//		double logQDelete = Math.log(1 - pAdd) - Math.log(treeLengthWithPairs) - Math.log(eligiblePairs.size())
+//				+ Math.log(branchLength);
+//		double logQAdd = Math.log(pAdd) - Math.log(totalTreeLength) - Math.log(nHigh)
+//				+ Math.log(2.0) - Math.log(gapLengthAfterRemoval) - Math.log(gapLengthAfterRemoval) - Math.log(stateCount - 1);
+
+		double logQDelete = Math.log(1 - pAdd) - Math.log(MutationMoveController.totalPairWeight(eligiblePairs, tree))
 				+ Math.log(branchLength);
 		double logQAdd = Math.log(pAdd) - Math.log(totalTreeLength) - Math.log(nHigh)
-				+ Math.log(2.0) - Math.log(gapLengthAfterRemoval) - Math.log(gapLengthAfterRemoval) - Math.log(stateCount - 1);
+				+ Math.log(2.0) - Math.log(gapLengthAfterRemoval) - Math.log(stateCount - 1) + Math.log(branchLength);
 
+		
 		
 		return logQAdd - logQDelete;
 	}

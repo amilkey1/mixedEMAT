@@ -510,6 +510,15 @@ public class MutationMoveController {
 		}
 			return alternates;
 	}
+	
+	// sum of branch lengths over every pair in the pool, one term per pair (matches pickPairWeightedByBranchLength's weighting)
+	static double totalPairWeight(List<int[]> pairs, TreeInterface tree) {
+	    double total = 0.0;
+	    for (int[] p : pairs) {
+	        total += tree.getNode(p[0]).getLength();
+	    }
+	    return total;
+	}
 		
 		// true if q, immediately after p, exactly reverses p
 		private static boolean formsRoundTrip(MutationStore store, int nodeId, int p, int q) {

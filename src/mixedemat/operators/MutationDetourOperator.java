@@ -191,7 +191,7 @@ public class MutationDetourOperator extends Operator {
 //		double logQMerge = Math.log(1 - pSplit) - Math.log(chainsAfter) - Math.log(gapLength * branchLength);
 		
 		double logQsplit = Math.log(pSplit) - Math.log(nSplitCandidates) - Math.log(stateCount - 2)
-				+ Math.log(2.0) - Math.log(gapLength) - Math.log(gapLength);
+				+ Math.log(2.0) - Math.log(gapLength) - Math.log(gapLength); // log 2.0 because it's prob(a at x, b at y) + prob(a at y, b at x)
 		
 		double logQMerge = Math.log(1 - pSplit) - Math.log(chainsAfter) - Math.log(gapLength);
 	

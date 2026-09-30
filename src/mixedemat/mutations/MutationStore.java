@@ -3,6 +3,7 @@ package mixedemat.mutations;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -919,6 +920,19 @@ public class MutationStore extends StateNode {
 			}
 		}
 		return new ArrayList<>(ids);
+	}
+	
+	// get a list of mutations on a branch and site
+	public List<Integer> getMutationsAtSiteAndBranch(int nodeId, int site) {
+		List<Integer> mutationIndices = new ArrayList<>();
+		
+		int count = getMutationCount(nodeId);
+		for (int i = 0; i < count; i++) {
+			if (getSiteIndex(nodeId, i) == site) {
+				mutationIndices.add(i);
+			}
+		}
+		return mutationIndices;
 	}
 	
 	public int getMutationCountAtSite(int site) {

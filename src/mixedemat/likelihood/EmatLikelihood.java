@@ -431,12 +431,22 @@ public class EmatLikelihood extends TreeLikelihood {
 		}
 		return taxonIndex;
 	}
+	
+	// did the tree's topology change
+	private boolean topologyChanged() {
+		for (Node node : treeInput.get().getNodesAsArray()) {
+			if (node.isDirty() == Tree.IS_FILTHY) {
+				return true;
+			}
+		}
+		return false;
+	}
 
 	@Override
 	public double calculateLogP() {
 		SubstitutionModel substModel = substModelInput.get();
 		m_siteModel.setPropInvariantIsCategory(true); // make sure pinvar 0 category is true; even if no pinvar, this
-														// will still work
+												// will still work
 		
 		// If alignment has 0 sites, return 0.0
 		if (dataInput.get() == null || dataInput.get().getPatternCount() == 0
@@ -444,11 +454,16 @@ public class EmatLikelihood extends TreeLikelihood {
 			return logP;
 		}
 		
-		// check mutation history consistency before doing anything else
 		buildRootToLeafPaths();
-		if (!allSitesConsistent()) {
-			return Double.NEGATIVE_INFINITY;
-		}
+//		
+//		// check mutation history consistency before doing anything else
+//		// TODO: only need to check consistency when there are 3+ mutations
+//		// reject if mutations are on non-adjacent branches and at least 1 is an internal branch
+//		boolean topologyChanged = topologyChanged();
+//		if (!allSitesConsistent(topologyChanged)) { 
+//			// only need to check consistency when there was a topology change
+//			return Double.NEGATIVE_INFINITY;
+//		}
 
 		EigenDecomposition eigen = substModel.getEigenDecomposition(null);
 
@@ -943,11 +958,7 @@ public class EmatLikelihood extends TreeLikelihood {
 			}
 
 			if (!node1.isLeaf() || !node2.isLeaf()) {
-				// genuine root flip, but one or both compensating branches is internal --
-				// the closed-form pieces below are still exact (mutationCountAtSite == 2
-				// guarantees nothing else in the tree touches this site), but unlike every
-				// other branch here this one never checks tip consistency, so an internal
-				// branch needs the general walker for that check alone
+				// root flip but child branch(es) is internal
 				return notClosedFormPieces(site, logQ, exitRate, logFreq);
 			}
 
@@ -1020,6 +1031,18 @@ public class EmatLikelihood extends TreeLikelihood {
 		// collect all branches with mutations
 		int[] branchesWithMutations = mutationStore.getMutationBranchesAtSiteReadOnly(site);
 		int mutationCount = mutationStore.getMutationCountAtSite(site);
+		
+		if (mutationCount >= 3) {
+			// TODO: only need to check consistency when there are 3+ mutations
+			// reject if mutations are on non-adjacent branches and at least 1 is an internal branch
+			if (siteHasInternalMutation(site)) {
+				// check if mutations are on non-adjacent branches
+				// if they are all tip branches, there's no way to break consistency
+				if (!allTipsConsistent(site)) {
+					return null;
+				}
+			}
+		}
 		
 		// make a map of mutation counts by branch
 		Map<Integer, Integer> mutationCountByBranch = new HashMap<>();
@@ -1396,31 +1419,89 @@ public class EmatLikelihood extends TreeLikelihood {
 	}
 	
 	// check mutation history is consistent with data
-	private boolean allSitesConsistent() {
-		MutationStore mutationStore = mutationStoreInput.get();
-		Set<Integer> checkedSites = new HashSet<>();
-		
-		for (Node node : treeInput.get().getNodesAsArray()) {
-			if (node.isRoot()) continue;
-			int nodeId = node.getNr();
-			int count = mutationStore.getMutationCount(nodeId);
-	        for (int i = 0; i < count; i++) {
-	            int site = mutationStore.getSiteIndex(nodeId, i);
-	            if (!checkedSites.add(site)) continue;
-	            byte recordedRoot = mutationStore.getRootState(site);
-	            byte referenceState = findFlipReferenceState(site, recordedRoot);
+//	private boolean allSitesConsistent(boolean topologyChanged) {
+//		MutationStore mutationStore = mutationStoreInput.get();
+//		Set<Integer> checkedSites = new HashSet<>();
+//		
+//		if (!topologyChanged) {
+//			// cheap check for mutation operators breaking mutation history consistency
+//			// shouldn't happen but check to be safe
+//			Integer touchedSite = mutationStore.getTouchedSite(); // only check the affected site
+//			
+//			if (touchedSite != null && mutationStore.getMutationCountAtSite(touchedSite) > 0
+//					&& !tipsConsistentForSite(touchedSite, mutationStore.getRootState(touchedSite))) {
+//						return false;
+//				}
+////			for (Node node : treeInput.get().getNodesAsArray()) {
+////				if (node.isRoot()) continue;
+////				int nodeId = node.getNr();
+////				int count = mutationStore.getMutationCount(nodeId);
+////		        for (int i = 0; i < count; i++) {
+////		            int site = mutationStore.getSiteIndex(nodeId, i);
+////		            if (!checkedSites.add(site)) continue;
+////		            byte recordedRoot = mutationStore.getRootState(site);
+////		            byte referenceState = findFlipReferenceState(site, recordedRoot);
+////	
+////		            if (!rootChildrenCovered(site, recordedRoot, referenceState)) {
+////		                return false; // check 3
+////		            }
+////		            if (siteHasInternalMutation(site) && !isDerivedTaxonConsistent(site, recordedRoot)) {
+////		                return false; // check 2
+////		            }
+////		        }
+////	        }
+//		}
+//		else {
+//			// expensive check
+//			// more cautious because topology change can break consistency
+//			// only check
+//			return allTipsConsistent();
+//		}
+//		return true;
+//	}
 
-	            if (!rootChildrenCovered(site, recordedRoot, referenceState)) {
-	                return false; // check 3
-	            }
-	            if (siteHasInternalMutation(site) && !isDerivedTaxonConsistent(site, recordedRoot)) {
-	                return false; // check 2
-	            }
-	        }
+	private boolean allTipsConsistent(int site) {
+		MutationStore mutationStore = mutationStoreInput.get();
+		int[] counts = mutationStore.getMutationCountsPerSiteReadOnly();
+		
+		// only check sites with internal mutations because no mutations 
+		// or tip mutations only can't have consistency broken from a topology move
+			if (counts[site] > 0 && siteHasInternalMutation(site)
+					&& !tipsConsistentForSite(site, mutationStore.getRootState(site))) {
+				return false;
 		}
 		return true;
 	}
+	
+	private boolean tipsConsistentForSite(int site, byte recordedRoot) {
+	    Alignment data = dataInput.get();
+	    TreeInterface tree = treeInput.get();
+	    int stateCount = data.getDataType().getStateCount();
+	    int patternIndex = data.getPatternIndex(site);
 
+	    byte[] endState = new byte[tree.getNodeCount()];
+	    ArrayDeque<Node> stack = new ArrayDeque<>();
+	    Node root = tree.getRoot();
+	    endState[root.getNr()] = recordedRoot;
+	    stack.push(root);
+	    while (!stack.isEmpty()) {
+	        Node parent = stack.pop();
+	        for (Node child : parent.getChildren()) {
+	            int id = child.getNr();
+	            endState[id] = lastToStateOnBranch(id, site, endState[parent.getNr()]);
+	            if (child.isLeaf()) {
+	                int code = data.getPattern(data.getTaxonIndex(child.getID()), patternIndex);
+	                if (code < stateCount && code != endState[id]) {
+	                    return false;
+	                }
+	            } else {
+	                stack.push(child);
+	            }
+	        }
+	    }
+	    return true;
+	}
+	
 	// call only for sites with an internal branch mutation after topology change
 	// check if a taxon gets orphaned after a topology change
 	private boolean isDerivedTaxonConsistent(int site, byte recordedRoot) {

@@ -21,6 +21,9 @@
         <provider classname="mixedemat.mutations.MutationStore"/>
         
         <provider classname="mixedemat.logger.MutationCountLogger"/>
+        <provider classname="mixedemat.logger.MutationDiagnosticsLogger"/>
+        <provider classname="mixedemat.logger.MutationSiteDumpLogger"/>
+        <provider classname="mixedemat.logger.MutationTreeLogger"/>
     </service>
 
   <!-- Add other dependencies as necessary. -->
