@@ -198,10 +198,10 @@ public class MutationMoveController {
 //    				continue;
 //    			}
     			
-    			if (mutationStore.getPairPartner(nodeId, i) != -1) {
-    				continue; // TODO: adding this exclusion, may not matter much in the long run but keep in mind
-    				// TODO: if added back, should probably also allow resampling of detour pairs
-    			}
+//    			if (mutationStore.getPairPartner(nodeId, i) != -1) {
+//    				continue; // TODO: adding this exclusion, may not matter much in the long run but keep in mind
+//    				// TODO: if added back, should probably also allow resampling of detour pairs
+//    			}
     			candidates.add(new int[]{nodeId, i});
     		}
     	}

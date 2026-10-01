@@ -185,7 +185,7 @@ public class MutationOperatorsExploreFixedTreePosteriorTest {
             }
 
             if (iter > BURN_IN) {
-                int s = totalMutationCount(mutationStore, nonRootNodeIds);
+                int s = totalMutationCount(mutationStore, nonRootNodeIds, site);
                 empiricalCountByS[Math.min(s, MAX_TOTAL_S)]++;
                 postBurnInSamples++;
             }
@@ -232,10 +232,17 @@ public class MutationOperatorsExploreFixedTreePosteriorTest {
                 Math.abs(logRatio) < Math.log(3.0));
     }
 
-    private int totalMutationCount(MutationStore store, int[] nonRootNodeIds) {
+    // counts only the tested site: the alignment is padded with constant columns, which the
+    // operators also place mutations at, but the ground truth is for this one site
+    private int totalMutationCount(MutationStore store, int[] nonRootNodeIds, int site) {
         int total = 0;
         for (int nodeId : nonRootNodeIds) {
-            total += store.getMutationCount(nodeId);
+            int count = store.getMutationCount(nodeId);
+            for (int i = 0; i < count; i++) {
+                if (store.getSiteIndex(nodeId, i) == site) {
+                    total++;
+                }
+            }
         }
         return total;
     }

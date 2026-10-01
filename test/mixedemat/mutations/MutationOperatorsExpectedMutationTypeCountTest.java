@@ -241,7 +241,7 @@ public class MutationOperatorsExpectedMutationTypeCountTest {
             }
 
             if (iter > BURN_IN) {
-                addTypeCounts(mcmcStore, nonRootNodeIds, sumTypeCount);
+                addTypeCounts(mcmcStore, nonRootNodeIds, sumTypeCount, site);
                 postBurnInSamples++;
             }
         }
@@ -332,10 +332,15 @@ public class MutationOperatorsExpectedMutationTypeCountTest {
         return true;
     }
 
-    private void addTypeCounts(MutationStore store, int[] nonRootNodeIds, double[][] sumTypeCount) {
+    // counts only the tested site: the alignment is padded with constant columns, which the
+    // operators also place mutations at, but the ground truth is for this one site
+    private void addTypeCounts(MutationStore store, int[] nonRootNodeIds, double[][] sumTypeCount, int site) {
         for (int nodeId : nonRootNodeIds) {
             int count = store.getMutationCount(nodeId);
             for (int i = 0; i < count; i++) {
+                if (store.getSiteIndex(nodeId, i) != site) {
+                    continue;
+                }
                 byte from = store.getFromState(nodeId, i);
                 byte to = store.getToState(nodeId, i);
                 sumTypeCount[from][to]++;

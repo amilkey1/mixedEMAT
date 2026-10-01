@@ -91,8 +91,14 @@ public class MutationTriangleOperatorPushDownTaggingTest {
         Method pushDown = MutationTriangleOperator.class.getDeclaredMethod("pushMutationDown", double.class);
         pushDown.setAccessible(true);
 
+        // pushMutationDown first draws a random site out of all sites (here 5, including the
+        // padding columns), and a draw that lands on a site with no candidates returns
+        // -Infinity without changing anything, so retry until it lands on site 0
         Randomizer.setSeed(1);
-        double logHastings = (double) pushDown.invoke(op, 0.5);
+        double logHastings = Double.NEGATIVE_INFINITY;
+        for (int attempt = 0; attempt < 200 && Double.isInfinite(logHastings); attempt++) {
+            logHastings = (double) pushDown.invoke(op, 0.5);
+        }
         assertNotEquals("expected the merge to be a valid move with a matching sister pair present",
                 Double.NEGATIVE_INFINITY, logHastings, 0.0);
 

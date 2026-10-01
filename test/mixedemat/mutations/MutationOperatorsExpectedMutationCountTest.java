@@ -213,7 +213,7 @@ public class MutationOperatorsExpectedMutationCountTest {
             }
 
             if (iter > BURN_IN) {
-                int s = totalMutationCount(mcmcStore, nonRootNodeIds);
+                int s = totalMutationCount(mcmcStore, nonRootNodeIds, site);
                 sumS += s;
                 sumS2 += (double) s * s;
                 postBurnInSamples++;
@@ -277,10 +277,17 @@ public class MutationOperatorsExpectedMutationCountTest {
         return true;
     }
 
-    private int totalMutationCount(MutationStore store, int[] nonRootNodeIds) {
+    // counts only the tested site: the alignment is padded with constant columns, which the
+    // operators also place mutations at, but the ground truth is for this one site
+    private int totalMutationCount(MutationStore store, int[] nonRootNodeIds, int site) {
         int total = 0;
         for (int nodeId : nonRootNodeIds) {
-            total += store.getMutationCount(nodeId);
+            int count = store.getMutationCount(nodeId);
+            for (int i = 0; i < count; i++) {
+                if (store.getSiteIndex(nodeId, i) == site) {
+                    total++;
+                }
+            }
         }
         return total;
     }

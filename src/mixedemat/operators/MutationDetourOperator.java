@@ -106,16 +106,16 @@ public class MutationDetourOperator extends Operator {
 		int index = chosen[1];
 
 		int partnerIndex = mutationStore.getPairPartner(nodeId, index);
-		if (partnerIndex != -1) {
-			if (debug) {
-				resampleShortcutCount++;
-				if ((genuineSplitCount + resampleShortcutCount) % 100 == 0) {
-					System.err.println("genuineSplit=" + genuineSplitCount
-							+ " resampleShortcut=" + resampleShortcutCount);
-				}
-			}
-			return resamplePairIntermediateState(nodeId, index, partnerIndex);
-		}
+//		if (partnerIndex != -1) {
+//			if (debug) {
+//				resampleShortcutCount++;
+//				if ((genuineSplitCount + resampleShortcutCount) % 100 == 0) {
+//					System.err.println("genuineSplit=" + genuineSplitCount
+//							+ " resampleShortcut=" + resampleShortcutCount);
+//				}
+//			}
+//			return resamplePairIntermediateState(nodeId, index, partnerIndex);
+//		}
 		if (debug) {
 			genuineSplitCount++;
 			if ((genuineSplitCount + resampleShortcutCount) % 100 == 0) {
@@ -161,12 +161,21 @@ public class MutationDetourOperator extends Operator {
 		double t1 = Math.min(a, b);
 		double t2 = Math.max(a,  b);
 		
-		// free the cross-branch partner's tag (if any) before this mutation is replaced --
+		// release root flip and cross pair tags
 		// pairPartner links don't need this since removeMutation clears those automatically
 		mutationStore.releaseRootFlipCompensation(nodeId, index);
+		mutationStore.releaseCrossPair(nodeId, index);
 		mutationStore.removeMutation(nodeId, index);
+		
 		mutationStore.addMutationToNode(nodeId, site, fromState, intermediateState, t1);
+		int newIndex1 = mutationStore.getMutationCount(nodeId) - 1;
+		
 		mutationStore.addMutationToNode(nodeId, site, intermediateState, toState, t2);
+		int newIndex2 = mutationStore.getMutationCount(nodeId) - 1;
+		
+		MutationMoveController.tagIfFormsRoundTrip(mutationStore, nodeId, site, fromState, intermediateState, t1, newIndex1);
+		
+		MutationMoveController.tagIfFormsRoundTrip(mutationStore, nodeId, site, intermediateState, toState, t2, newIndex2);
 		
 		int chainsAfter = MutationMoveController.findDetourChainCandidates(mutationStore, tree).size();
 		
@@ -221,6 +230,8 @@ public class MutationDetourOperator extends Operator {
 		byte baseState = mutationStore.getFromState(nodeId, earlyIndex); // == getToState(lateIndex)
 		byte oldMidState = mutationStore.getToState(nodeId, earlyIndex); // == getFromState(lateIndex)
 
+		// TODO: if keeping this add tag if forms round trip pair
+		
 		// pick a new intermediate state different from both baseState and oldMidState, so this
 		// proposal always represents a genuine change
 		int draw = Randomizer.nextInt(stateCount - 2);
@@ -281,10 +292,13 @@ public class MutationDetourOperator extends Operator {
 
 		double newTime = gapAfterRemoval[0] + Randomizer.nextDouble() * gapLength;
 
-		// free either mutation's cross-branch partner tag (if any) before removal -- must happen
-		// before indices shift
+		// release root flip and cross pair ids
+		// pair partners get removed in removeMutation
 		mutationStore.releaseRootFlipCompensation(nodeId, firstIndex);
 		mutationStore.releaseRootFlipCompensation(nodeId, secondIndex);
+		
+		mutationStore.releaseCrossPair(nodeId, firstIndex);
+		mutationStore.releaseCrossPair(nodeId, secondIndex);
 
 		// remove higher time mutation first so the lower time isn't shifted
 		int hi = Math.max(firstIndex, secondIndex);
@@ -294,6 +308,10 @@ public class MutationDetourOperator extends Operator {
 		
 		mutationStore.addMutationToNode(nodeId, site, fromState, toState, newTime);
 
+		int newIndex = mutationStore.getMutationCount(nodeId) - 1;
+		MutationMoveController.tagIfFormsRoundTrip(mutationStore, nodeId, site, fromState, toState, newTime, newIndex);
+
+		
 		int nSplitCandidatesAfter = MutationMoveController.findDetourSplitCandidates(mutationStore, tree).size();
 		double branchLength = tree.getNode(nodeId).getLength();
 		
