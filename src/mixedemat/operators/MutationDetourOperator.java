@@ -105,17 +105,6 @@ public class MutationDetourOperator extends Operator {
 		int nodeId = chosen[0];
 		int index = chosen[1];
 
-		int partnerIndex = mutationStore.getPairPartner(nodeId, index);
-//		if (partnerIndex != -1) {
-//			if (debug) {
-//				resampleShortcutCount++;
-//				if ((genuineSplitCount + resampleShortcutCount) % 100 == 0) {
-//					System.err.println("genuineSplit=" + genuineSplitCount
-//							+ " resampleShortcut=" + resampleShortcutCount);
-//				}
-//			}
-//			return resamplePairIntermediateState(nodeId, index, partnerIndex);
-//		}
 		if (debug) {
 			genuineSplitCount++;
 			if ((genuineSplitCount + resampleShortcutCount) % 100 == 0) {
@@ -178,9 +167,7 @@ public class MutationDetourOperator extends Operator {
 		MutationMoveController.tagIfFormsRoundTrip(mutationStore, nodeId, site, intermediateState, toState, t2, newIndex2);
 		
 		int chainsAfter = MutationMoveController.findDetourChainCandidates(mutationStore, tree).size();
-		
-		double branchLength = tree.getNode(nodeId).getLength();
-		
+				
 		// Q(split) = 
 		// prob choosing to split (pSplit)
 		// prob choosing that mutation to split (1 / n split candidates)
@@ -207,55 +194,6 @@ public class MutationDetourOperator extends Operator {
 //		
 		double logHastingsRatio = logQMerge - logQsplit;
 		return logHastingsRatio;
-	}
-
-	// resample round trip pair's intermediate state
-	// ex. A --> C --> A becomes A --> T -> A
-	// keeping same times
-	// only changes the state
-	// proposal is symmetrical in both directions, so hastings ratio = 1
-	private double resamplePairIntermediateState(int nodeId, int index, int partnerIndex) {
-		int stateCount = 4;
-		MutationStore mutationStore = mutationStoreInput.get();
-
-		int site = mutationStore.getSiteIndex(nodeId, index);
-		double timeA = mutationStore.getMutationTimes(nodeId, index);
-		double timeB = mutationStore.getMutationTimes(nodeId, partnerIndex);
-
-		int earlyIndex = timeA < timeB ? index : partnerIndex;
-		int lateIndex = timeA < timeB ? partnerIndex : index;
-		double earlyTime = Math.min(timeA, timeB);
-		double lateTime = Math.max(timeA, timeB);
-
-		byte baseState = mutationStore.getFromState(nodeId, earlyIndex); // == getToState(lateIndex)
-		byte oldMidState = mutationStore.getToState(nodeId, earlyIndex); // == getFromState(lateIndex)
-
-		// TODO: if keeping this add tag if forms round trip pair
-		
-		// pick a new intermediate state different from both baseState and oldMidState, so this
-		// proposal always represents a genuine change
-		int draw = Randomizer.nextInt(stateCount - 2);
-		byte newMidState = -1;
-		int seen = 0;
-		for (byte s = 0; s < stateCount; s++) {
-			if (s == baseState || s == oldMidState) {
-				continue;
-			}
-			if (seen == draw) {
-				newMidState = s;
-				break;
-			}
-			seen++;
-		}
-
-		int hi = Math.max(earlyIndex, lateIndex);
-		int lo = Math.min(earlyIndex, lateIndex);
-		mutationStore.removeMutation(nodeId, hi);
-		mutationStore.removeMutation(nodeId, lo);
-
-		mutationStore.addMutationPair(nodeId, site, baseState, newMidState, earlyTime, lateTime);
-
-		return 0.0;
 	}
 
 	// merge an unpaired chain (ex. A --> I, I --> T becomes A --> T) back into a single mutation
@@ -311,9 +249,7 @@ public class MutationDetourOperator extends Operator {
 		int newIndex = mutationStore.getMutationCount(nodeId) - 1;
 		MutationMoveController.tagIfFormsRoundTrip(mutationStore, nodeId, site, fromState, toState, newTime, newIndex);
 
-		
 		int nSplitCandidatesAfter = MutationMoveController.findDetourSplitCandidates(mutationStore, tree).size();
-		double branchLength = tree.getNode(nodeId).getLength();
 		
 		// Q(split) = 
 		// prob choosing to split (pSplit)
@@ -337,7 +273,6 @@ public class MutationDetourOperator extends Operator {
 		
 		double logQSplit = Math.log(pSplit) - Math.log(nSplitCandidatesAfter) - Math.log(stateCount - 2)
 				+ Math.log(2.0) - Math.log(gapLength) - Math.log(gapLength);
-
 
 		return logQSplit - logQMerge;
 	}

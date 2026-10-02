@@ -85,6 +85,9 @@ public class EmatLikelihood extends TreeLikelihood {
 
 	// the reference state constant base likelihood assumes
 	private byte[] siteReferenceState;
+	
+	// taxon index of every leaf node
+	private int[] leafTaxonIndex;
 
 	//NFM additions
 
@@ -135,6 +138,7 @@ public class EmatLikelihood extends TreeLikelihood {
 		if (branchRateModel == null) {
 			branchRateModel = branchRateModelInput.get() != null ? branchRateModelInput.get() : new StrictClockModel();
 		}
+		buildLeafTaxonIndex(); // build this to reuse in the later consistency check
 	}
 
 	protected void initCore() {
@@ -723,7 +727,7 @@ public class EmatLikelihood extends TreeLikelihood {
 				}
 
 				byte recordedRoot = mutationStore.getRootState(site);
-				byte from = enteringStateFor(node, site, recordedRoot);
+				byte from = recordedRoot; // entering state must be the root state for 1 mutation on a tip
 				byte to = mutationStore.getToState(nodeId, index);
 
 				// a single mutation on an internal branch would put two or more tips in
@@ -779,7 +783,7 @@ public class EmatLikelihood extends TreeLikelihood {
 				}
 
 				byte recordedRoot = mutationStore.getRootState(site);
-				byte from = enteringStateFor(node, site, recordedRoot);
+				byte from = recordedRoot; // from always equals root for 1 mutation on a tip
 				byte to = mutationStore.getToState(nodeId, index);
 
 				double branchTime = node.getLength() * branchRateModel.getRateForBranch(node);
@@ -1227,7 +1231,7 @@ public class EmatLikelihood extends TreeLikelihood {
 
 		// check branch's derived state against the real data if it's a leaf
 		if (node.isLeaf() && !isUnknownBranch(nodeId, site)
-				&& dataInput.get().getPattern(nodeId, dataInput.get().getPatternIndex(site)) != endState) {
+				&& dataInput.get().getPattern(leafTaxonIndex[nodeId], dataInput.get().getPatternIndex(site)) != endState) {
 			invalid[0] = true;
 			return endState;
 		}
@@ -1471,6 +1475,16 @@ public class EmatLikelihood extends TreeLikelihood {
 		return true;
 	}
 	
+	private void buildLeafTaxonIndex() {
+		TreeInterface tree = treeInput.get();
+		Alignment data = dataInput.get();
+		leafTaxonIndex = new int[tree.getNodeCount()];
+		Arrays.fill(leafTaxonIndex, -1);
+		for (Node leaf : tree.getExternalNodes()) {
+			leafTaxonIndex[leaf.getNr()] = getTaxonIndex(leaf.getID(), data);
+		}
+	}
+	
 	private boolean tipsConsistentForSite(int site, byte recordedRoot) {
 	    Alignment data = dataInput.get();
 	    TreeInterface tree = treeInput.get();
@@ -1488,7 +1502,7 @@ public class EmatLikelihood extends TreeLikelihood {
 	            int id = child.getNr();
 	            endState[id] = lastToStateOnBranch(id, site, endState[parent.getNr()]);
 	            if (child.isLeaf()) {
-	                int code = data.getPattern(data.getTaxonIndex(child.getID()), patternIndex);
+	                int code = data.getPattern(leafTaxonIndex[child.getNr()], patternIndex);
 	                if (code < stateCount && code != endState[id]) {
 	                    return false;
 	                }
@@ -1553,7 +1567,17 @@ public class EmatLikelihood extends TreeLikelihood {
 
 	// get state entering node starting from root
 	public byte enteringStateFor(Node node, int site, byte recordedRoot) {
+	    // site with a single mutation must have the mutation on the tip
+	    // so the entering state must be the root
+	    if (mutationStoreInput.get().getMutationCountAtSite(site) == 1
+	    		&& mutationStoreInput.get().getMutationBranchesAtSiteReadOnly(site)[0] == node.getNr()) {
+	    	// also verify this branch has the mutation
+	    	// can only break in the case of a uniform root flip
+	    	return recordedRoot;
+	    }
+	    
 	    byte state = recordedRoot;
+	    
 	    for (Node n : getRootToLeafPath(node.getParent().getNr())) {
 	        state = lastToStateOnBranch(n.getNr(), site, state);
 	    }

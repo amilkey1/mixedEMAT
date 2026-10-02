@@ -54,18 +54,31 @@ public class RootUniformOperator extends Operator {
 		double logHastingsRatio = 0.0;
 		List<Integer> eligibleBranches = new ArrayList<>();
 		List<Integer> eligibleSites = new ArrayList<>();
-		List<Boolean> leftVsRight = new ArrayList<>(); // true is left, false is right
-		
-		int nSites = mutationStore.getMutationCountsPerSiteReadOnly().length;
-		
+				
 		int leftId = -1;
 		int rightId = -1;
 		
 		// check if either child of root has a mutation and is eligible for this move, across sites
-		for (int site = 0; site < nSites; site++) {
-			leftId = tree.getRoot().getLeft().getNr();
-			rightId = tree.getRoot().getRight().getNr();
-			
+		leftId = tree.getRoot().getLeft().getNr();
+		rightId = tree.getRoot().getRight().getNr();
+		
+		// only loop over sites that are eligible
+		// keep them in increasing order to keep consistent with seed
+		java.util.TreeSet<Integer> candidateSites = new java.util.TreeSet<>();
+		
+		int mutationCountLeft = mutationStore.getMutationCount(leftId);
+		int mutationCountRight = mutationStore.getMutationCount(rightId);
+		
+		for (int i = 0; i < mutationCountLeft; i++) {
+			candidateSites.add(mutationStore.getSiteIndex(leftId, i));
+		}
+		
+		for (int i = 0; i < mutationCountRight; i++) {
+			candidateSites.add(mutationStore.getSiteIndex(rightId, i));
+		}
+		
+		for (int site : candidateSites) {
+						
 			boolean leftEligible = MutationMoveController.isEligibleForUniformRoot(mutationStore, leftId, rightId,  site);
 			boolean rightEligible = MutationMoveController.isEligibleForUniformRoot(mutationStore, rightId, leftId, site);
 			

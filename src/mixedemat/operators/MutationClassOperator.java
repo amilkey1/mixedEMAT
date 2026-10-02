@@ -78,18 +78,33 @@ public class MutationClassOperator extends Operator {
 		int stateCount = 4; // TODO: hard coding for now
 		TreeInterface tree = treeInput.get();
 		MutationStore mutationStore = mutationStoreInput.get();
-
-		int[] pairCounts = mutationStore.getPairCountsPerSite();
-//		List<Integer> lowSites = MutationMoveController.sitesInCountRange(pairCounts, 0, 0);
-		int[] mutationCounts = mutationStore.getMutationCountsPerSiteReadOnly();
-		List<Integer> lowSites = MutationMoveController.sitesInCountRange(mutationCounts, 0, 1);
 		
-		if (lowSites.isEmpty()) {
+		int nSites = mutationStore.dataInput.get().getSiteCount();
+
+		int[] mutationCounts = mutationStore.getMutationCountsPerSiteReadOnly();
+		
+		// expect many fewer high sites than low sites, so build list of high sites for efficiency
+		List<Integer> highSites = new ArrayList<>();
+		for (int s = 0; s < nSites; s++) {
+			if (mutationCounts[s] >= 2) {
+				highSites.add(s);
+			}
+		}
+		
+		int nLow = nSites - highSites.size();
+		if (nLow == 0) {
 			return Double.NEGATIVE_INFINITY;
 		}
 		
-		int nLow = lowSites.size();
-		int site = lowSites.get(Randomizer.nextInt(nLow));
+		int site = Randomizer.nextInt(nLow);
+		for (int h : highSites) {
+			if (h <= site) {
+				site++; // skip over high sites
+			}
+			else {
+				break;
+			}
+		}
 		
 		mutationStore.markTouchedSite(site);
 		
@@ -137,15 +152,6 @@ public class MutationClassOperator extends Operator {
 //		addedPairsAfter.addAll(MutationMoveController.findAlternateRemovablePairs(mutationStore, tree));
 		List<int[]> boundaryPairsAfter = MutationMoveController.filterPairsBySiteCountRange(addedPairsAfter, mutationStore, mutationCountsAfter, 2, 3);
 
-		double treeLengthWithBoundaryAfter = MutationMoveController.totalTreeLengthForPairs(boundaryPairsAfter, tree);
-
-		int nLocalBoundaryAfter = 0;
-		for (int[] p : boundaryPairsAfter) {
-			if (p[0] == nodeId && mutationStore.getSiteIndex(p[0],  p[1]) == site) nLocalBoundaryAfter++;
-		}
-		// nLocalBoundaryAfter will usually be 1 since a low class site (0 or 1) can't have a pair already
-		// unless the new mutation creates a chain of pairs
-
 //		double logQUp = Math.log(pUp) - Math.log(totalTreeLength) - Math.log(nLow)
 //				+ Math.log(2.0) - Math.log(gapLength * branchLength) - Math.log(gapLength * branchLength) - Math.log(stateCount - 1);
 //		double logQDown = Math.log(1 - pUp) - Math.log(treeLengthWithBoundaryAfter) - Math.log(nLocalBoundaryAfter)
@@ -189,13 +195,6 @@ public class MutationClassOperator extends Operator {
 		int site = mutationStore.getSiteIndex(nodeId, firstIndex);
 		
 		mutationStore.markTouchedSite(site);
-
-		int localBoundaryBeforeCount = 0;
-		for (int[] p : boundaryPairs) {
-			if (p[0] == nodeId && mutationStore.getSiteIndex(p[0], p[1]) == site) localBoundaryBeforeCount++;
-		}
-
-		double treeLengthWithBoundaryBefore = MutationMoveController.totalTreeLengthForPairs(boundaryPairs, tree);
 
 		double timeFirst = mutationStore.getMutationTimes(nodeId, firstIndex);
 		double timeSecond = mutationStore.getMutationTimes(nodeId, secondIndex);

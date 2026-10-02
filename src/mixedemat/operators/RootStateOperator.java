@@ -1,7 +1,9 @@
 package mixedemat.operators;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 
 import beast.base.core.Description;
 import beast.base.core.Input;
@@ -91,15 +93,28 @@ public class RootStateOperator extends Operator {
 		MutationStore mutationStore = mutationStoreInput.get();
 		TreeInterface tree = treeInput.get();
 
-		List<Integer> eligibleSites = MutationMoveController.findRootFlipUpEligibleSites(mutationStore, tree);
-
-		if (eligibleSites.isEmpty()) {
+		int nSites = mutationStore.getMutationCountsPerSiteReadOnly().length;
+		
+		// almost every site is eligible
+		// only sites not available are ones with a mutation at exactly time 0
+		// build list of non eligible sites only to save time
+		Set<Integer> inEligibleSites = MutationMoveController.findRootFlipUpNonEligibleSites(mutationStore, tree); // returns sorted set
+		int nEligibleSites = nSites - inEligibleSites.size();
+		
+		if (nEligibleSites == 0) {
 			return Double.NEGATIVE_INFINITY; // no sites have room to insert a compensating mutation
 		}
 
-		int nEligible = eligibleSites.size();
-		int site = eligibleSites.get(Randomizer.nextInt(nEligible));
+		int site = Randomizer.nextInt(nEligibleSites);
 		
+		for (int i : inEligibleSites) {
+			if (i <= site) {
+				site++; // skip over an ineligible site
+			}
+			else {
+				break;
+			}
+		}
 		mutationStore.markTouchedSite(site);
 
 		byte oldRoot = mutationStore.getRootState(site);
@@ -164,7 +179,7 @@ public class RootStateOperator extends Operator {
 //				- Math.log(gapEndLeft * leftChild.getLength()) - Math.log(gapEndRight * rightChild.getLength());
 //		double logQDown = Math.log(1 - pUp) - Math.log(nEligibleDownAfter);
 		
-		double logQUp = Math.log(pUp) - Math.log(nEligible) - Math.log(stateCount - 1)
+		double logQUp = Math.log(pUp) - Math.log(nEligibleSites) - Math.log(stateCount - 1)
 				- Math.log(gapEndLeft) - Math.log(gapEndRight);
 		double logQDown = Math.log(1 - pUp) - Math.log(nEligibleDownAfter);
 

@@ -753,6 +753,30 @@ public class MutationOperatorDetailedBalanceTest {
         }));
     }
 
+    /**
+     * Site 1 has a mutation at exactly time 0 on a root child, so there is no room before it for the
+     * compensating mutation of a root flip: site 1 must be excluded from the flip-up draw, and the
+     * eligible count (two of the three sites) must come out right in the Hastings ratio.
+     */
+    @Test
+    public void rootStateOperator_siteBlockedByMutationAtTimeZero() {
+        verify(check("rootState/blockedSite", "rootState", e -> {
+            e.store.addMutationToNode(e.rootLeft, 1, (byte) G, (byte) A, 0.0);
+            e.store.addMutationToNode(e.rootRight, 0, (byte) G, (byte) C, 0.4);
+        }));
+    }
+
+    /**
+     * The only site with a mutation on a root child is the last one (site 2), so a loop that
+     * mistakes the number of candidate sites for the site indices looks at sites 0 and never finds it.
+     */
+    @Test
+    public void rootUniformOperator_candidateAtHighSiteIndex() {
+        verify(check("rootUniform/highSite", "rootUniform", e -> {
+            e.store.addMutationToNode(e.rootLeft, 2, (byte) G, (byte) A, 0.4);
+        }));
+    }
+
     @Test
     public void timeOperator() {
         verify(check("time", "time", e -> {

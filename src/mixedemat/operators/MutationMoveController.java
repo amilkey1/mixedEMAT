@@ -6,6 +6,7 @@ import java.util.Deque;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.Map;
 import java.util.HashMap;
 import java.util.Comparator;
@@ -180,9 +181,6 @@ public class MutationMoveController {
 
     // find every mutation eligible for DetourMutationOperator's split move
     // everything except root flip compensations
-    // because splitting a root flip compensation will leave the two mutations stuck as singleton mutations
-    // that can't ever get removed
-    // same as triangle operator (same reasoning)
     static List<int[]> findDetourSplitCandidates(MutationStore mutationStore, TreeInterface tree) {
     	List<int[]> candidates = new ArrayList<>();
 
@@ -193,15 +191,6 @@ public class MutationMoveController {
     		int count = mutationStore.getMutationCount(nodeId);
 
     		for (int i = 0; i < count; i++) {
-    			// needs to be enabled to reach expected number of mutations
-//    			if (mutationStore.getRootFlipId(nodeId, i) != -1) {
-//    				continue;
-//    			}
-    			
-//    			if (mutationStore.getPairPartner(nodeId, i) != -1) {
-//    				continue; // TODO: adding this exclusion, may not matter much in the long run but keep in mind
-//    				// TODO: if added back, should probably also allow resampling of detour pairs
-//    			}
     			candidates.add(new int[]{nodeId, i});
     		}
     	}
@@ -211,18 +200,19 @@ public class MutationMoveController {
     // finds two mutation chains (ex. A --> I, I --> T on a branch)
     // that DetourMutationOperator can merge
     // different from a round trip pair because start and end state are different
-    // cannot be part of a root flip pair because this can leave an orphan with no removal ability
     static List<int[]> findDetourChainCandidates(MutationStore mutationStore, TreeInterface tree) {
     	List<int[]> candidates = new ArrayList<>();
 
     	for (int nodeId = 0; nodeId < tree.getNodeCount(); nodeId++) {
-
+    		int count = mutationStore.getMutationCount(nodeId);
+    		
     		Node node = tree.getNode(nodeId);
     		if (node.isRoot()) continue;
+    		
+    		if (count < 2) continue; // not eligible if fewer than 2 mutations
 
-    		 final int currentNodeId = nodeId;
+    		final int currentNodeId = nodeId;
 
-    		int count = mutationStore.getMutationCount(nodeId);
     		Map<Integer, List<Integer>> bySite = new HashMap<>();
 
     		for (int i = 0; i < count; i++) {
@@ -237,11 +227,6 @@ public class MutationMoveController {
     			for (int k = 0; k + 1 < indices.size(); k++) {
     				int firstIndex = indices.get(k);
     				int secondIndex = indices.get(k + 1);
-    				
-    				// must be enabled to reach expected number of mutations
-//    				if (mutationStore.getRootFlipId(nodeId, firstIndex) != -1 || mutationStore.getRootFlipId(nodeId, secondIndex) != -1) {
-//    					continue;
-//    				}
 
     				byte toFirst = mutationStore.getToState(nodeId, firstIndex);
     				byte fromSecond = mutationStore.getFromState(nodeId, secondIndex);
@@ -311,17 +296,43 @@ public class MutationMoveController {
     	List<Integer> sites = new ArrayList<>();
 
     	for (int site = 0; site < nSites; site++) {
-    		if (gapBeforeEarliestMutation(mutationStore, leftId, site, -1) <= 0.0) {
-    			continue;
-    		}
-
-    		if (gapBeforeEarliestMutation(mutationStore, rightId, site, -1) <= 0.0) {
-    			continue;
+    		if (mutationStore.getMutationCountAtSite(site) > 0) {
+    			// don't bother checking sites without a mutation because we know they are eligible
+	    		if (gapBeforeEarliestMutation(mutationStore, leftId, site, -1) <= 0.0) {
+	    			continue;
+	    		}
+	
+	    		if (gapBeforeEarliestMutation(mutationStore, rightId, site, -1) <= 0.0) {
+	    			continue;
+	    		}
     		}
     		
     		sites.add(site);
     	}
     	return sites;
+    }
+    
+    static Set<Integer> findRootFlipUpNonEligibleSites(MutationStore mutationStore, TreeInterface tree) {
+    	Set<Integer> inEligibleSites = new TreeSet<>(); // in increasing order
+    	
+    	int leftId = tree.getRoot().getLeft().getNr();
+    	int rightId = tree.getRoot().getRight().getNr();
+    	
+    	for (int i = 0; i < mutationStore.getMutationCount(leftId); i++) {
+    		for (int m = 0; m < mutationStore.getMutationCount(leftId); m++) {
+    			if (mutationStore.getMutationTimes(leftId, m) <= 0.0) {
+    				inEligibleSites.add(mutationStore.getSiteIndex(leftId, m));
+    			}
+    		}
+    		
+    		for (int m = 0; m < mutationStore.getMutationCount(rightId); m++) {
+    			if (mutationStore.getMutationTimes(rightId, m) <= 0.0) {
+    				inEligibleSites.add(mutationStore.getSiteIndex(rightId, m));
+    			}
+    		}
+    	}
+ 
+    	return inEligibleSites;
     }
     
     // sites eligible for root state operator's flip down move
