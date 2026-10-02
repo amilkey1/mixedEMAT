@@ -24,8 +24,8 @@
       <taxonset idref="TaxonSet.SimDataset"/>
     </tree>
 
-    <!-- substitution / clock (unchanged from Mascot analysis) -->
-    <parameter id="clockRate.c:SimDataset" spec="parameter.RealParameter" lower="0.0" name="stateNode" estimate="false">6.0E-5</parameter>  <!-- clock fixed at posterior mean 5.97e-5 from 587_glm_region_skyline.log -->
+    <!-- substitution / clock (HKY as in the Mascot analysis; the clock rate is estimated, as in the SARS analyses) -->
+    <parameter id="clockRate.c:SimDataset" spec="parameter.RealParameter" lower="0.0" upper="0.01" name="stateNode">6.0E-5</parameter>  <!-- clock rate estimated as in the SARS analyses; starts at the posterior mean 5.97e-5 from 587_glm_region_skyline.log -->
     <parameter id="kappa.s:SimDataset" spec="parameter.RealParameter" lower="0.0" name="stateNode">2.0</parameter>
     <parameter id="freqParameter.s:SimDataset" spec="parameter.RealParameter" dimension="4" lower="0.0" name="stateNode" upper="1.0">0.25</parameter>
     <parameter id="gammaShape.s:SimDataset" spec="parameter.RealParameter" lower="0.0" name="stateNode">1.0</parameter>
@@ -55,6 +55,11 @@
           <parameter id="RealParameter.5" spec="parameter.RealParameter" estimate="false" name="M">1.0</parameter>
           <parameter id="RealParameter.6" spec="parameter.RealParameter" estimate="false" name="S">1.25</parameter>
         </LogNormal>
+      </prior>
+
+      <!-- clock-rate prior (flat, as in the SARS analyses; the parameter's upper bound limits it) -->
+      <prior id="ClockPrior.c:SimDataset" name="distribution" x="@clockRate.c:SimDataset">
+        <Uniform id="Uniform.0" name="distr" upper="Infinity"/>
       </prior>
       <prior id="GammaShapePrior.s:SimDataset" name="distribution" x="@gammaShape.s:SimDataset">
         <Exponential id="Exponential.0" name="distr">
@@ -103,8 +108,14 @@
         <parameter idref="freqParameter.s:SimDataset" name="f"/>
       </transformations>
       <transformations id="AVMNLogTransform.SimDataset" spec="operator.kernel.Transform$LogTransform">
+        <parameter idref="clockRate.c:SimDataset" name="f"/>
         <parameter idref="kappa.s:SimDataset" name="f"/>
       </transformations>
+    </operator>
+    <operator id="StrictClockRateScaler.c:SimDataset" spec="AdaptableOperatorSampler" weight="0.25">
+      <parameter idref="clockRate.c:SimDataset"/>
+      <operator idref="AVMNOperator.SimDataset"/>
+      <operator id="StrictClockRateScalerX.c:SimDataset" spec="kernel.BactrianScaleOperator" parameter="@clockRate.c:SimDataset" upper="10.0" weight="3.0"/>
     </operator>
     <operator id="KappaScaler.s:SimDataset" spec="AdaptableOperatorSampler" weight="0.05">
       <parameter idref="kappa.s:SimDataset"/>
@@ -132,6 +143,13 @@
     <!-- coalescent population-size operator -->
     <operator id="scale.popSize" spec="beast.base.evolution.operator.ScaleOperator" parameter="@popSize" scaleFactor="0.75" weight="3.0"/>
 
+    <!-- clock rate up, tree and population size down (as in the SARS analyses) -->
+    <operator id="strictClockUpDownOperatorX.c:SimDataset" spec="operator.kernel.BactrianUpDownOperator" scaleFactor="0.0001" weight="3.0">
+      <up idref="clockRate.c:SimDataset"/>
+      <down idref="Tree.t:SimDataset"/>
+      <down idref="popSize"/>
+    </operator>
+
     <logger id="tracelog" spec="Logger" fileName="$(filebase).log" logEvery="1000" model="@posterior" sanitiseHeaders="true" sort="smart">
       <log idref="posterior"/>
       <log idref="likelihood"/>
@@ -139,6 +157,7 @@
       <log idref="treeLikelihood.SimDataset"/>
       <log idref="coalescent"/>
       <log idref="popSize"/>
+      <log idref="clockRate.c:SimDataset"/>
       <log idref="kappa.s:SimDataset"/>
       <log idref="freqParameter.s:SimDataset"/>
       <log idref="gammaShape.s:SimDataset"/>
