@@ -108,6 +108,9 @@ public class EmatLikelihood extends TreeLikelihood {
 	// total sites per state across all patterns, for the root frequency term
 	private int[] totalStateCount;
 	
+	List<Integer> unknownSitesTwoOrMoreUnknowns = new ArrayList<>();
+	private int[] unknownTaxaCount;
+	
 	@Override
 	public void initAndValidate() {
 		// EmatLikelihood must never use BEAGLE: it discards the Felsenstein core and
@@ -139,6 +142,24 @@ public class EmatLikelihood extends TreeLikelihood {
 			branchRateModel = branchRateModelInput.get() != null ? branchRateModelInput.get() : new StrictClockModel();
 		}
 		buildLeafTaxonIndex(); // build this to reuse in the later consistency check
+		
+		// fill number of unknown taxa per unknown pattern
+		unknownTaxaCount = new int[nUnknownPatterns];
+		for (int taxon = 0; taxon < leafUnknownForPattern.length; taxon++) {
+			for (int c = 0; c < nUnknownPatterns; c++) {
+				if (leafUnknownForPattern[taxon][c]) {
+					unknownTaxaCount[c]++;
+				}
+			}
+		}
+		
+		// fill list of unknown sites with >1 mutation for later consistency check
+		for (int site = 0; site < siteUnknownIndex.length; site++) {
+			int c = siteUnknownIndex[site];
+			if (siteUnknownIndex[site] >= 0 && unknownTaxaCount[c] >= 2) {
+				unknownSitesTwoOrMoreUnknowns.add(site);		
+			}
+		}
 	}
 
 	protected void initCore() {
@@ -459,15 +480,6 @@ public class EmatLikelihood extends TreeLikelihood {
 		}
 		
 		buildRootToLeafPaths();
-//		
-//		// check mutation history consistency before doing anything else
-//		// TODO: only need to check consistency when there are 3+ mutations
-//		// reject if mutations are on non-adjacent branches and at least 1 is an internal branch
-//		boolean topologyChanged = topologyChanged();
-//		if (!allSitesConsistent(topologyChanged)) { 
-//			// only need to check consistency when there was a topology change
-//			return Double.NEGATIVE_INFINITY;
-//		}
 
 		EigenDecomposition eigen = substModel.getEigenDecomposition(null);
 
@@ -554,7 +566,8 @@ public class EmatLikelihood extends TreeLikelihood {
 		double mlogP = gamma ? computeMultipleMutationLogPGamma(logQ, exitRate, cachedLogFreq)
 				: computeMultipleMutationLogPSingleCat(logQ, exitRate, cachedLogFreq);
 
-		if (unknownTraversalUpdate != Tree.IS_CLEAN && strandedMutationExists()) {
+		// TODO: only check if stranded mutation exists if site has unknowns
+		if (unknownTraversalUpdate != Tree.IS_CLEAN && strandedMutationExists(unknownSitesTwoOrMoreUnknowns)) {
 			return Double.NEGATIVE_INFINITY;
 		}
 
@@ -1389,22 +1402,28 @@ public class EmatLikelihood extends TreeLikelihood {
 	// check all existing mutations to see if a branch just became unknown
 	// for this site as a result of the current proposal
 	// to see if a topology resulted in a mutation that can't be removed by operators
-	private boolean strandedMutationExists() {
+	private boolean strandedMutationExists(List<Integer> unknownSites) {
 		MutationStore mutationStore = mutationStoreInput.get();
 
-		for (Node node : treeInput.get().getNodesAsArray()) {
-			if (node.isRoot()) {
-				continue;
+		// no unknowns
+		if (unknownSites.size() == 0) {
+			return false;
+		}
+		
+		for (int i = 0; i < unknownSites.size(); i++) {
+			int site = unknownSites.get(i);
+			int nMutations = mutationStore.getMutationCountAtSite(site);
+			
+			if (nMutations == 0) {
+				continue; // don't need to check the branch if no mutations
 			}
-			int nodeId = node.getNr();
-			int count = mutationStore.getMutationCount(nodeId);
-			for (int i = 0; i < count; i++) {
-				int site = mutationStore.getSiteIndex(nodeId, i);
-				int compactIndex = siteUnknownIndex[site];
-				if (compactIndex < 0) {
-					continue;
-				}
-
+			
+			int compactIndex = siteUnknownIndex[site];
+			
+			int[] branches = mutationStore.getMutationBranchesAtSiteReadOnly(site);
+			
+			for (int k = 0; k < nMutations; k++) {
+				int nodeId = branches[k];
 				boolean isUnknownNow = unfoldedIsUnknown[unfoldedCurrentIndex[nodeId]][nodeId][compactIndex];
 				boolean wasUnknownBefore = unfoldedIsUnknown[unfoldedStoredIndex[nodeId]][nodeId][compactIndex];
 				if (isUnknownNow && !wasUnknownBefore) {
@@ -1419,48 +1438,6 @@ public class EmatLikelihood extends TreeLikelihood {
 	private byte findFlipReferenceState(int site, byte recordedRoot) {
 	    return siteReferenceState[site];
 	}
-	
-	// check mutation history is consistent with data
-//	private boolean allSitesConsistent(boolean topologyChanged) {
-//		MutationStore mutationStore = mutationStoreInput.get();
-//		Set<Integer> checkedSites = new HashSet<>();
-//		
-//		if (!topologyChanged) {
-//			// cheap check for mutation operators breaking mutation history consistency
-//			// shouldn't happen but check to be safe
-//			Integer touchedSite = mutationStore.getTouchedSite(); // only check the affected site
-//			
-//			if (touchedSite != null && mutationStore.getMutationCountAtSite(touchedSite) > 0
-//					&& !tipsConsistentForSite(touchedSite, mutationStore.getRootState(touchedSite))) {
-//						return false;
-//				}
-////			for (Node node : treeInput.get().getNodesAsArray()) {
-////				if (node.isRoot()) continue;
-////				int nodeId = node.getNr();
-////				int count = mutationStore.getMutationCount(nodeId);
-////		        for (int i = 0; i < count; i++) {
-////		            int site = mutationStore.getSiteIndex(nodeId, i);
-////		            if (!checkedSites.add(site)) continue;
-////		            byte recordedRoot = mutationStore.getRootState(site);
-////		            byte referenceState = findFlipReferenceState(site, recordedRoot);
-////	
-////		            if (!rootChildrenCovered(site, recordedRoot, referenceState)) {
-////		                return false; // check 3
-////		            }
-////		            if (siteHasInternalMutation(site) && !isDerivedTaxonConsistent(site, recordedRoot)) {
-////		                return false; // check 2
-////		            }
-////		        }
-////	        }
-//		}
-//		else {
-//			// expensive check
-//			// more cautious because topology change can break consistency
-//			// only check
-//			return allTipsConsistent();
-//		}
-//		return true;
-//	}
 
 	private boolean allTipsConsistent(int site) {
 		MutationStore mutationStore = mutationStoreInput.get();
