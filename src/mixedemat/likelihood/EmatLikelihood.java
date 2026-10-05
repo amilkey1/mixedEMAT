@@ -113,10 +113,7 @@ public class EmatLikelihood extends TreeLikelihood {
 
 	// total sites per state across all patterns, for the root frequency term
 	private int[] totalStateCount;
-	
-	List<Integer> unknownSitesTwoOrMoreUnknowns = new ArrayList<>();
-	private int[] unknownTaxaCount;
-	
+
 	@Override
 	public void initAndValidate() {
 		// EmatLikelihood must never use BEAGLE: it discards the Felsenstein core and
@@ -148,24 +145,6 @@ public class EmatLikelihood extends TreeLikelihood {
 			branchRateModel = branchRateModelInput.get() != null ? branchRateModelInput.get() : new StrictClockModel();
 		}
 		buildLeafTaxonIndex(); // build this to reuse in the later consistency check
-		
-		// fill number of unknown taxa per unknown pattern
-		unknownTaxaCount = new int[nUnknownPatterns];
-		for (int taxon = 0; taxon < leafUnknownForPattern.length; taxon++) {
-			for (int c = 0; c < nUnknownPatterns; c++) {
-				if (leafUnknownForPattern[taxon][c]) {
-					unknownTaxaCount[c]++;
-				}
-			}
-		}
-		
-		// fill list of unknown sites with >1 mutation for later consistency check
-		for (int site = 0; site < siteUnknownIndex.length; site++) {
-			int c = siteUnknownIndex[site];
-			if (siteUnknownIndex[site] >= 0 && unknownTaxaCount[c] >= 2) {
-				unknownSitesTwoOrMoreUnknowns.add(site);		
-			}
-		}
 	}
 
 	protected void initCore() {
@@ -578,8 +557,7 @@ public class EmatLikelihood extends TreeLikelihood {
 		double mlogP = gamma ? computeMultipleMutationLogPGamma(logQ, exitRate, cachedLogFreq)
 				: computeMultipleMutationLogPSingleCat(logQ, exitRate, cachedLogFreq);
 
-		// TODO: only check if stranded mutation exists if site has unknowns
-		if (unknownTraversalUpdate != Tree.IS_CLEAN && strandedMutationExists(unknownSitesTwoOrMoreUnknowns)) {
+		if (unknownTraversalUpdate != Tree.IS_CLEAN && strandedMutationExists()) {
 			return Double.NEGATIVE_INFINITY;
 		}
 
@@ -1407,41 +1385,44 @@ public class EmatLikelihood extends TreeLikelihood {
 		}
 	}
 
-	// check all existing mutations to see if a branch just became unknown
-	// for this site as a result of the current proposal
-	// to see if a topology resulted in a mutation that can't be removed by operators
-	private boolean strandedMutationExists(List<Integer> unknownSites) {
+	// a mutation sitting on a branch that is unknown for its site is stranded: the
+	// likelihood marginalises that branch away, and every operator refuses to touch an
+	// unknown branch, so the mutation can never be moved or removed again. rejecting the
+	// proposal keeps the chain out of a state it has no way back out of
+	//
+	// no before/after comparison is needed. every operator checks isUnknownBranch() before
+	// placing a mutation, so a mutation can only ever have arrived on a known branch, and
+	// finding one on an unknown branch already means the branch turned unknown under it
+	//
+	// only sites carrying more than one mutation can reach that state. a site with exactly
+	// one mutation has it on the derived taxon's tip branch, and a tip is unknown only when
+	// that taxon is an N, which the data fixes and no topology move can change. the store
+	// keeps that set, so nothing here walks the tree or the alignment
+	private boolean strandedMutationExists() {
 		MutationStore mutationStore = mutationStoreInput.get();
+		int[] sites = mutationStore.getMultiMutationSitesReadOnly();
+		int siteCount = mutationStore.getMultiMutationSiteCount();
 
-		// no unknowns
-		if (unknownSites.size() == 0) {
-			return false;
-		}
-		
-		for (int i = 0; i < unknownSites.size(); i++) {
-			int site = unknownSites.get(i);
-			int nMutations = mutationStore.getMutationCountAtSite(site);
-			
-			if (nMutations == 0) {
-				continue; // don't need to check the branch if no mutations
-			}
+		for (int i = 0; i < siteCount; i++) {
+			int site = sites[i];
 
 			int compactIndex = siteUnknownIndex[site];
+			if (compactIndex < 0) {
+				continue; // site has no missing data, so no branch is unknown for it
+			}
 
 			int[] branches = mutationStore.getMutationBranchesAtSiteReadOnly(site);
+			int branchCount = mutationStore.getMutationCountAtSite(site);
 
-			for (int k = 0; k < nMutations; k++) {
-				int nodeId = branches[k];
-				boolean isUnknownNow = unfoldedBit(unfoldedCurrentIndex, nodeId, compactIndex);
-				boolean wasUnknownBefore = unfoldedBit(unfoldedStoredIndex, nodeId, compactIndex);
-				if (isUnknownNow && !wasUnknownBefore) {
+			for (int k = 0; k < branchCount; k++) {
+				if (unfoldedBit(unfoldedCurrentIndex, branches[k], compactIndex)) {
 					return true;
 				}
 			}
 		}
 		return false;
 	}
-	
+
 	// get the reference state assumed for this site, obtained directly from the data
 	private byte findFlipReferenceState(int site, byte recordedRoot) {
 	    return siteReferenceState[site];

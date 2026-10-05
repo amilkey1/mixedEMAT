@@ -47,6 +47,14 @@ public class MutationStore extends StateNode {
 	private byte[] storedSiteCategory;
 	
 	private int[] mutationCountsPerSiteCache;
+
+	// the sites carrying two or more mutations, and each site's slot in that list, -1 when
+	// it is not in it. kept up to date as the counts move, since the consumers want the
+	// handful of sites in the set and rebuilding it means scanning every site in the
+	// alignment, which costs far more than the work it feeds
+	private int[] multiMutationSites;
+	private int[] multiMutationSlot;
+	private int multiMutationCount;
 	private int[] storedMutationCountsPerSiteCache;
 	
 	// these variables track which branches mutations are on
@@ -259,6 +267,7 @@ public class MutationStore extends StateNode {
 		toStates[nodeId][count] = toState;
 		mutationCounts[nodeId] = count + 1;
 		mutationCountsPerSiteCache[site]++;
+		refreshMultiMutationMembership(site);
 		mutationTimes[nodeId][count] = 1.0; // initialize mutation times to 1.0 (exactly at tips of tree; time goes root --> tips)
 		pairPartner[nodeId][count] = -1;
 		rootFlipId[nodeId][count] = -1;
@@ -306,6 +315,11 @@ public class MutationStore extends StateNode {
         
         mutationCountsPerSiteCache = new int[siteCount];
         storedMutationCountsPerSiteCache = new int[siteCount];
+
+        multiMutationSites = new int[siteCount];
+        multiMutationSlot = new int[siteCount];
+        Arrays.fill(multiMutationSlot, -1);
+        multiMutationCount = 0;
         
         siteMutationNodeIds = new int[siteCount][initialCapacityPerSite];
         storedSiteMutationNodeIds = new int[siteCount][initialCapacityPerSite];
@@ -534,6 +548,7 @@ public class MutationStore extends StateNode {
 		mutationCounts[nodeId]--;
 		removeSiteMutationNodeId(site, nodeId, mutationCountsPerSiteCache[site]);
 		mutationCountsPerSiteCache[site]--;
+		refreshMultiMutationMembership(site);
 
 		// move partner indices over to reflect the removed mutation
 		// TODO: may be slow
@@ -588,6 +603,7 @@ public class MutationStore extends StateNode {
 	    mutationTimes[nodeId][count] = time;
 	    mutationCounts[nodeId] = count + 1;
 	    mutationCountsPerSiteCache[site]++;
+	    refreshMultiMutationMembership(site);
 	    pairPartner[nodeId][count] = -1;
 	    rootFlipId[nodeId][count] = -1;
 	    crossPairId[nodeId][count] = -1;
@@ -1037,6 +1053,33 @@ public class MutationStore extends StateNode {
 		return mutationCountsPerSiteCache[site];
 	}
 
+	// add or drop site from the two-or-more set to match its current count. removal swaps
+	// the last entry into the freed slot, so the set is unordered -- callers that need a
+	// definite order have to sort it themselves
+	private void refreshMultiMutationMembership(int site) {
+		boolean belongs = mutationCountsPerSiteCache[site] >= 2;
+		int slot = multiMutationSlot[site];
+
+		if (belongs && slot < 0) {
+			multiMutationSlot[site] = multiMutationCount;
+			multiMutationSites[multiMutationCount++] = site;
+		} else if (!belongs && slot >= 0) {
+			int moved = multiMutationSites[--multiMutationCount];
+			multiMutationSites[slot] = moved;
+			multiMutationSlot[moved] = slot;
+			multiMutationSlot[site] = -1;
+		}
+	}
+
+	public int getMultiMutationSiteCount() {
+		return multiMutationCount;
+	}
+
+	// live array, valid up to getMultiMutationSiteCount(). not to be modified
+	public int[] getMultiMutationSitesReadOnly() {
+		return multiMutationSites;
+	}
+
 	// valid entries are [0, getMutationCountAtSite(site)); don't change anything, no copy
 	public int[] getMutationBranchesAtSiteReadOnly(int site) {
 		return siteMutationNodeIds[site];
@@ -1134,6 +1177,7 @@ public class MutationStore extends StateNode {
 	        siteCategory[s] = storedSiteCategory[s];
 	        int count = storedMutationCountsPerSiteCache[s];
 	        mutationCountsPerSiteCache[s] = count;
+	        refreshMultiMutationMembership(s);
 	        System.arraycopy(storedSiteMutationNodeIds[s], 0, siteMutationNodeIds[s], 0, count);
 	        siteSaved[s] = false;
 	    }
