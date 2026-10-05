@@ -70,7 +70,10 @@ public class EmatLikelihood extends TreeLikelihood {
 	// used by isUnknownBranch / strandedMutationExists
 	// to check mutation can't go on an unknown branch and can't get stranded after a topology move splits a pair
 	// call these in traverseUnknown and traverseUnknownGamma to avoid extra traversals
-	private boolean[][][] unfoldedIsUnknown; // [buffer][nodeIndex][compactIndex]
+	// a bitset per node, 64 patterns to a word, so a parent is the AND of its children one
+	// word at a time
+	private long[][][] unfoldedIsUnknown; // [buffer][nodeIndex][compactIndex >>> 6]
+	private int nUnknownWords;
 	private int[] unfoldedCurrentIndex;
 	private int[] unfoldedStoredIndex;
 	private boolean[][] leafUnknownForPattern; // [taxonIndex][compactIndex], static once built
@@ -104,6 +107,9 @@ public class EmatLikelihood extends TreeLikelihood {
 	// exactly one of constantCore and gammaConstantCore is built, depending on the number
 	// of rate categories. they share no state
 	private GammaConstantLikelihoodCore gammaConstantCore;
+
+	// length * branch rate above each node, 0 at the root, handed to the gamma core
+	private double[] gammaBranchLength;
 
 	// total sites per state across all patterns, for the root frequency term
 	private int[] totalStateCount;
@@ -273,15 +279,20 @@ public class EmatLikelihood extends TreeLikelihood {
 			}
 		}
 
-		unfoldedIsUnknown = new boolean[2][nodeCount][nUnknownPatterns];
+		nUnknownWords = (nUnknownPatterns + 63) >>> 6;
+		unfoldedIsUnknown = new long[2][nodeCount][nUnknownWords];
 		unfoldedCurrentIndex = new int[nodeCount];
 		unfoldedStoredIndex = new int[nodeCount];
 		// leaf node numbers correspond directly to taxon indices in this codebase's convention
 		// (see the existing constantCore.setLeafNodeUnknown(taxon, ...) call below, which relies
 		// on the same assumption)
 		for (int taxon = 0; taxon < data.getTaxonCount(); taxon++) {
-			System.arraycopy(leafUnknownForPattern[taxon], 0, unfoldedIsUnknown[0][taxon], 0, nUnknownPatterns);
-			System.arraycopy(leafUnknownForPattern[taxon], 0, unfoldedIsUnknown[1][taxon], 0, nUnknownPatterns);
+			for (int p = 0; p < nUnknownPatterns; p++) {
+				if (leafUnknownForPattern[taxon][p]) {
+					unfoldedIsUnknown[0][taxon][p >>> 6] |= 1L << p;
+					unfoldedIsUnknown[1][taxon][p >>> 6] |= 1L << p;
+				}
+			}
 		}
 
 		constantPatternIndexOfState = new int[] { -1, -1, -1, -1 };
@@ -410,6 +421,7 @@ public class EmatLikelihood extends TreeLikelihood {
 			constantCore = null;
 			gammaConstantCore = new GammaConstantLikelihoodCore();
 			gammaConstantCore.initialize(nodeCount, siteCountOfPattern, stateOfPattern);
+			gammaBranchLength = new double[nodeCount];
 
 			for (int i = 0; i < nodeCount; i++) {
 				gammaConstantCore.initNodeUnknowns(i);
@@ -621,26 +633,28 @@ public class EmatLikelihood extends TreeLikelihood {
 	private double computeConstantLogPGamma(double[] exitRate, double[] logFreq) {
 		// the unknown lengths only move with the geometry, so a substitution model or
 		// gamma shape change needs nothing but the combination below
+		final TreeInterface tree = treeInput.get();
+
+		totalBranchLength = 0.0;
+
+		for (Node node : tree.getNodesAsArray()) {
+			double length = node.isRoot() ? 0.0 : node.getLength() * branchRateModel.getRateForBranch(node);
+			gammaBranchLength[node.getNr()] = length;
+			totalBranchLength += length;
+		}
+
 		if (!noUnknownTraversalNeeded) {
-			unknownTraversalUpdate = traverseUnknownGamma(treeInput.get().getRoot());
+			// the walk only rebuilds the unknown subtrees below a topology change, the
+			// lengths they cover are then brought up to date branch by branch
+			unknownTraversalUpdate = traverseUnknownGamma(tree.getRoot());
+			gammaConstantCore.updateBranchLengths(gammaBranchLength);
 			noUnknownTraversalNeeded = true;
 		}
 		else {
 			unknownTraversalUpdate = Tree.IS_CLEAN;
 		}
 
-		final TreeInterface tree = treeInput.get();
-
-		totalBranchLength = 0.0;
-
-		for (Node node : tree.getNodesAsArray()) {
-			if (node.isRoot()) {
-				continue;
-			}
-			totalBranchLength += node.getLength() * branchRateModel.getRateForBranch(node);
-		}
-
-		constantLogP = gammaConstantCore.calculateConstantLogP(tree.getRoot().getNr(), totalBranchLength,
+		constantLogP = gammaConstantCore.calculateConstantLogP(totalBranchLength,
 				exitRate, cachedCategoryRates, cachedCategoryProportions) + rootFrequencyLogP(logFreq);
 		return constantLogP;
 	}
@@ -1303,7 +1317,10 @@ public class EmatLikelihood extends TreeLikelihood {
 	}
 
 	// same walk for the gamma core, which tracks the unknown subtrees but keeps no per
-	// edge state counts, since those are no use once the categories are integrated over
+	// edge state counts, since those are no use once the categories are integrated over.
+	// the unknown subtrees only depend on the topology, so like traverseUnknown() this
+	// only rebuilds below a filthy child. the lengths they cover are the core's
+	// updateBranchLengths(), which picks up height moves without any walk
 	protected int traverseUnknownGamma(final Node node) {
 
 		int update = (node.isDirty() | hasDirt);
@@ -1322,28 +1339,15 @@ public class EmatLikelihood extends TreeLikelihood {
 			Node child2 = node.getRight();
 			int update2 = traverseUnknownGamma(child2);
 
-			// the unknown subtrees only change with the topology, but the length they
-			// cover changes with any height move, so this has to rerun on any dirt.
-			// this node counts too: moving its height changes the length of both
-			// branches below it without marking either child
-			if (update != Tree.IS_CLEAN || update1 != Tree.IS_CLEAN || update2 != Tree.IS_CLEAN) {
+			if (update1 > Tree.IS_DIRTY || update2 > Tree.IS_DIRTY) {
 
 				final int childNum1 = child1.getNr();
 				final int childNum2 = child2.getNr();
 
-				gammaConstantCore.setNodePartialsForUpdate(nodeIndex);
 				update |= (update1 | update2);
-				double length1 = child1.getLength() * branchRateModel.getRateForBranch(child1);
-				double length2 = child2.getLength() * branchRateModel.getRateForBranch(child2);
 
-				gammaConstantCore.calculateUnknownPartials(nodeIndex, childNum1, childNum2, length1, length2);
-
-				// unlike the length-aware gamma core above, unknown-ness only depends on
-				// topology, so this only needs to rerun when a child was actually filthy,
-				// same as traverseUnknown()'s narrower gate
-				if (update1 > Tree.IS_DIRTY || update2 > Tree.IS_DIRTY) {
-					updateUnfoldedIsUnknown(nodeIndex, childNum1, childNum2);
-				}
+				gammaConstantCore.calculateUnknownPartials(nodeIndex, childNum1, childNum2);
+				updateUnfoldedIsUnknown(nodeIndex, childNum1, childNum2);
 			}
 		}
 		return update;
@@ -1384,18 +1388,22 @@ public class EmatLikelihood extends TreeLikelihood {
 		if (compactIndex < 0) {
 			return false; // site has no missing data so branch is not unknown
 		}
-		return unfoldedIsUnknown[unfoldedCurrentIndex[nodeId]][nodeId][compactIndex];
+		return unfoldedBit(unfoldedCurrentIndex, nodeId, compactIndex);
+	}
+
+	private boolean unfoldedBit(int[] bufferIndex, int nodeId, int compactIndex) {
+		return (unfoldedIsUnknown[bufferIndex[nodeId]][nodeId][compactIndex >>> 6] & (1L << compactIndex)) != 0;
 	}
 
 	// called from traverseUnknown or traverseUnknownGamma to avoid extra traversals
 	// if both children are unknown, parent is unknown
 	private void updateUnfoldedIsUnknown(int node, int left, int right) {
 		unfoldedCurrentIndex[node] = 1 - unfoldedCurrentIndex[node];
-		boolean[] parent = unfoldedIsUnknown[unfoldedCurrentIndex[node]][node];
-		boolean[] c1 = unfoldedIsUnknown[unfoldedCurrentIndex[left]][left];
-		boolean[] c2 = unfoldedIsUnknown[unfoldedCurrentIndex[right]][right];
-		for (int p = 0; p < nUnknownPatterns; p++) {
-			parent[p] = c1[p] && c2[p];
+		long[] parent = unfoldedIsUnknown[unfoldedCurrentIndex[node]][node];
+		long[] c1 = unfoldedIsUnknown[unfoldedCurrentIndex[left]][left];
+		long[] c2 = unfoldedIsUnknown[unfoldedCurrentIndex[right]][right];
+		for (int w = 0; w < nUnknownWords; w++) {
+			parent[w] = c1[w] & c2[w];
 		}
 	}
 
@@ -1417,15 +1425,15 @@ public class EmatLikelihood extends TreeLikelihood {
 			if (nMutations == 0) {
 				continue; // don't need to check the branch if no mutations
 			}
-			
+
 			int compactIndex = siteUnknownIndex[site];
-			
+
 			int[] branches = mutationStore.getMutationBranchesAtSiteReadOnly(site);
-			
+
 			for (int k = 0; k < nMutations; k++) {
 				int nodeId = branches[k];
-				boolean isUnknownNow = unfoldedIsUnknown[unfoldedCurrentIndex[nodeId]][nodeId][compactIndex];
-				boolean wasUnknownBefore = unfoldedIsUnknown[unfoldedStoredIndex[nodeId]][nodeId][compactIndex];
+				boolean isUnknownNow = unfoldedBit(unfoldedCurrentIndex, nodeId, compactIndex);
+				boolean wasUnknownBefore = unfoldedBit(unfoldedStoredIndex, nodeId, compactIndex);
 				if (isUnknownNow && !wasUnknownBefore) {
 					return true;
 				}
