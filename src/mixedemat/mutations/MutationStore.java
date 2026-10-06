@@ -55,6 +55,13 @@ public class MutationStore extends StateNode {
 	private int[] multiMutationSites;
 	private int[] multiMutationSlot;
 	private int multiMutationCount;
+
+	// the sites carrying at least one mutation. same bookkeeping as above with a threshold
+	// of one, so an operator can draw a site that actually has something to move instead of
+	// scanning the whole alignment
+	private int[] activeSites;
+	private int[] activeSlot;
+	private int activeCount;
 	private int[] storedMutationCountsPerSiteCache;
 	
 	// these variables track which branches mutations are on
@@ -320,6 +327,11 @@ public class MutationStore extends StateNode {
         multiMutationSlot = new int[siteCount];
         Arrays.fill(multiMutationSlot, -1);
         multiMutationCount = 0;
+
+        activeSites = new int[siteCount];
+        activeSlot = new int[siteCount];
+        Arrays.fill(activeSlot, -1);
+        activeCount = 0;
         
         siteMutationNodeIds = new int[siteCount][initialCapacityPerSite];
         storedSiteMutationNodeIds = new int[siteCount][initialCapacityPerSite];
@@ -1057,18 +1069,33 @@ public class MutationStore extends StateNode {
 	// the last entry into the freed slot, so the set is unordered -- callers that need a
 	// definite order have to sort it themselves
 	private void refreshMultiMutationMembership(int site) {
-		boolean belongs = mutationCountsPerSiteCache[site] >= 2;
-		int slot = multiMutationSlot[site];
+		int count = mutationCountsPerSiteCache[site];
+		multiMutationCount = refreshMembership(site, count >= 2, multiMutationSites,
+				multiMutationSlot, multiMutationCount);
+		activeCount = refreshMembership(site, count >= 1, activeSites, activeSlot, activeCount);
+	}
 
+	private int refreshMembership(int site, boolean belongs, int[] members, int[] slotOf, int n) {
+		int slot = slotOf[site];
 		if (belongs && slot < 0) {
-			multiMutationSlot[site] = multiMutationCount;
-			multiMutationSites[multiMutationCount++] = site;
+			slotOf[site] = n;
+			members[n++] = site;
 		} else if (!belongs && slot >= 0) {
-			int moved = multiMutationSites[--multiMutationCount];
-			multiMutationSites[slot] = moved;
-			multiMutationSlot[moved] = slot;
-			multiMutationSlot[site] = -1;
+			int moved = members[--n];
+			members[slot] = moved;
+			slotOf[moved] = slot;
+			slotOf[site] = -1;
 		}
+		return n;
+	}
+
+	public int getActiveSiteCount() {
+		return activeCount;
+	}
+
+	// live array, valid up to getActiveSiteCount(). not to be modified
+	public int[] getActiveSitesReadOnly() {
+		return activeSites;
 	}
 
 	public int getMultiMutationSiteCount() {

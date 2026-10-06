@@ -45,11 +45,17 @@ public class MutationTriangleOperator extends Operator {
 
 	@Override
 	public double proposal() {
+		mutationStoreInput.get().clearTouchedSites();
+
+		// Two independent move families. The outer choice is symmetric and each family's
+		// reverse lies inside the same family, so the 0.5 cancels in every Hastings ratio.
+		if (Randomizer.nextDouble() < 0.5) {
+			return relocateProposal();
+		}
+
 		double pUp = 0.5; // TODO: hard coding for now
 		// pUp is prob of proposing push mutation up move
 		boolean up = Randomizer.nextDouble() < pUp;
-		
-		mutationStoreInput.get().clearTouchedSites();
 
 		if (debug) {
 			lastMoveWasUp = up;
@@ -57,6 +63,186 @@ public class MutationTriangleOperator extends Operator {
 		}
 
 		return up ? pushMutationUp(pUp) : pushMutationDown(pUp);
+	}
+
+	/**
+	 * Moves a mutation between a child branch and its parent, creating or consuming a
+	 * compensating revert on the sibling. The two states it connects are
+	 *
+	 *   A:  from->to on child c,          nothing on the sibling d, nothing on the parent p
+	 *   B:  from->to on p,                to->from on d,            nothing on c
+	 *
+	 * which leave every tip in the same state, so both are consistent with the data. B
+	 * carries a real share of the posterior -- on a singleton site it is where the mutation
+	 * sits a little over 1% of the time -- but pushMutationDown() only ever consumes a
+	 * matching pair of sibling mutations and never creates the revert, so nothing could
+	 * reach B except by first adding a round trip pair to d and merging, an intermediate
+	 * roughly a hundred times less likely than B itself. That bottleneck left singleton
+	 * sites pinned at one mutation.
+	 *
+	 * Requiring exactly one mutation on the carrying branch and none on the other two makes
+	 * the map between A and B a bijection, so every gap is the whole branch, every proposed
+	 * time is uniform on [0,1], and the densities cancel. What remains is the ratio of the
+	 * two candidate set sizes.
+	 */
+	private double relocateProposal() {
+		MutationStore mutationStore = mutationStoreInput.get();
+
+		// draw from the sites that actually carry a mutation. drawing uniformly over the
+		// alignment would find one on a real dataset about once in a few thousand tries,
+		// since almost every site is constant and empty. the move leaves the site with at
+		// least one mutation in both directions, so this set never changes size across it
+		// and its size cancels in the Hastings ratio
+		int nActive = mutationStore.getActiveSiteCount();
+		if (nActive == 0) {
+			return Double.NEGATIVE_INFINITY;
+		}
+		int site = mutationStore.getActiveSitesReadOnly()[Randomizer.nextInt(nActive)];
+
+		boolean up = Randomizer.nextDouble() < 0.5;
+		return up ? relocateUp(site) : relocateDown(site);
+	}
+
+	// A -> B: take the child's mutation to the parent and put the revert on the sibling
+	private double relocateUp(int site) {
+		TreeInterface tree = treeInput.get();
+		MutationStore mutationStore = mutationStoreInput.get();
+
+		List<Node> candidates = findRelocateUpCandidates(tree, mutationStore, site);
+		if (candidates.isEmpty()) {
+			return Double.NEGATIVE_INFINITY;
+		}
+
+		Node child = candidates.get(Randomizer.nextInt(candidates.size()));
+		Node parent = child.getParent();
+		Node sister = getSister(child);
+		int childId = child.getNr(), parentId = parent.getNr(), sisterId = sister.getNr();
+
+		mutationStore.markTouchedSite(site);
+
+		int index = mutationStore.getMutationsAtSiteAndBranch(childId, site).get(0);
+		byte from = likelihoodInput.get().enteringStateFor(child, site, mutationStore.getRootState(site));
+		byte to = mutationStore.getToState(childId, index);
+
+		mutationStore.releaseRootFlipCompensation(childId, index);
+		mutationStore.releaseCrossPair(childId, index);
+		mutationStore.removeMutation(childId, index);
+
+		mutationStore.addMutationToNode(parentId, site, from, to, Randomizer.nextDouble());
+		mutationStore.addMutationToNode(sisterId, site, to, from, Randomizer.nextDouble());
+
+		int reverseCandidates = findRelocateDownCandidates(tree, mutationStore, site).size();
+		if (reverseCandidates == 0) {
+			return Double.NEGATIVE_INFINITY;
+		}
+		return Math.log(candidates.size()) - Math.log(reverseCandidates);
+	}
+
+	// B -> A: drop the parent's mutation and the sibling's revert, restore the child's
+	private double relocateDown(int site) {
+		TreeInterface tree = treeInput.get();
+		MutationStore mutationStore = mutationStoreInput.get();
+
+		List<Node[]> candidates = findRelocateDownCandidates(tree, mutationStore, site);
+		if (candidates.isEmpty()) {
+			return Double.NEGATIVE_INFINITY;
+		}
+
+		Node[] chosen = candidates.get(Randomizer.nextInt(candidates.size()));
+		Node parent = chosen[0], reverter = chosen[1], target = chosen[2];
+		int parentId = parent.getNr(), reverterId = reverter.getNr(), targetId = target.getNr();
+
+		mutationStore.markTouchedSite(site);
+
+		int parentIndex = mutationStore.getMutationsAtSiteAndBranch(parentId, site).get(0);
+		byte from = mutationStore.getFromState(parentId, parentIndex);
+		byte to = mutationStore.getToState(parentId, parentIndex);
+		int reverterIndex = mutationStore.getMutationsAtSiteAndBranch(reverterId, site).get(0);
+
+		// remove the higher node id first so neither index shifts under the other
+		mutationStore.releaseRootFlipCompensation(parentId, parentIndex);
+		mutationStore.releaseCrossPair(parentId, parentIndex);
+		mutationStore.releaseRootFlipCompensation(reverterId, reverterIndex);
+		mutationStore.releaseCrossPair(reverterId, reverterIndex);
+		mutationStore.removeMutation(parentId, parentIndex);
+		mutationStore.removeMutation(reverterId, reverterIndex);
+
+		mutationStore.addMutationToNode(targetId, site, from, to, Randomizer.nextDouble());
+
+		int reverseCandidates = findRelocateUpCandidates(tree, mutationStore, site).size();
+		if (reverseCandidates == 0) {
+			return Double.NEGATIVE_INFINITY;
+		}
+		return Math.log(candidates.size()) - Math.log(reverseCandidates);
+	}
+
+	private int countAtSite(MutationStore mutationStore, int nodeId, int site) {
+		return mutationStore.getMutationsAtSiteAndBranch(nodeId, site).size();
+	}
+
+	// state A: child carries the only mutation at this site among the three branches
+	private List<Node> findRelocateUpCandidates(TreeInterface tree, MutationStore mutationStore, int site) {
+		List<Node> candidates = new ArrayList<>();
+		for (Node child : tree.getNodesAsArray()) {
+			Node parent = child.getParent();
+			if (parent == null || parent.isRoot()) {
+				continue; // the parent needs a branch of its own to take the mutation
+			}
+			Node sister = getSister(child);
+			if (sister == null) {
+				continue;
+			}
+			if (countAtSite(mutationStore, child.getNr(), site) != 1
+					|| countAtSite(mutationStore, sister.getNr(), site) != 0
+					|| countAtSite(mutationStore, parent.getNr(), site) != 0) {
+				continue;
+			}
+			// the mutation and its revert would land on the parent and the sister, so
+			// neither may be a branch the likelihood has marginalised away
+			if (likelihoodInput.get().isUnknownBranch(parent.getNr(), site)
+					|| likelihoodInput.get().isUnknownBranch(sister.getNr(), site)) {
+				continue;
+			}
+			candidates.add(child);
+		}
+		return candidates;
+	}
+
+	// state B: parent carries the mutation, one child its exact revert, the other nothing.
+	// returns {parent, reverting child, child the mutation would move back onto}
+	private List<Node[]> findRelocateDownCandidates(TreeInterface tree, MutationStore mutationStore, int site) {
+		List<Node[]> candidates = new ArrayList<>();
+		for (Node parent : tree.getInternalNodes()) {
+			if (parent.isRoot() || parent.getChildCount() != 2) {
+				continue;
+			}
+			int parentId = parent.getNr();
+			if (countAtSite(mutationStore, parentId, site) != 1) {
+				continue;
+			}
+			int parentIndex = mutationStore.getMutationsAtSiteAndBranch(parentId, site).get(0);
+			byte from = mutationStore.getFromState(parentId, parentIndex);
+			byte to = mutationStore.getToState(parentId, parentIndex);
+
+			for (int k = 0; k < 2; k++) {
+				Node reverter = parent.getChild(k);
+				Node target = parent.getChild(1 - k);
+				if (countAtSite(mutationStore, reverter.getNr(), site) != 1
+						|| countAtSite(mutationStore, target.getNr(), site) != 0) {
+					continue;
+				}
+				int ri = mutationStore.getMutationsAtSiteAndBranch(reverter.getNr(), site).get(0);
+				if (mutationStore.getFromState(reverter.getNr(), ri) != to
+						|| mutationStore.getToState(reverter.getNr(), ri) != from) {
+					continue; // not the exact revert, so this is some other history
+				}
+				if (likelihoodInput.get().isUnknownBranch(target.getNr(), site)) {
+					continue;
+				}
+				candidates.add(new Node[] {parent, reverter, target});
+			}
+		}
+		return candidates;
 	}
 
 	@Override
