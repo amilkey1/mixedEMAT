@@ -141,8 +141,7 @@ public class MutationClassOperator extends Operator {
 		// siteCounts[site] + 2 or + 3
 		// site moves into the 2+ class
 		// reverse move (down) must choose this particular pair from the pool of pairs - account for in the hastings ratio
-		List<int[]> addedPairsAfter = mutationStore.getAddedMutationPairs();
-		addedPairsAfter.addAll(MutationMoveController.findAlternateRemovablePairs(mutationStore, tree));
+		List<int[]> addedPairsAfter = MutationMoveController.findRemovablePairs(mutationStore, tree);
 //		int[] pairCountsAfter = mutationStore.getPairCountsPerSite();
 
 //		List<int[]> boundaryPairsAfter = MutationMoveController.filterPairsBySiteCountRange(addedPairsAfter, mutationStore, pairCountsAfter, 1, 1);
@@ -174,13 +173,10 @@ public class MutationClassOperator extends Operator {
 		int stateCount = 4;
 		TreeInterface tree = treeInput.get();
 		MutationStore mutationStore = mutationStoreInput.get();
-		
-		int[] pairCounts = mutationStore.getPairCountsPerSite();
-		
+				
 		int[] mutationCounts = mutationStore.getMutationCountsPerSiteReadOnly();
 		
-		List<int[]> addedPairs = mutationStore.getAddedMutationPairs();
-		addedPairs.addAll(MutationMoveController.findAlternateRemovablePairs(mutationStore, tree));
+		List<int[]> addedPairs = MutationMoveController.findRemovablePairs(mutationStore, tree);
 //		List<int[]> boundaryPairs = MutationMoveController.filterPairsBySiteCountRange(addedPairs, mutationStore, pairCounts, 1, 1);
 		List<int[]> boundaryPairs = MutationMoveController.filterPairsBySiteCountRange(addedPairs, mutationStore, mutationCounts, 2, 3);
 		

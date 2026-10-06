@@ -160,6 +160,15 @@ public class GammaConstantLikelihoodCore {
 		scratch = new int[nrOfPatterns];
 	}
 
+	/**
+	 * length * branch rate of the tree that a pattern is unknown on. the pattern is numbered as in
+	 * initialize(), not as the core numbers its patterns internally
+	 */
+	public double getUnknownLength(int pattern) {
+		int internal = internalIndex[pattern];
+		return internal < 0 ? 0.0 : unknownLength[internal];
+	}
+
 	public void initNodeUnknowns(int nodeIndex) {
 		unknownPatterns[nodeIndex] = EMPTY;
 		appliedPatterns[nodeIndex] = EMPTY;

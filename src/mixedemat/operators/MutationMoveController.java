@@ -15,7 +15,6 @@ import beast.base.evolution.tree.Node;
 import beast.base.evolution.tree.TreeInterface;
 import beast.base.util.Randomizer;
 import mixedemat.mutations.MutationStore;
-import mixedemat.mutations.MutationStore.Mutation;
 
 // holds functions that handle the mutation branch operator moves
 // helper functions to implement the moves
@@ -105,7 +104,7 @@ public class MutationMoveController {
 		// stack of {state, eventIndex}; eventIndex == -1 marks the base state (no event to pair with)
 		Deque<int[]> stack = new ArrayDeque<>();
 		
-		stack.push(new int[] {mutationStore.getFromState(nodeId, indices.get(0)), -1});
+		stack.push(new int[] {mutationStore.getTrueFromState(nodeId, indices.get(0)), -1});
 
 		for (int idx : indices) {
 			byte to = mutationStore.getToState(nodeId, idx);
@@ -229,8 +228,8 @@ public class MutationMoveController {
     				int secondIndex = indices.get(k + 1);
 
     				byte toFirst = mutationStore.getToState(nodeId, firstIndex);
-    				byte fromSecond = mutationStore.getFromState(nodeId, secondIndex);
-    				byte fromFirst = mutationStore.getFromState(nodeId, firstIndex);
+    				byte fromSecond = mutationStore.getTrueFromState(nodeId, secondIndex);
+    				byte fromFirst = mutationStore.getTrueFromState(nodeId, firstIndex);
     				byte toSecond = mutationStore.getToState(nodeId, secondIndex);
     				
     				if (toFirst == fromSecond && fromFirst != toSecond) {
@@ -437,7 +436,7 @@ public class MutationMoveController {
 
 		// check the next mutation in time, does it reverse the current mutation?
 		if (nextIndex != -1 && mutationStore.getPairPartner(nodeId, nextIndex) == -1
-				&& mutationStore.getFromState(nodeId, nextIndex) == pushedToState
+				&& mutationStore.getTrueFromState(nodeId, nextIndex) == pushedToState
 				&& mutationStore.getToState(nodeId, nextIndex) == pushedFromState) {
 			mutationStore.tagAsPair(nodeId, newIndex, nextIndex);
 			return;
@@ -445,7 +444,7 @@ public class MutationMoveController {
 
 		// check the previous mutation in time, does the new one reverse it?
 		if (prevIndex != -1 && mutationStore.getPairPartner(nodeId, prevIndex) == -1
-				&& mutationStore.getFromState(nodeId, prevIndex) == pushedToState
+				&& mutationStore.getTrueFromState(nodeId, prevIndex) == pushedToState
 				&& mutationStore.getToState(nodeId, prevIndex) == pushedFromState) {
 			mutationStore.tagAsPair(nodeId, prevIndex, newIndex);
 		}
@@ -477,7 +476,35 @@ public class MutationMoveController {
 	    return bestIndex; // -1 if this branch has no mutation for this site
 	}
 	
-	// check if a chain has another untagged mutation that would also make a valid round trip pair
+	// check for back and forth pair
+	// each pair counts in an overlapping chain
+	static List<int[]> findRemovablePairs(MutationStore mutationStore, TreeInterface tree) {
+		List<int[]> pairs = new ArrayList<>();
+		int nodeCount = tree.getNodeCount();
+		for (int nodeId = 0; nodeId < nodeCount; nodeId++) {
+			if (tree.getNode(nodeId).isRoot()) continue;
+			int count = mutationStore.getMutationCount(nodeId);
+			if (count < 2) continue;
+
+			java.util.Map<Integer, List<Integer>> bySite = new java.util.TreeMap<>();
+			for (int i = 0; i < count; i++) {
+				bySite.computeIfAbsent(mutationStore.getSiteIndex(nodeId, i), k -> new ArrayList<>()).add(i);
+			}
+			final int currentNodeId = nodeId;
+			for (List<Integer> indices : bySite.values()) {
+				if (indices.size() < 2) continue;
+				indices.sort(java.util.Comparator.comparingDouble(idx -> mutationStore.getMutationTimes(currentNodeId, idx)));
+				for (int k = 0; k + 1 < indices.size(); k++) {
+					int a = indices.get(k), b = indices.get(k + 1);
+					if (formsRoundTrip(mutationStore, nodeId, a, b)) {
+						pairs.add(new int[] {nodeId, a, b});
+					}
+				}
+			}
+		}
+		return pairs;
+	}
+
 	static List<int[]> findAlternateRemovablePairs(MutationStore mutationStore, TreeInterface tree) {
 		List<int[]> alternates = new ArrayList<>();
 		for (int [] pair: mutationStore.getAddedMutationPairs()) {
@@ -533,8 +560,8 @@ public class MutationMoveController {
 		
 		// true if q, immediately after p, exactly reverses p
 		private static boolean formsRoundTrip(MutationStore store, int nodeId, int p, int q) {
-			return store.getFromState(nodeId, q) == store.getToState(nodeId, p)
-					&& store.getToState(nodeId, q) == store.getFromState(nodeId, p);
+			return store.getTrueFromState(nodeId, q) == store.getToState(nodeId, p)
+					&& store.getToState(nodeId, q) == store.getTrueFromState(nodeId, p);
 		}
 		
 		// index of the mutation on nodeId / site just before or after refIndex in time, or -1

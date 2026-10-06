@@ -300,11 +300,17 @@ public class MutationTriangleOperator extends Operator {
 	        byte fromState = likelihoodInput.get().enteringStateFor(branchOne, site, mutationStore.getRootState(site));
 	        byte toState = mutationStore.getToState(branchOneNodeId, branchOneFirst);
 	        
+	        // the sister may be unknown at this site: then only the known branch carries the mutation, and
+	        // it moves up on its own (the mirror of pushing a mutation onto the known child alone)
+	        boolean singleChild = likelihoodInput.get().isUnknownBranch(branchTwoNodeId, site);
+	        if (singleChild) {
+	            return pushSingleMutationDown(pUp, tree, mutationStore, site, eligiblePairs.size(), branchOne, branchTwo, parent);
+	        }
+
 	        // check if reverse move (pushMutationUp) is allowed
 	        // if either child is unknown, the parent wouldn't be able to push the mutation back up to the children
 	        // this shouldn't happen but check as as safeguard
-			if (likelihoodInput.get().isUnknownBranch(branchOneNodeId, site)
-					|| likelihoodInput.get().isUnknownBranch(branchTwoNodeId, site)) {
+			if (likelihoodInput.get().isUnknownBranch(branchOneNodeId, site)) {
 				return Double.NEGATIVE_INFINITY;
 			}
 
@@ -421,14 +427,20 @@ public class MutationTriangleOperator extends Operator {
 		
 		int lastIndex = getLastMutationIndex(mutationStore, parentNodeId, site);
 		
-		// check if proposal is on an unknown branch
-		if (likelihoodInput.get().isUnknownBranch(childOneNodeId, site) || likelihoodInput.get().isUnknownBranch(childTwoNodeId, site)) {
+		// one unknown child: the mutation goes onto the known child alone
+		boolean oneUnknown = likelihoodInput.get().isUnknownBranch(childOneNodeId, site);
+		boolean twoUnknown = likelihoodInput.get().isUnknownBranch(childTwoNodeId, site);
+		if (oneUnknown && twoUnknown) {
 			return Double.NEGATIVE_INFINITY;
+		}
+		if (oneUnknown || twoUnknown) {
+			return pushSingleMutationUp(pUp, tree, mutationStore, site, eligibleCandidates.size(), parent,
+					oneUnknown ? childTwo : childOne, lastIndex);
 		}
 
 		mutationStore.markTouchedSite(site);
 
-		byte fromState = mutationStore.getFromState(parentNodeId, lastIndex);
+		byte fromState = mutationStore.getTrueFromState(parentNodeId, lastIndex);
 		byte toState = mutationStore.getToState(parentNodeId, lastIndex);
 
 		// gap on each child branch (near time 0, parent end) to place the mutations
@@ -521,6 +533,111 @@ public class MutationTriangleOperator extends Operator {
 		return logHastingsRatio;
 	}
 	
+	// push the parent's last mutation onto its one known child, at a time drawn uniformly in the gap at the
+	// top (parent end) of that child. the unknown child gets nothing: it has no state to constrain.
+	// one time is replaced by one time, so there is no gap factor beyond the new time's own 1 / gap
+	private double pushSingleMutationUp(double pUp, TreeInterface tree, MutationStore mutationStore, int site,
+			int nEligibleUp, Node parent, Node knownChild, int lastIndex) {
+		int parentNodeId = parent.getNr();
+		int childNodeId = knownChild.getNr();
+
+		mutationStore.markTouchedSite(site);
+
+		byte fromState = mutationStore.getTrueFromState(parentNodeId, lastIndex);
+		byte toState = mutationStore.getToState(parentNodeId, lastIndex);
+
+		double[] gapChild = MutationMoveController.findGapBounds(mutationStore, childNodeId, site, 0.0);
+		double gapLengthChild = gapChild[1] - gapChild[0];
+		double newTime = gapChild[0] + Randomizer.nextDouble() * gapLengthChild;
+
+		// the gap the removed mutation leaves at the end of the parent branch (the reverse move draws from it)
+		double[] gap = MutationMoveController.findGapBoundsExcluding(mutationStore, parentNodeId, site, 1.0, lastIndex, -1);
+		double gapLength = gap[1] - gap[0];
+
+		long existingFlipId = mutationStore.getRootFlipId(parentNodeId, lastIndex);
+		if (existingFlipId == -1) {
+			mutationStore.releaseRootFlipCompensation(parentNodeId, lastIndex);
+		}
+		int pairPartnerIndex = mutationStore.getPairPartner(parentNodeId, lastIndex);
+		long existingCrossPairId = pairPartnerIndex != -1
+				? mutationStore.getCrossPairId(parentNodeId, pairPartnerIndex) : -1;
+		mutationStore.releaseCrossPair(parentNodeId, lastIndex);
+
+		mutationStore.removeMutation(parentNodeId, lastIndex);
+		if (pairPartnerIndex != -1 && pairPartnerIndex > lastIndex) {
+			pairPartnerIndex--;
+		}
+
+		int newIndex = mutationStore.getMutationCount(childNodeId);
+		mutationStore.addMutationToNode(childNodeId, site, fromState, toState, newTime);
+
+		if (existingFlipId != -1) {
+			mutationStore.tagRootFlipCompensation(childNodeId, newIndex, existingFlipId);
+		}
+		if (pairPartnerIndex != -1) {
+			long crossPairId = existingCrossPairId != -1 ? existingCrossPairId : mutationStore.newCrossPairId();
+			mutationStore.tagCrossPair(parentNodeId, pairPartnerIndex, crossPairId);
+			mutationStore.tagCrossPair(childNodeId, newIndex, crossPairId);
+		}
+		MutationMoveController.tagIfFormsRoundTrip(mutationStore, childNodeId, site, fromState, toState, newTime, newIndex);
+
+		int eligibleDownAfter = findEligibleDownMoveCandidates(tree, mutationStore, site).size();
+
+		// forward: choose up, choose this parent, one time in the child's gap
+		// reverse: choose down, choose this single-child candidate (listed once, so no factor 2), one time in the parent's gap
+		double qForward = Math.log(pUp) - Math.log(nEligibleUp) - Math.log(gapLengthChild);
+		double qReverse = Math.log(1 - pUp) - Math.log(eligibleDownAfter) - Math.log(gapLength);
+		return qReverse - qForward;
+	}
+
+	// the reverse: the known child's first mutation (closest to the parent) moves onto the end of the parent
+	// branch, when its sister is unknown
+	private double pushSingleMutationDown(double pUp, TreeInterface tree, MutationStore mutationStore, int site,
+			int nEligibleDown, Node knownBranch, Node unknownSister, Node parent) {
+		int childNodeId = knownBranch.getNr();
+		int parentNodeId = parent.getNr();
+
+		if (likelihoodInput.get().isUnknownBranch(childNodeId, site)) {
+			return Double.NEGATIVE_INFINITY;
+		}
+		int childFirst = getFirstMutationIndex(mutationStore, childNodeId, site);
+		if (childFirst < 0) {
+			return Double.NEGATIVE_INFINITY;
+		}
+
+		mutationStore.markTouchedSite(site);
+
+		byte fromState = likelihoodInput.get().enteringStateFor(knownBranch, site, mutationStore.getRootState(site));
+		byte toState = mutationStore.getToState(childNodeId, childFirst);
+
+		double[] gap = MutationMoveController.findGapBounds(mutationStore, parentNodeId, site, 1.0);
+		double newTime = gap[0] + Randomizer.nextDouble() * (gap[1] - gap[0]);
+		double gapLength = gap[1] - gap[0];
+
+		long flipId = mutationStore.getRootFlipId(childNodeId, childFirst);
+		if (flipId == -1) {
+			mutationStore.releaseRootFlipCompensation(childNodeId, childFirst);
+		}
+		mutationStore.releaseCrossPair(childNodeId, childFirst);
+
+		mutationStore.removeMutation(childNodeId, childFirst);
+		mutationStore.addMutationToNode(parentNodeId, site, fromState, toState, newTime);
+		int newIndex = mutationStore.getMutationCount(parentNodeId) - 1;
+		if (flipId != -1) {
+			mutationStore.tagRootFlipCompensation(parentNodeId, newIndex, flipId);
+		}
+		MutationMoveController.tagIfFormsRoundTrip(mutationStore, parentNodeId, site, fromState, toState, newTime, newIndex);
+
+		// the gap the reverse move draws from: the top of the child, now that the mutation has left it
+		double[] gapChild = MutationMoveController.findGapBounds(mutationStore, childNodeId, site, 0.0);
+		double gapLengthChild = gapChild[1] - gapChild[0];
+		int eligibleUpAfter = countEligibleUpMoves(tree, mutationStore, site);
+
+		double qForward = Math.log(1 - pUp) - Math.log(nEligibleDown) - Math.log(gapLength);
+		double qReverse = Math.log(pUp) - Math.log(eligibleUpAfter) - Math.log(gapLengthChild);
+		return qReverse - qForward;
+	}
+
 	// this function gets the index of the mutation farthest from the parent (largest time)
 	private int getFirstMutationIndex(MutationStore mutationStore, int nodeId, int site) {
 		// get mutation times on branch
@@ -631,6 +748,16 @@ public class MutationTriangleOperator extends Operator {
 
 	              int branchFirst = getFirstMutationIndex(mutationStore, branch.getNr(), site);
 	              if (branchFirst < 0) {
+	                      continue;
+	              }
+
+	              // an unknown sister carries no mutation, and a mutation on this branch alone can move up
+	              // to the parent: a single-child candidate, counted once (an ordinary pair is counted from
+	              // both sides)
+	              if (likelihoodInput.get().isUnknownBranch(sister.getNr(), site)) {
+	                      if (!likelihoodInput.get().isUnknownBranch(branch.getNr(), site)) {
+	                              eligiblePairs.add(new Node[] {branch, sister});
+	                      }
 	                      continue;
 	              }
 

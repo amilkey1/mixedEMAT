@@ -102,6 +102,10 @@ public class EmatLikelihood extends TreeLikelihood {
 	// and used by the corrections. stored alongside constantLogP, since skipping that
 	// call leaves this holding the value from whenever it last ran
 	private double totalBranchLength;
+
+	// the pattern of the gamma constant core that each data pattern is charged in: its own pattern if it
+	// is constant, the fully known pattern of its majority state if it is variable, -1 if all unknown
+	private int[] corePatternOfDataPattern;
 	private double storedTotalBranchLength;
 
 	// exactly one of constantCore and gammaConstantCore is built, depending on the number
@@ -280,6 +284,8 @@ public class EmatLikelihood extends TreeLikelihood {
 		byte[] stateOfPattern = new byte[patternCount-nNonconstantPatterns+4];
 		int[] siteCountOfPattern = new int[patternCount-nNonconstantPatterns+4];
 		boolean[][] leafIsUnknown = new boolean[data.getTaxonCount()][patternCount-nNonconstantPatterns+4];
+		corePatternOfDataPattern = new int[patternCount];
+		Arrays.fill(corePatternOfDataPattern, -1);
 		int j = 0;
 		for (int i = 0; i < patternCount; i++) {
 			int codeOfPattern=-1;
@@ -298,6 +304,7 @@ public class EmatLikelihood extends TreeLikelihood {
 				}
 			}
 			if (usePattern && codeOfPattern != -1) {
+				corePatternOfDataPattern[i] = j;
 				stateOfPattern[j] = (byte) codeOfPattern;
 				siteCountOfPattern[j] = data.getPatternWeight(i);
 
@@ -384,6 +391,7 @@ public class EmatLikelihood extends TreeLikelihood {
 			}
 
 			siteCountOfPattern[constantPatternIndexOfState[majorityState]] += data.getPatternWeight(i);
+			corePatternOfDataPattern[i] = constantPatternIndexOfState[majorityState];
 		}
 
 		// the root frequency term needs the total sites per state, which is the same on
@@ -647,6 +655,17 @@ public class EmatLikelihood extends TreeLikelihood {
 		return logP;
 	}
 
+	// the length the constant baseline exposed this site to: the whole tree less the branches
+	// the site's pattern is unknown on (only the gamma path needs it, as the single rate
+	// correction does not use the charged length)
+	private double knownLength(int site) {
+		if (gammaConstantCore == null) {
+			return totalBranchLength;
+		}
+		int corePattern = corePatternOfDataPattern[dataInput.get().getPatternIndex(site)];
+		return corePattern < 0 ? totalBranchLength : totalBranchLength - gammaConstantCore.getUnknownLength(corePattern);
+	}
+
 	// correction for one site, summed over the rate categories.
 	// charged is what the constant calculation billed the site per unit category rate,
 	// event is the part the mutations add that does not scale with the category,
@@ -797,7 +816,7 @@ public class EmatLikelihood extends TreeLikelihood {
 				double event = logQ[from][to] + Math.log(branchTime);
 				double difference = (exitRate[from] - exitRate[to]) * branchLength;
 
-				logPcorrection += categoryCorrection(-exitRate[from] * totalBranchLength, event,
+				logPcorrection += categoryCorrection(-exitRate[from] * knownLength(site), event,
 						difference, 1);
 			}
 		}
@@ -913,7 +932,7 @@ public class EmatLikelihood extends TreeLikelihood {
 				double event = logQ[baseState][mid] + logQ[mid][end] + 2.0 * Math.log(length);
 				double difference = length * (((exitRate[baseState] - exitRate[mid])*between) + ((exitRate[baseState] - exitRate[end])*lastIncrement));
 				
-				return new TwoMutationPieces(-exitRate[baseState] * totalBranchLength, event, difference ,0.0);
+				return new TwoMutationPieces(-exitRate[baseState] * knownLength(site), event, difference ,0.0);
 			}
 
 			// this is a round trip pair
@@ -926,7 +945,7 @@ public class EmatLikelihood extends TreeLikelihood {
 			double event = logQ[baseState][mid] + logQ[mid][baseState] + 2.0 * Math.log(length);
 			double difference = (exitRate[baseState] - exitRate[mid]) * between * length;
 
-			return new TwoMutationPieces(-exitRate[baseState] * totalBranchLength, event, difference, 0.0);
+			return new TwoMutationPieces(-exitRate[baseState] * knownLength(site), event, difference, 0.0);
 		}
 
 		// the root was flipped and the branch below it turns back on each side
@@ -963,7 +982,7 @@ public class EmatLikelihood extends TreeLikelihood {
 				double difference2 = (exitRate[baseState] - exitRate[to2]) * branchLength2;
 				
 				// no freqDiff because the root did not change
-				return new TwoMutationPieces(-exitRate[baseState] * totalBranchLength, event1 + event2, difference1 + difference2, 0.0);
+				return new TwoMutationPieces(-exitRate[baseState] * knownLength(site), event1 + event2, difference1 + difference2, 0.0);
 			}
 
 			if (!node1.isLeaf() || !node2.isLeaf()) {
@@ -1010,7 +1029,7 @@ public class EmatLikelihood extends TreeLikelihood {
 
 			// unlike the other cases the root is not in the state that was charged, so the
 			// frequency term does not cancel. it does not depend on the category
-			return new TwoMutationPieces(-exitRate[chargedState] * totalBranchLength, event, difference,
+			return new TwoMutationPieces(-exitRate[chargedState] * knownLength(site), event, difference,
 					logFreq[baseState] - logFreq[chargedState]);
 		}
 
@@ -1034,7 +1053,7 @@ public class EmatLikelihood extends TreeLikelihood {
 		
 		double freqDiff = (referenceState == recordedRoot) ? 0.0
 				: logFreq[recordedRoot] - logFreq[referenceState];
-		double charged = -exitRate[referenceState] * totalBranchLength; // charged is constant site category rate
+		double charged = -exitRate[referenceState] * knownLength(site); // charged is constant site category rate
 		
 		
 		// collect all branches with mutations
@@ -1088,8 +1107,29 @@ public class EmatLikelihood extends TreeLikelihood {
 			}
 		}
 		
-		return new TwoMutationPieces(charged, accumulated[0], accumulated[1], freqDiff);
-	}
+		// every unmutated branch reached from the root without crossing a mutation is in the root
+		// state, but the constant baseline charged it at the reference state: correct for that.
+		// the walk stops at a mutated branch (walkMutations picks up from there), and skips branches
+		// the baseline never charged because they are unknown
+		if (recordedRoot != referenceState) {
+			double rootStateCorrection = exitRate[referenceState] - exitRate[recordedRoot];
+			java.util.ArrayDeque<Node> pending = new java.util.ArrayDeque<>();
+			pending.push(tree.getRoot());
+			while (!pending.isEmpty()) {
+				Node parent = pending.pop();
+				for (Node child : parent.getChildren()) {
+					int childId = child.getNr();
+					if (mutationCountByBranch.containsKey(childId) || isUnknownBranch(childId, site)) {
+						continue;
+					}
+					accumulated[1] += rootStateCorrection * child.getLength() * branchRateModel.getRateForBranch(child);
+					pending.push(child);
+				}
+			}
+		}
+
+        return new TwoMutationPieces(charged, accumulated[0], accumulated[1], freqDiff);
+      	}
 	
 	// true if some ancestor of this node also has a mutation at this site
 	private boolean isNestedUnderAnotherMutation(Node node, Set<Integer> mutationBearingSet) {
@@ -1183,7 +1223,8 @@ public class EmatLikelihood extends TreeLikelihood {
 		
 		if (found == null) {
 			// there's no mutation on this branch for this site
-			if (inheritedState != referenceState) {
+			// an unknown branch has no exposure to charge: it was left out of the baseline
+			if (inheritedState != referenceState && !isUnknownBranch(nodeId, site)) {
 				accumulated[1] += (exitRate[referenceState] - exitRate[inheritedState]) * branchTime;
 			}
 			endState = inheritedState;
@@ -1245,11 +1286,11 @@ public class EmatLikelihood extends TreeLikelihood {
 			// recurse into parts of tree that are different from the constant baseline
 			Node left = node.getLeft();
 			Node right = node.getRight();
-			if (endState != referenceState || mutationBackbone.contains(left.getNr())) {
+			if ((endState != referenceState || mutationBackbone.contains(left.getNr())) && !isUnknownBranch(left.getNr(), site)) {
 				walkMutations(left, referenceState, endState, site, mutationBackbone, mutationCountByBranch,
 	                    logQ, exitRate, accumulated, invalid);
 			}
-			if (endState != referenceState || mutationBackbone.contains(right.getNr()) ) {
+			if ((endState != referenceState || mutationBackbone.contains(right.getNr())) && !isUnknownBranch(right.getNr(), site)) {
 				walkMutations(right, referenceState, endState, site, mutationBackbone, mutationCountByBranch,
 	                    logQ, exitRate, accumulated, invalid);
 			}

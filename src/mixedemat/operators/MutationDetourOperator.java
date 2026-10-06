@@ -117,7 +117,7 @@ public class MutationDetourOperator extends Operator {
 		
 		mutationStore.markTouchedSite(site);
 		
-		byte fromState = mutationStore.getFromState(nodeId, index);
+		byte fromState = mutationStore.getTrueFromState(nodeId, index);
 		byte toState = mutationStore.getToState(nodeId, index);
 		
 		double anchorTime = mutationStore.getMutationTimes(nodeId, index);
@@ -217,7 +217,7 @@ public class MutationDetourOperator extends Operator {
 		
 		mutationStore.markTouchedSite(site);
 		
-		byte fromState = mutationStore.getFromState(nodeId, firstIndex);
+		byte fromState = mutationStore.getTrueFromState(nodeId, firstIndex);
 		byte toState = mutationStore.getToState(nodeId, secondIndex);
 		
 		double timeFirst = mutationStore.getMutationTimes(nodeId, firstIndex);

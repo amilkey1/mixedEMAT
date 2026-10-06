@@ -437,6 +437,33 @@ public class MutationStore extends StateNode {
 		return fromStates[nodeId][index];
 	}
 	
+	/**
+	 * The state a mutation really starts from: the to-state of the previous mutation at its site on the
+	 * branch, or, for the first one, the state the branch inherits from above. The stored fromState is only a
+	 * label: nothing updates it when the tree changes, and a topology move can change what a branch inherits
+	 * (a moved subtree now hangs from a parent in a different state) without touching the label. The
+	 * likelihood already works from the inherited state, so anything that decides what is a chain, a round
+	 * trip or an allowed intermediate state has to as well.
+	 */
+	public byte getTrueFromState(int nodeId, int index) {
+		int site = siteIndices[nodeId][index];
+		double time = mutationTimes[nodeId][index];
+		int count = mutationCounts[nodeId];
+		int previous = -1;
+		double previousTime = -1.0;
+		for (int i = 0; i < count; i++) {
+			if (i != index && siteIndices[nodeId][i] == site
+					&& mutationTimes[nodeId][i] < time && mutationTimes[nodeId][i] > previousTime) {
+				previous = i;
+				previousTime = mutationTimes[nodeId][i];
+			}
+		}
+		if (previous >= 0) {
+			return toStates[nodeId][previous];
+		}
+		return getStateAtTime(nodeId, site, -1.0); // before any mutation on the branch: what it inherits
+	}
+
 	public byte getToState(int nodeId, int index) {
 		return toStates[nodeId][index];
 	}

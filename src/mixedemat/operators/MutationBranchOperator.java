@@ -68,8 +68,7 @@ public class MutationBranchOperator extends Operator {
 			}
 		}
 		
-		List<int[]> mutationPairs = mutationStore.getAddedMutationPairs();
-		mutationPairs.addAll(MutationMoveController.findAlternateRemovablePairs(mutationStore, tree));
+		List<int[]> mutationPairs = MutationMoveController.findRemovablePairs(mutationStore, tree);
 		
 		if (debug) {
 			int totalPairs = mutationPairs.size();
@@ -169,22 +168,12 @@ public class MutationBranchOperator extends Operator {
 //		List<int[]> eligiblePairsAfter = MutationMoveController.filterPairsBySiteCountRange(addedPairsAfter, mutationStore,
 //				pairCountsAfter, 2, Integer.MAX_VALUE);
 		
-		int[] pairCountsAfter = mutationStore.getPairCountsPerSite();
 		
-		List<int[]> addedPairsAfter = mutationStore.getAddedMutationPairs();
-		addedPairsAfter.addAll(MutationMoveController.findAlternateRemovablePairs(mutationStore, tree));
+		List<int[]> addedPairsAfter = MutationMoveController.findRemovablePairs(mutationStore, tree);
 		
 		int[] mutationCountsAfter = mutationStore.getMutationCountsPerSiteReadOnly();
 		List<int[]> eligiblePairsAfter = MutationMoveController.filterPairsBySiteCountRange(addedPairsAfter, mutationStore,
 		        mutationCountsAfter, 4, Integer.MAX_VALUE);
-		
-		int totalLocalPairsAfter = 0;
-		for (int[] p : eligiblePairsAfter) {
-			if (p[0] == nodeId && mutationStore.getSiteIndex(p[0], p[1]) == site) totalLocalPairsAfter++;
-		}
-
-		double treeLengthWithPairs = MutationMoveController.totalTreeLengthForPairs(eligiblePairsAfter, treeInput.get());
-
 		
 		// log Hastings ratio: log(q(reverse proposal)) - log(q(forward proposal))
 		// reverse proposal is deleting the pair; forward proposal is adding a pair
@@ -278,7 +267,6 @@ public class MutationBranchOperator extends Operator {
 		// choose a branch to delete (weighted by total tree length) = branch len / tree len
 		// choose that pair (1 / n eligible pairs)
 
-		double treeLengthWithPairs = MutationMoveController.totalTreeLengthForPairs(eligiblePairs, tree);
 
 //		double logQDelete = Math.log(1 - pAdd) - Math.log(treeLengthWithPairs) - Math.log(eligiblePairs.size())
 //				+ Math.log(branchLength);
