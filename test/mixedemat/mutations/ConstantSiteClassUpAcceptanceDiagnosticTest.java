@@ -105,7 +105,7 @@ public class ConstantSiteClassUpAcceptanceDiagnosticTest {
             }
 
             if (i < 5) {
-                for (int[] pair : store.getAddedMutationPairs()) {
+                for (int[] pair : store.getMutationPairs()) {
                     int nodeId = pair[0];
                     int idx1 = pair[1];
                     int idx2 = pair[2];

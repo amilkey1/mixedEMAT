@@ -366,37 +366,8 @@ public class MutationOperatorStationarityTest {
         return f;
     }
 
-    /**
-     * Gives a drawn history the tags the operators would have given it: every adjacent same-branch
-     * round trip (x to y, then y to x, nothing between) is a tagged pair. Scans each branch in time
-     * order, so a chain like x-y-x-y pairs its first two mutations.
-     */
+    /** pair tags no longer exist, so a drawn history needs nothing added; kept so the callers read the same */
     private void tagAdjacentReversals(MutationStore store, int[] nonRootNodeIds) {
-        for (int nodeId : nonRootNodeIds) {
-            int count = store.getMutationCount(nodeId);
-            if (count < 2) {
-                continue;
-            }
-            Integer[] order = new Integer[count];
-            for (int i = 0; i < count; i++) {
-                order[i] = i;
-            }
-            final int fn = nodeId;
-            Arrays.sort(order, Comparator.comparingDouble(i -> store.getMutationTimes(fn, i)));
-            int i = 0;
-            while (i + 1 < count) {
-                int a = order[i];
-                int b = order[i + 1];
-                if (store.getFromState(nodeId, a) == store.getToState(nodeId, b)
-                        && store.getToState(nodeId, a) == store.getFromState(nodeId, b)
-                        && store.getPairPartner(nodeId, a) == -1 && store.getPairPartner(nodeId, b) == -1) {
-                    store.tagAsPair(nodeId, a, b);
-                    i += 2;
-                } else {
-                    i++;
-                }
-            }
-        }
     }
 
     // ---- helpers ---------------------------------------------------------------------------

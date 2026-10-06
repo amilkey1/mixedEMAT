@@ -115,9 +115,6 @@ public class RootStateOperatorHastingsBalanceTest {
                 store.setRootState(site, C);
                 store.addMutationToNode(leftId, site, C, A, 0.5);
                 store.addMutationToNode(rightId, site, C, A, 0.5);
-                long flipId = store.newRootFlipId();
-                store.tagRootFlipCompensation(leftId, store.getMutationCount(leftId) - 1, flipId);
-                store.tagRootFlipCompensation(rightId, store.getMutationCount(rightId) - 1, flipId);
             }
             // odd sites: left untouched, root state defaults to A -- eligible only for proposeUp
         }

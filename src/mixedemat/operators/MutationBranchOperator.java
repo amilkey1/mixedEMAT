@@ -240,15 +240,6 @@ public class MutationBranchOperator extends Operator {
 				mutationStore, nodeId, site, gapTime, firstIndex, secondIndex);
 		double gapLengthAfterRemoval = gapAfterRemoval[1] - gapAfterRemoval[0];
 		
-		// retag chosen candidate before removing if it's an alternate (not already tagged)
-		if (!mutationStore.isAddedPair(nodeId, firstIndex, secondIndex)) {
-			// alternate pairing
-			// release whichever of indexA or indexB currently holds a different tag
-		    if (mutationStore.getPairPartner(nodeId, firstIndex) != -1) mutationStore.releasePairTag(nodeId, firstIndex);
-		    if (mutationStore.getPairPartner(nodeId, secondIndex) != -1) mutationStore.releasePairTag(nodeId, secondIndex);
-		    mutationStore.tagAsPair(nodeId, firstIndex, secondIndex);
-		}
-		
 		mutationStore.removeMutationPair(nodeId, firstIndex, secondIndex);
 		
 		// log Hastings ratio: log(q(reverse proposal)) - log(q(forward proposal))

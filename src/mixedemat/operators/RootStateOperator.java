@@ -149,15 +149,7 @@ public class RootStateOperator extends Operator {
 		int leftNewIndex = mutationStore.getMutationCount(leftId) - 1;
 		int rightNewIndex = mutationStore.getMutationCount(rightId) - 1;
 		
-		MutationMoveController.tagIfFormsRoundTrip(mutationStore, leftId, site, newRoot, oldRoot, tLeft, leftNewIndex);
-		MutationMoveController.tagIfFormsRoundTrip(mutationStore, rightId, site, newRoot, oldRoot, tRight, rightNewIndex);
 
-
-		// tag both new mutations so the down-move can find this pair by id later,
-		// regardless of whether these branches are still the root's children by then
-		long flipId = mutationStore.newRootFlipId();
-		mutationStore.tagRootFlipCompensation(leftId, mutationStore.getMutationCount(leftId) - 1, flipId);
-		mutationStore.tagRootFlipCompensation(rightId, mutationStore.getMutationCount(rightId) - 1, flipId);
 
 		int nEligibleDownAfter = MutationMoveController.findRootFlipDownEligibleSites(mutationStore, tree).size();
 		if (debug) System.err.println("DIAG nEligibleDownAfter=" + nEligibleDownAfter);
@@ -212,11 +204,7 @@ public class RootStateOperator extends Operator {
         byte restoredRoot = mutationStore.getToState(nodeIdA, indexA); // shared toState of both compensating mutations
 
         if (debug) {
-            long flipA = mutationStore.getRootFlipId(nodeIdA, indexA);
-            long flipB = mutationStore.getRootFlipId(nodeIdB, indexB);
-            boolean genuine = flipA != -1 && flipA == flipB;
-            System.err.println("DIAG proposeDown nEligible=" + nEligible + " genuineTagMatch=" + genuine
-                    + " flipA=" + flipA + " flipB=" + flipB);
+            System.err.println("DIAG proposeDown nEligible=" + nEligible);
         }
 
         // gap bounds as they'll be AFTER removal - needed for the reverse move's Hastings term

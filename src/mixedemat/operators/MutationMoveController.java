@@ -406,50 +406,6 @@ public class MutationMoveController {
     	return bestIndex; // -1 if this branch has no mutation for this site
     }
     
-	// check whether the mutation just placed at (nodeId, newIndex) and pushedFromState --> pushedtoState
-	// and at time newTime
-	// is immediately followed (same site, same branch) by existing mutation that exactly reverses it
-	// so pushedToState --> pushedFromState with nothing else in between
-	// if these conditions are met, tag two mutations with tagAsPair
-	static void tagIfFormsRoundTrip(MutationStore mutationStore, int nodeId, int site,
-			byte pushedFromState, byte pushedToState, double newTime, int newIndex) {
-		int count = mutationStore.getMutationCount(nodeId);
-		int nextIndex = -1;
-		double nextTime = Double.POSITIVE_INFINITY;
-		int prevIndex = -1;
-		double prevTime = Double.NEGATIVE_INFINITY;
-
-		for (int i = 0; i < count; i++) {
-			if (i == newIndex || mutationStore.getSiteIndex(nodeId, i) != site) {
-				continue;
-			}
-			double t = mutationStore.getMutationTimes(nodeId, i);
-			if (t > newTime && t < nextTime) {
-				nextTime = t;
-				nextIndex = i;
-			}
-			if (t < newTime && t > prevTime) {
-				prevTime = t;
-				prevIndex = i;
-			}
-		}
-
-		// check the next mutation in time, does it reverse the current mutation?
-		if (nextIndex != -1 && mutationStore.getPairPartner(nodeId, nextIndex) == -1
-				&& mutationStore.getTrueFromState(nodeId, nextIndex) == pushedToState
-				&& mutationStore.getToState(nodeId, nextIndex) == pushedFromState) {
-			mutationStore.tagAsPair(nodeId, newIndex, nextIndex);
-			return;
-		}
-
-		// check the previous mutation in time, does the new one reverse it?
-		if (prevIndex != -1 && mutationStore.getPairPartner(nodeId, prevIndex) == -1
-				&& mutationStore.getTrueFromState(nodeId, prevIndex) == pushedToState
-				&& mutationStore.getToState(nodeId, prevIndex) == pushedFromState) {
-			mutationStore.tagAsPair(nodeId, prevIndex, newIndex);
-		}
-	}
-	
 	// check if either child is eligible for uniform root operator
 	static boolean isEligibleForUniformRoot(MutationStore mutationStore, int nodeId, int otherId, int site) {
 	    int earliestIndex = earliestMutationIndex(mutationStore, nodeId, site);
@@ -505,50 +461,6 @@ public class MutationMoveController {
 		return pairs;
 	}
 
-	static List<int[]> findAlternateRemovablePairs(MutationStore mutationStore, TreeInterface tree) {
-		List<int[]> alternates = new ArrayList<>();
-		for (int [] pair: mutationStore.getAddedMutationPairs()) {
-			int nodeId = pair[0], x = pair[1], y = pair[2];
-			int site = mutationStore.getSiteIndex(nodeId, x);
-
-	        List<Integer> run = new ArrayList<>();
-	        run.add(x);
-	        run.add(y);
-
-	        int cur = x;
-	        while (true) {
-	        	int before = adjacentMutationIndex(mutationStore, nodeId, site, x, true);
-	            if (before == -1 || mutationStore.getPairPartner(nodeId, before) != -1
-//	                    || mutationStore.getRootFlipId(nodeId, before) != -1
-	                    || !formsRoundTrip(mutationStore, nodeId, before, cur)) {
-	                break;
-	            }
-	            run.add(0, before);
-	            cur = before;
-	        }
-
-	        cur = y;
-	        while (true) {
-	            int after = adjacentMutationIndex(mutationStore, nodeId, site, cur, false);
-	            if (after == -1 || mutationStore.getPairPartner(nodeId, after) != -1
-//	                    || mutationStore.getRootFlipId(nodeId, after) != -1
-	                    || !formsRoundTrip(mutationStore, nodeId, cur, after)) {
-	                break;
-	            }
-	            run.add(after);
-	            cur = after;
-	        }
-	        
-	        for (int i = 0; i < run.size() - 1; i++) {
-	            int a = run.get(i), b = run.get(i + 1);
-	            if (a == x && b == y) continue; // already included via getAddedMutationPairs()
-	            alternates.add(new int[] {nodeId, a, b});
-	        }
-	        
-		}
-			return alternates;
-	}
-	
 	// sum of branch lengths over every pair in the pool, one term per pair (matches pickPairWeightedByBranchLength's weighting)
 	static double totalPairWeight(List<int[]> pairs, TreeInterface tree) {
 	    double total = 0.0;

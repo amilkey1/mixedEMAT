@@ -132,8 +132,6 @@ public class MutationTriangleOperator extends Operator {
 		int sisterFirst = getFirstMutationIndex(mutationStore, sisterId, site);
 		double gapTimeSister = sisterFirst < 0 ? 1.0 : mutationStore.getMutationTimes(sisterId, sisterFirst);
 	 
-		mutationStore.releaseRootFlipCompensation(childId, index);
-		mutationStore.releaseCrossPair(childId, index);
 		mutationStore.removeMutation(childId, index);
 
 		mutationStore.addMutationToNode(parentId, site, from, to, (1.0 - gapTimeParent) + Randomizer.nextDouble() * gapTimeParent);
@@ -177,10 +175,6 @@ public class MutationTriangleOperator extends Operator {
 		
 		int sisterId = getSister(target).getNr();
 		
-		mutationStore.releaseRootFlipCompensation(parentId, parentIndex);
-		mutationStore.releaseCrossPair(parentId, parentIndex);
-		mutationStore.releaseRootFlipCompensation(reverterId, reverterIndex);
-		mutationStore.releaseCrossPair(reverterId, reverterIndex);
 		mutationStore.removeMutation(parentId, parentIndex);
 		mutationStore.removeMutation(reverterId, reverterIndex);
 
@@ -373,9 +367,7 @@ public class MutationTriangleOperator extends Operator {
 				return Double.NEGATIVE_INFINITY;
 			}
 
-			// candidate may have been found through shared crossPairId
-			// crossPairId may still be valid even if two sides' states have been split
-			// check that the merge is still valid (states match)
+			// safeguard: the pool only holds candidates whose states match, so this should always pass
 	        if (mutationStore.getSiteIndex(branchTwoNodeId, branchTwoFirst) != site
 	                || mutationStore.getToState(branchTwoNodeId, branchTwoFirst) != toState) {
 	            return Double.NEGATIVE_INFINITY;
@@ -388,34 +380,10 @@ public class MutationTriangleOperator extends Operator {
 	        double[] gap = MutationMoveController.findGapBounds(mutationStore, parentNodeId, site, 1.0);
 	        double newTime = gap[0] + Randomizer.nextDouble() * (gap[1] - gap[0]);
 
-	        // if both sides being merged carry the same cross-branch pair tag
-	        // propagate that tag onto the merged mutation instead of releasing it
-	        // so the new merged mutation can maintain its original pair
-	        long branchOneFlipId = mutationStore.getRootFlipId(branchOneNodeId, branchOneFirst);
-	        long branchTwoFlipId = mutationStore.getRootFlipId(branchTwoNodeId, branchTwoFirst);
-	        long mergedFlipId = (branchOneFlipId != -1 && branchOneFlipId == branchTwoFlipId) ? branchOneFlipId : -1;
-	        if (mergedFlipId == -1) {
-	            mutationStore.releaseRootFlipCompensation(branchOneNodeId, branchOneFirst);
-	            mutationStore.releaseRootFlipCompensation(branchTwoNodeId, branchTwoFirst);
-	        }
-
-	        // release any crossPairId on the mutations being merged
-	        // tagIfFormsRoundTrip will reestablish necessary pairings
-	        mutationStore.releaseCrossPair(branchOneNodeId, branchOneFirst);
-	        mutationStore.releaseCrossPair(branchTwoNodeId, branchTwoFirst);
-
 	        mutationStore.removeMutation(branchOneNodeId, branchOneFirst);
 	        mutationStore.removeMutation(branchTwoNodeId, branchTwoFirst);
 	        mutationStore.addMutationToNode(parentNodeId, site, fromState, toState, newTime);
 
-	        int newParentIndex = mutationStore.getMutationCount(parentNodeId) - 1;
-	        if (mergedFlipId != -1) {
-	            mutationStore.tagRootFlipCompensation(parentNodeId, newParentIndex, mergedFlipId);
-	        }
-
-	        // if the parent branch already had a mutation immediately following this merged one,
-	        // and it exactly reverses it, tag as pair
-	        MutationMoveController.tagIfFormsRoundTrip(mutationStore, parentNodeId, site, fromState, toState, newTime, newParentIndex);
 
 	        // gap near the parent end (time 0) of each child branch
 	        // find the gap up to the next mutation on each child branch
@@ -517,55 +485,15 @@ public class MutationTriangleOperator extends Operator {
 		double[] gap = MutationMoveController.findGapBoundsExcluding(mutationStore, parentNodeId, site, 1.0, lastIndex, -1);
 		double gapLength = gap[1] - gap[0];
 
-		// if the mutation being pushed up was part of a cross-branch pair
-		// propagate that same tag onto both new child mutations instead of releasing it
-		// because releasing would strand the original pairing
-		// only release if no tag
-		long existingFlipId = mutationStore.getRootFlipId(parentNodeId, lastIndex);
-		if (existingFlipId == -1) {
-			mutationStore.releaseRootFlipCompensation(parentNodeId, lastIndex);
-		}
-
-		// if the mutation being pushed up is the surviving half of a same-branch pairPartner round-trip pair
-		// removing would leave the partner as a stranded singleton
-		// so save the partner's index before removal
-		// and retag with shared crossPairId
-		int pairPartnerIndex = mutationStore.getPairPartner(parentNodeId, lastIndex);
-		long existingCrossPairId = pairPartnerIndex != -1
-				? mutationStore.getCrossPairId(parentNodeId, pairPartnerIndex) : -1;
-		
-		// release cross pair if the mutation being moved was part of a cross pair
-		// don't propagate the pair id because the mutation will be removed
-		mutationStore.releaseCrossPair(parentNodeId, lastIndex);
-
 		mutationStore.removeMutation(parentNodeId, lastIndex);
-		if (pairPartnerIndex != -1 && pairPartnerIndex > lastIndex) {
-			pairPartnerIndex--; // removeMutation shifted everything after lastIndex down by one
-		}
 
-		int newChildOneIndex = mutationStore.getMutationCount(childOneNodeId);
 		mutationStore.addMutationToNode(childOneNodeId, site, fromState, toState, newChildOneTime);
-		int newChildTwoIndex = mutationStore.getMutationCount(childTwoNodeId);
 		mutationStore.addMutationToNode(childTwoNodeId, site, fromState, toState, newChildTwoTime);
-
-		if (existingFlipId != -1) {
-			mutationStore.tagRootFlipCompensation(childOneNodeId, newChildOneIndex, existingFlipId);
-			mutationStore.tagRootFlipCompensation(childTwoNodeId, newChildTwoIndex, existingFlipId);
-		}
-
-		if (pairPartnerIndex != -1) {
-			long crossPairId = existingCrossPairId != -1 ? existingCrossPairId : mutationStore.newCrossPairId();
-			mutationStore.tagCrossPair(parentNodeId, pairPartnerIndex, crossPairId);
-			mutationStore.tagCrossPair(childOneNodeId, newChildOneIndex, crossPairId);
-			mutationStore.tagCrossPair(childTwoNodeId, newChildTwoIndex, crossPairId);
-		}
 
 		// if either child branch already had a mutation immediately following the one we just
 		// placed, and it exactly reverses it (same site, toState->fromState back to back with
 		// nothing between), that's a self-contained round trip
 		// tag it as a pair so it's independently eligible for other operator's pair removals
-		MutationMoveController.tagIfFormsRoundTrip(mutationStore, childOneNodeId, site, fromState, toState, newChildOneTime, newChildOneIndex);
-		MutationMoveController.tagIfFormsRoundTrip(mutationStore, childTwoNodeId, site, fromState, toState, newChildTwoTime, newChildTwoIndex);
 
 		// find the eligible candidates after the move
 		// for the hastings ratio
@@ -613,32 +541,9 @@ public class MutationTriangleOperator extends Operator {
 		double[] gap = MutationMoveController.findGapBoundsExcluding(mutationStore, parentNodeId, site, 1.0, lastIndex, -1);
 		double gapLength = gap[1] - gap[0];
 
-		long existingFlipId = mutationStore.getRootFlipId(parentNodeId, lastIndex);
-		if (existingFlipId == -1) {
-			mutationStore.releaseRootFlipCompensation(parentNodeId, lastIndex);
-		}
-		int pairPartnerIndex = mutationStore.getPairPartner(parentNodeId, lastIndex);
-		long existingCrossPairId = pairPartnerIndex != -1
-				? mutationStore.getCrossPairId(parentNodeId, pairPartnerIndex) : -1;
-		mutationStore.releaseCrossPair(parentNodeId, lastIndex);
-
 		mutationStore.removeMutation(parentNodeId, lastIndex);
-		if (pairPartnerIndex != -1 && pairPartnerIndex > lastIndex) {
-			pairPartnerIndex--;
-		}
 
-		int newIndex = mutationStore.getMutationCount(childNodeId);
 		mutationStore.addMutationToNode(childNodeId, site, fromState, toState, newTime);
-
-		if (existingFlipId != -1) {
-			mutationStore.tagRootFlipCompensation(childNodeId, newIndex, existingFlipId);
-		}
-		if (pairPartnerIndex != -1) {
-			long crossPairId = existingCrossPairId != -1 ? existingCrossPairId : mutationStore.newCrossPairId();
-			mutationStore.tagCrossPair(parentNodeId, pairPartnerIndex, crossPairId);
-			mutationStore.tagCrossPair(childNodeId, newIndex, crossPairId);
-		}
-		MutationMoveController.tagIfFormsRoundTrip(mutationStore, childNodeId, site, fromState, toState, newTime, newIndex);
 
 		int eligibleDownAfter = findEligibleDownMoveCandidates(tree, mutationStore, site).size();
 
@@ -673,19 +578,8 @@ public class MutationTriangleOperator extends Operator {
 		double newTime = gap[0] + Randomizer.nextDouble() * (gap[1] - gap[0]);
 		double gapLength = gap[1] - gap[0];
 
-		long flipId = mutationStore.getRootFlipId(childNodeId, childFirst);
-		if (flipId == -1) {
-			mutationStore.releaseRootFlipCompensation(childNodeId, childFirst);
-		}
-		mutationStore.releaseCrossPair(childNodeId, childFirst);
-
 		mutationStore.removeMutation(childNodeId, childFirst);
 		mutationStore.addMutationToNode(parentNodeId, site, fromState, toState, newTime);
-		int newIndex = mutationStore.getMutationCount(parentNodeId) - 1;
-		if (flipId != -1) {
-			mutationStore.tagRootFlipCompensation(parentNodeId, newIndex, flipId);
-		}
-		MutationMoveController.tagIfFormsRoundTrip(mutationStore, parentNodeId, site, fromState, toState, newTime, newIndex);
 
 		// the gap the reverse move draws from: the top of the child, now that the mutation has left it
 		double[] gapChild = MutationMoveController.findGapBounds(mutationStore, childNodeId, site, 0.0);
@@ -830,10 +724,7 @@ public class MutationTriangleOperator extends Operator {
 	              boolean statesMatch = sameSite
 	                              && mutationStore.getToState(branch.getNr(), branchFirst) == mutationStore.getToState(sister.getNr(), sisterFirst);
 
-	              long branchCrossPairId = mutationStore.getCrossPairId(branch.getNr(), branchFirst);
-	              boolean sameCrossPair = sameSite && branchCrossPairId != -1
-	                              && branchCrossPairId == mutationStore.getCrossPairId(sister.getNr(), sisterFirst);
-	              if (!statesMatch && !sameCrossPair) {
+	              if (!statesMatch) {
 	                      continue;
 	              }
 

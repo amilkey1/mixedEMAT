@@ -79,7 +79,6 @@ public class ConstantSiteRoundTripDirectDiagnosticTest {
         // manual round trip: G at t=0 -> A at fractional time 0.3 -> G at fractional time 0.7
         store.addMutationToNode(taxon1Id, 0, store.getRootState(0), A, 0.3);
         store.addMutationToNode(taxon1Id, 0, A, store.getRootState(0), 0.7);
-        store.tagAsPair(taxon1Id, 0, 1);
 
         System.out.println("mutationCountAtSite(0) after manual insert = " + store.getMutationCountAtSite(0));
         System.out.println("getStateAtTime(taxon1, 0, 1.0) [tip end state] = "

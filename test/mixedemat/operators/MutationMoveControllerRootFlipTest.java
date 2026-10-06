@@ -127,9 +127,6 @@ public class MutationMoveControllerRootFlipTest {
 
         store.addMutationToNode(t1, 0, (byte) 1, (byte) 0, 0.02);
         store.addMutationToNode(t3, 0, (byte) 1, (byte) 0, 0.03);
-        long flipId = store.newRootFlipId();
-        store.tagRootFlipCompensation(t1, 0, flipId);
-        store.tagRootFlipCompensation(t3, 0, flipId);
 
         List<int[]> eligible = MutationMoveController.findRootFlipDownEligibleSites(store, tree);
 
@@ -151,9 +148,6 @@ public class MutationMoveControllerRootFlipTest {
         store.addMutationToNode(t3, 0, (byte) 1, (byte) 2, 0.03); // toState G - mismatched
         
         // no eligible root sites to flip down (combine into one new ancestral state) b/c child mutations don't match
-        long flipId = store.newRootFlipId();
-        store.tagRootFlipCompensation(t1, 0, flipId);
-        store.tagRootFlipCompensation(t3, 0, flipId);
 
         assertTrue(MutationMoveController.findRootFlipDownEligibleSites(store, tree).isEmpty());
     }
@@ -188,32 +182,7 @@ public class MutationMoveControllerRootFlipTest {
         int t1 = nodeIdByLabel(tree, "t1");
         store.addMutationToNode(t1, 0, (byte) 1, (byte) 0, 0.02);
 
-        long flipId = store.newRootFlipId();
-        store.tagRootFlipCompensation(t1, 0, flipId);
-
         assertTrue(containsNodeIndex(MutationMoveController.findDetourSplitCandidates(store, tree), t1, 0));
-    }
-
-    @Test
-    public void releaseRootFlipCompensationFreesBothSidesOfATaggedPair() {
-        Alignment data = alignment("A", "A", "A", "A");
-        TreeParser tree = tree("((t1:0.1,t2:0.1):0.1,(t3:0.1,t4:0.1):0.1):0.0", data);
-        MutationStore store = mutationStore(data, tree);
-
-        int t1 = nodeIdByLabel(tree, "t1");
-        int t3 = nodeIdByLabel(tree, "t3");
-        store.addMutationToNode(t1, 0, (byte) 1, (byte) 0, 0.02);
-        store.addMutationToNode(t3, 0, (byte) 1, (byte) 0, 0.03);
-        long flipId = store.newRootFlipId();
-        store.tagRootFlipCompensation(t1, 0, flipId);
-        store.tagRootFlipCompensation(t3, 0, flipId);
-
-        // releasing via t1's side must also free t3's side (the cross-branch partner) --
-        // otherwise t3's mutation would be permanently stranded once t1's is consumed elsewhere
-        store.releaseRootFlipCompensation(t1, 0);
-
-        assertEquals(-1, store.getRootFlipId(t1, 0));
-        assertEquals(-1, store.getRootFlipId(t3, 0));
     }
 
     private double calculateLogP(Alignment data, TreeParser tree, MutationStore store) {
@@ -278,9 +247,6 @@ public class MutationMoveControllerRootFlipTest {
         store.addMutationToNode(t4, 0, (byte) 0, (byte) 2, 0.05);
         store.addMutationToNode(t4, 0, (byte) 2, (byte) 0, 0.15);
 
-        long flipId = store.newRootFlipId();
-        store.tagRootFlipCompensation(t1, 0, flipId);
-        store.tagRootFlipCompensation(t3, 0, flipId);
 
         double logPBefore = calculateLogP(data, tree, store);
         assertTrue("expected a finite logP before any down-move", Double.isFinite(logPBefore));
@@ -289,18 +255,5 @@ public class MutationMoveControllerRootFlipTest {
         assertFalse("t1/t3 must not be eligible -- neither is root's current child, even though "
                         + "the pair matches on every other criterion",
                 containsPair(eligible, t1, 0, t3, 0));
-    }
-
-    @Test
-    public void releaseRootFlipCompensationIsNoOpForUntaggedMutations() {
-        Alignment data = alignment("A", "A", "A", "A");
-        TreeParser tree = tree("((t1:0.1,t2:0.1):0.1,(t3:0.1,t4:0.1):0.1):0.0", data);
-        MutationStore store = mutationStore(data, tree);
-
-        int t1 = nodeIdByLabel(tree, "t1");
-        store.addMutationToNode(t1, 0, (byte) 1, (byte) 0, 0.02);
-
-        store.releaseRootFlipCompensation(t1, 0); // should not throw, no-op
-        assertEquals(-1, store.getRootFlipId(t1, 0));
     }
 }

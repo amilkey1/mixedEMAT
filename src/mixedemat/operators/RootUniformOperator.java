@@ -134,7 +134,6 @@ public class RootUniformOperator extends Operator {
 		mutationStore.setRootState(site, endState);
 		
 		// delete mutation
-		mutationStore.releaseRootFlipCompensation(candidateId, mutationIndex);
 		mutationStore.removeMutation(candidateId, mutationIndex);
 		
 		// add reverse mutation to the other child (endState and startState are now reversed)
@@ -152,7 +151,6 @@ public class RootUniformOperator extends Operator {
 		mutationStore.addMutationToNode(otherId, site, endState, startState, t1);
 		
 		int newIndex = mutationStore.getMutationCount(otherId) - 1; // subtract 1 because array starts at 0
-		MutationMoveController.tagIfFormsRoundTrip(mutationStore, otherId, site, endState, startState, t1, newIndex);
 		
 		// qforward =
 		// 1 / num eligible mutations forward - should be max of 2

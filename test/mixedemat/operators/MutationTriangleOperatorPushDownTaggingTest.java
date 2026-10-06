@@ -2,6 +2,7 @@ package mixedemat.operators;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertTrue;
 
 import java.lang.reflect.Method;
 
@@ -106,14 +107,15 @@ public class MutationTriangleOperatorPushDownTaggingTest {
         assertEquals("Taxon2's mutation should have been merged away", 0, store.getMutationCount(taxon2Id));
         assertEquals("i12 should now hold both the original and merged mutation", 2, store.getMutationCount(i12Id));
 
-        // the two mutations now on i12 form a genuine round trip (A->C then C->A) -- they must be
-        // tagged as a pair, or MutationClassOperator/MutationBranchOperator can never discover and
-        // remove them, permanently stranding this site above its true baseline mutation count
-        int partner0 = store.getPairPartner(i12Id, 0);
-        int partner1 = store.getPairPartner(i12Id, 1);
-        assertNotEquals("the two round-trip mutations on i12 must be tagged as a pair", -1, partner0);
-        assertEquals(1, partner0);
-        assertEquals(0, partner1);
+        // the two mutations now on i12 form a genuine round trip (A->C then C->A) -- the class and
+        // branch operators find removable pairs from the history alone, so it must show up there
+        boolean found = false;
+        for (int[] pair : MutationMoveController.findRemovablePairs(store, tree)) {
+            if (pair[0] == i12Id) {
+                found = true;
+            }
+        }
+        assertTrue("the two round-trip mutations on i12 must be discoverable as a removable pair", found);
     }
 
     /**

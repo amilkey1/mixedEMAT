@@ -77,21 +77,6 @@ public class MutationStore extends StateNode {
     private double[][] storedMutationTimes;
     private byte[] storedRootStates;
     
-    // keep track of which mutations were added together as back and forth pairs
-    private int[][] pairPartner;
-    private int[][] storedPairPartner;
-
-    // tags a mutation as a RootStateOperator compensating mutation
-    // matching tag values mark a compensating pair regardless of branch position
-    // -1 means "not a compensation" (don't need to update even if mutation is moved with topology changes)
-    private long[][] rootFlipId;
-    private long[][] storedRootFlipId;
-    private long nextRootFlipId = 0;
-    
-    private long[][] crossPairId;
-    private long[][] storedCrossPairId;
-    private long nextCrossPairId = 0;
-    
     private Integer touchedSite = null;
     private boolean touchedSiteWasConstant = false;
     private byte touchedSiteOldRootState = -1;
@@ -256,18 +241,6 @@ public class MutationStore extends StateNode {
 			mutationTimes[nodeId] = Arrays.copyOf(mutationTimes[nodeId], newCapacity);
 		}
 
-		if (count >= pairPartner[nodeId].length) {
-			pairPartner[nodeId] = growPairPartner(pairPartner[nodeId], pairPartner[nodeId].length * 2);
-		}
-
-		if (count >= rootFlipId[nodeId].length) {
-			rootFlipId[nodeId] = growRootFlipId(rootFlipId[nodeId], rootFlipId[nodeId].length * 2);
-		}
-		
-		if (count >= crossPairId[nodeId].length) {
-			crossPairId[nodeId] = growRootFlipId(crossPairId[nodeId], crossPairId[nodeId].length * 2);
-		}
-
 		// update arrays containing mutation information
 		siteIndices[nodeId][count] = site;
 		fromStates[nodeId][count] = fromState;
@@ -276,9 +249,6 @@ public class MutationStore extends StateNode {
 		mutationCountsPerSiteCache[site]++;
 		refreshMultiMutationMembership(site);
 		mutationTimes[nodeId][count] = 1.0; // initialize mutation times to 1.0 (exactly at tips of tree; time goes root --> tips)
-		pairPartner[nodeId][count] = -1;
-		rootFlipId[nodeId][count] = -1;
-		crossPairId[nodeId][count] = -1;
 		addSiteMutationNodeId(site, nodeId);
 
 		changedSinceLastStore = true;
@@ -310,8 +280,6 @@ public class MutationStore extends StateNode {
         toStates = new byte[maxNodes][initialCapacityPerBranch];
         mutationCounts = new int[maxNodes];
         mutationTimes = new double[maxNodes][initialCapacityPerBranch];
-        pairPartner = new int[maxNodes][initialCapacityPerBranch];
-        for (int[] row : pairPartner) Arrays.fill(row, -1); // TODO: probably dont need to do this but should become irrelevant when we get to optimization and not reserving arrays like this
 
         int siteCount = dataInput.get().getSiteCount();
         siteCategory = new byte[siteCount];
@@ -341,28 +309,6 @@ public class MutationStore extends StateNode {
         storedToStates = new byte[maxNodes][initialCapacityPerBranch];
         storedMutationCounts = new int[maxNodes];
         storedMutationTimes = new double[maxNodes][initialCapacityPerBranch];
-        storedPairPartner = new int[maxNodes][initialCapacityPerBranch];
-        for (int[] row : storedPairPartner) Arrays.fill(row, -1); // TODO: probably dont need to do this but should become irrelevant when we get to optimization and not reserving arrays like this
-        
-        rootFlipId = new long[maxNodes][initialCapacityPerBranch];
-        for (long[] row : rootFlipId) {
-        	Arrays.fill(row,  -1);
-        }
-        
-        storedRootFlipId = new long[maxNodes][initialCapacityPerBranch];
-        for (long[] row : storedRootFlipId) {
-        	Arrays.fill(row,  -1);
-        }
-        
-        crossPairId = new long[maxNodes][initialCapacityPerBranch];
-        for (long[] row : crossPairId) {
-        	Arrays.fill(row,  -1);
-        }
-
-        storedCrossPairId = new long[maxNodes][initialCapacityPerBranch];
-        for (long[] row : storedCrossPairId) {
-        	Arrays.fill(row,  -1);
-        }
         
         nodeSaved = new boolean[maxNodes];
         savedNodes = new int[maxNodes];
@@ -389,17 +335,11 @@ public class MutationStore extends StateNode {
 	        storedFromStates[nodeId] = new byte[capacity];
 	        storedToStates[nodeId] = new byte[capacity];
 	        storedMutationTimes[nodeId] = new double[capacity];
-	        storedPairPartner[nodeId] = new int[capacity];
-	        storedRootFlipId[nodeId] = new long[capacity];
-	        storedCrossPairId[nodeId] = new long[capacity];
 	    }
 	    System.arraycopy(siteIndices[nodeId], 0, storedSiteIndices[nodeId], 0, count);
 	    System.arraycopy(fromStates[nodeId], 0, storedFromStates[nodeId], 0, count);
 	    System.arraycopy(toStates[nodeId], 0, storedToStates[nodeId], 0, count);
 	    System.arraycopy(mutationTimes[nodeId], 0, storedMutationTimes[nodeId], 0, count);
-	    System.arraycopy(pairPartner[nodeId], 0, storedPairPartner[nodeId], 0, count);
-	    System.arraycopy(rootFlipId[nodeId], 0, storedRootFlipId[nodeId], 0, count);
-	    System.arraycopy(crossPairId[nodeId], 0, storedCrossPairId[nodeId], 0, count);
 	}
 	
 	// save site's per-site data before this proposal changes it
@@ -579,9 +519,6 @@ public class MutationStore extends StateNode {
 	        System.arraycopy(fromStates[nodeId], index + 1, fromStates[nodeId], index, numMoved);
 	        System.arraycopy(toStates[nodeId], index + 1, toStates[nodeId], index, numMoved);
 	        System.arraycopy(mutationTimes[nodeId], index + 1, mutationTimes[nodeId], index, numMoved);
-	        System.arraycopy(pairPartner[nodeId], index + 1, pairPartner[nodeId], index, numMoved);
-	        System.arraycopy(rootFlipId[nodeId], index + 1, rootFlipId[nodeId], index, numMoved);
-	        System.arraycopy(crossPairId[nodeId], index + 1, crossPairId[nodeId], index, numMoved);
 		}
 
 		mutationCounts[nodeId]--;
@@ -589,17 +526,6 @@ public class MutationStore extends StateNode {
 		mutationCountsPerSiteCache[site]--;
 		refreshMultiMutationMembership(site);
 
-		// move partner indices over to reflect the removed mutation
-		// TODO: may be slow
-		for (int i = 0; i < mutationCounts[nodeId]; i++) {
-			int partner = pairPartner[nodeId][i];
-			if (partner == index) { // partner corresponds to mutation that was just removed
-				pairPartner[nodeId][i] = -1;
-			} else if (partner > index) {
-				pairPartner[nodeId][i] = partner - 1;
-			}
-		}
-		
 		setEverythingDirty(true);
 		
 		changedSinceLastStore = true;
@@ -624,18 +550,6 @@ public class MutationStore extends StateNode {
 	        mutationTimes[nodeId] = Arrays.copyOf(mutationTimes[nodeId], newCapacity);
 	    }
 
-		if (count >= pairPartner[nodeId].length) {
-			pairPartner[nodeId] = growPairPartner(pairPartner[nodeId], pairPartner[nodeId].length * 2);
-		}
-
-		if (count >= rootFlipId[nodeId].length) {
-			rootFlipId[nodeId] = growRootFlipId(rootFlipId[nodeId], rootFlipId[nodeId].length * 2);
-		}
-		
-		if (count >= crossPairId[nodeId].length) {
-			crossPairId[nodeId] = growRootFlipId(crossPairId[nodeId], crossPairId[nodeId].length * 2);
-		}
-
 	    siteIndices[nodeId][count] = site;
 	    fromStates[nodeId][count] = fromState;
 	    toStates[nodeId][count] = toState;
@@ -643,9 +557,6 @@ public class MutationStore extends StateNode {
 	    mutationCounts[nodeId] = count + 1;
 	    mutationCountsPerSiteCache[site]++;
 	    refreshMultiMutationMembership(site);
-	    pairPartner[nodeId][count] = -1;
-	    rootFlipId[nodeId][count] = -1;
-	    crossPairId[nodeId][count] = -1;
 	    addSiteMutationNodeId(site, nodeId);
 
 	    setEverythingDirty(true);
@@ -830,249 +741,20 @@ public class MutationStore extends StateNode {
 		return mutationCountsPerSiteCache;
 	}
 	
-	// this method returns number of tagged pairPartners per site
-	public int[] getPairCountsPerSite() {
-		int siteCount = dataInput.get().getSiteCount();
-		int[] counts = new int[siteCount];
-		for (int[] pair : getAddedMutationPairs()) {
-			counts[getSiteIndex(pair[0], pair[1])]++;
-		}
-		return counts;
-	}
-	
-	private static int[] growPairPartner(int[] row, int newCapacity) {
-	    int oldLength = row.length;
-	    int[] grown = Arrays.copyOf(row, newCapacity);
-	    Arrays.fill(grown, oldLength, newCapacity, -1);
-	    return grown;
-	}
-
-	private static long[] growRootFlipId(long[] row, int newCapacity) {
-	    int oldLength = row.length;
-	    long[] grown = Arrays.copyOf(row, newCapacity);
-	    Arrays.fill(grown, oldLength, newCapacity, -1);
-	    return grown;
-	}
-	
 	public void addMutationPair(int nodeId, int site, byte baseState, byte midState, double t1, double t2) {
-	    int firstIndex = mutationCounts[nodeId];
 	    addMutationToNode(nodeId, site, baseState, midState, t1);
-	    int secondIndex = mutationCounts[nodeId];
 	    addMutationToNode(nodeId, site, midState, baseState, t2);
-	    pairPartner[nodeId][firstIndex] = secondIndex;
-	    pairPartner[nodeId][secondIndex] = firstIndex;
-	    
 	    changedSinceLastStore = true;
 	}
 	
-	public boolean isAddedPair(int nodeId, int index1, int index2) {
-	    return pairPartner[nodeId][index1] == index2 && pairPartner[nodeId][index2] == index1;
-	}
-	
-	// remove a mutation pair was added together as a pair (through addMutationPair)
+	// removes two mutations on one branch (a round trip pair)
 	public void removeMutationPair(int nodeId, int index1, int index2) {
-	    if (!isAddedPair(nodeId, index1, index2)) {
-	        throw new IllegalArgumentException("mutations " + index1 + " and " + index2
-	                + " on node " + nodeId + " were not added together as a pair");
-	    }
-	    releaseRootFlipCompensation(nodeId, index1);
-	    releaseRootFlipCompensation(nodeId, index2);
-	    
 	    int hi = Math.max(index1, index2);
 	    int lo = Math.min(index1, index2);
 	    removeMutation(nodeId, hi);
 	    removeMutation(nodeId, lo);
 	    
 	    changedSinceLastStore = true;
-	}
-	
-	// find all the current pairs that were added together as back and forth mutations
-	public List<int[]> getAddedMutationPairs() {
-		List<int[]> pairs = new ArrayList<>();
-		int nodeCount = treeInput.get().getNodeCount();
-		for (int nodeId = 0; nodeId < nodeCount; nodeId++) {
-			if (treeInput.get().getNode(nodeId).isRoot()) continue;
-			int count = mutationCounts[nodeId];
-			for (int i = 0; i < count; i++) {
-				int partner = pairPartner[nodeId][i];
-				if (partner > i) {
-					pairs.add(new int[] {nodeId, i, partner});
-				}
-			}
-		}
-		return pairs;
-	}
-	
-	// returns -1 when mutation wasn't added as part of a pair
-	public int getPairPartner(int nodeId, int index) {
-		return pairPartner[nodeId][index];
-	}
-
-	// tags two already present mutations on the same branch as a pairPartner round trip pair
-	// does not create new mutations, just links existing mutations relocated by operators
-	public void tagAsPair(int nodeId, int index1, int index2) {
-		startEditing(null);
-		
-		touchNode(nodeId);
-		
-		pairPartner[nodeId][index1] = index2;
-		pairPartner[nodeId][index2] = index1;
-		setEverythingDirty(true);
-		
-		changedSinceLastStore = true;
-	}
-	
-	// clears pairPartner tag on mutation and partner
-	// call before retagging another pairing (like 2 pairs in a row) for a mutation that already had a tag
-	// ex. existing pair A -> C C -> A; T -> A gets inserted before the pair; we now have 2 eligible pairs
-	public void releasePairTag(int nodeId, int index) {
-		int partner = pairPartner[nodeId][index];
-		if (partner == -1) {
-			return;
-		}
-		startEditing(null);
-		
-		touchNode(nodeId);
-		
-		pairPartner[nodeId][index] = -1;
-		pairPartner[nodeId][partner] = -1;
-		setEverythingDirty(true);
-		changedSinceLastStore = true;
-	}
-
-	// mints a fresh id for tagging a new RootStateOperator compensating pair
-	public long newRootFlipId() {
-		return nextRootFlipId++;
-	}
-
-	// tags mutation (nodeId, index) as belonging to root-flip compensation flipId
-	public void tagRootFlipCompensation(int nodeId, int index, long flipId) {
-		startEditing(null);
-		
-		touchNode(nodeId);
-		
-		rootFlipId[nodeId][index] = flipId;
-		
-		changedSinceLastStore = true;
-	}
-
-	// returns -1 when mutation isn't a root-flip compensation
-	public long getRootFlipId(int nodeId, int index) {
-		return rootFlipId[nodeId][index];
-	}
-
-	// clears rootFlipId on mutation and its partner
-	// call before modifying one side of a tagged pair so orphan mutation left over becomes untagged
-	// and does not get permanently un removable
-	public void releaseRootFlipCompensation(int nodeId, int index) {
-		long flipId = rootFlipId[nodeId][index];
-		if (flipId == -1) {
-			return;
-		}
-		startEditing(null);
-		TreeInterface tree = treeInput.get();
-		for (int nd = 0; nd < tree.getNodeCount(); nd++) {
-			if (tree.getNode(nd).isRoot()) {
-				continue;
-			}
-			int count = mutationCounts[nd];
-			for (int i = 0; i < count; i++) {
-				if (rootFlipId[nd][i] == flipId) {
-					touchNode(nd);
-					rootFlipId[nd][i] = -1;
-				}
-			}
-		}
-		setEverythingDirty(true);
-		
-		changedSinceLastStore = true;
-	}
-	
-	// make new id for tagging new cross-branch round-trip group
-	// ex. triangle moves one side of a pair partner onto a new branch, splitting a pair across branches
-	public long newCrossPairId() {
-		return nextCrossPairId++;
-	}
-	
-	// tags mutation (nodeId, index) as belonging to cross-branch round-trip group pairId
-	public void tagCrossPair(int nodeId, int index, long pairId) {
-		startEditing(null);
-		
-		touchNode(nodeId);
-		
-		crossPairId[nodeId][index] = pairId;
-
-		changedSinceLastStore = true;
-	}
-	
-	// returns -1 when mutation isn't part of a cross-branch round-trip group
-	public long getCrossPairId(int nodeId, int index) {
-		return crossPairId[nodeId][index];
-	}
-	
-	// clears crossPairId on every mutation sharing this mutation's tag
-	// call before modifying one member of a group so the other members become untagged instead of getting stranded as part of an incomplete group
-	public void releaseCrossPair(int nodeId, int index) {
-		long pairId = crossPairId[nodeId][index];
-		if (pairId == -1) {
-			return;
-		}
-		startEditing(null);
-		TreeInterface tree = treeInput.get();
-		for (int nd = 0; nd < tree.getNodeCount(); nd++) {
-			if (tree.getNode(nd).isRoot()) {
-				continue;
-			}
-			int count = mutationCounts[nd];
-			for (int i = 0; i < count; i++) {
-				if (crossPairId[nd][i] == pairId) {
-					touchNode(nd);
-					crossPairId[nd][i] = -1;
-				}
-			}
-		}
-		setEverythingDirty(true);
-
-		changedSinceLastStore = true;
-	}
-	
-	// finds every mutation currently sharing the given crossPairId, tree-wide
-	public List<int[]> getCrossPairMembers(long pairId) {
-		List<int[]> members = new ArrayList<>();
-		if (pairId == -1) {
-			return members;
-		}
-		TreeInterface tree = treeInput.get();
-		for (int nd = 0; nd < tree.getNodeCount(); nd++) {
-			if (tree.getNode(nd).isRoot()) {
-				continue;
-			}
-			int count = mutationCounts[nd];
-			for (int i = 0; i < count; i++) {
-				if (crossPairId[nd][i] == pairId) {
-					members.add(new int[] {nd, i});
-				}
-			}
-		}
-		return members;
-	}
-	
-	// finds the distinct crossPairId values currently present anywhere in the tree
-	public List<Long> getDistinctCrossPairIds() {
-		Set<Long> ids = new HashSet<>();
-		TreeInterface tree = treeInput.get();
-		for (int nd = 0; nd < tree.getNodeCount(); nd++) {
-			if (tree.getNode(nd).isRoot()) {
-				continue;
-			}
-			int count = mutationCounts[nd];
-			for (int i = 0; i < count; i++) {
-				if (crossPairId[nd][i] != -1) {
-					ids.add(crossPairId[nd][i]);
-				}
-			}
-		}
-		return new ArrayList<>(ids);
 	}
 	
 	// get a list of mutations on a branch and site
@@ -1220,9 +902,6 @@ public class MutationStore extends StateNode {
 	        System.arraycopy(storedFromStates[n], 0, fromStates[n], 0, count);
 	        System.arraycopy(storedToStates[n], 0, toStates[n], 0, count);
 	        System.arraycopy(storedMutationTimes[n], 0, mutationTimes[n], 0, count);
-	        System.arraycopy(storedPairPartner[n], 0, pairPartner[n], 0, count);
-	        System.arraycopy(storedRootFlipId[n], 0, rootFlipId[n], 0, count);
-	        System.arraycopy(storedCrossPairId[n], 0, crossPairId[n], 0, count);
 	        nodeSaved[n] = false;
 	    }
 	    for (int k = 0; k < nSavedSites; k++) {
