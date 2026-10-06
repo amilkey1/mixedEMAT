@@ -90,14 +90,11 @@ public class MutationTriangleOperator extends Operator {
 	 * time is uniform on [0,1], and the densities cancel. What remains is the ratio of the
 	 * two candidate set sizes.
 	 */
-	private double relocateProposal() {
+	private double relocateProposal() { // TODO: I think this is overly restrictive - why restricted to single mutation on a branch?
+		// TODO: also need to take into account receiving branch can't be unknown
 		MutationStore mutationStore = mutationStoreInput.get();
 
-		// draw from the sites that actually carry a mutation. drawing uniformly over the
-		// alignment would find one on a real dataset about once in a few thousand tries,
-		// since almost every site is constant and empty. the move leaves the site with at
-		// least one mutation in both directions, so this set never changes size across it
-		// and its size cancels in the Hastings ratio
+		// pick a site that has at least 1 mutation
 		int nActive = mutationStore.getActiveSiteCount();
 		if (nActive == 0) {
 			return Double.NEGATIVE_INFINITY;
@@ -125,22 +122,35 @@ public class MutationTriangleOperator extends Operator {
 
 		mutationStore.markTouchedSite(site);
 
-		int index = mutationStore.getMutationsAtSiteAndBranch(childId, site).get(0);
+		int index = getFirstMutationIndex(mutationStore, childId, site);
 		byte from = likelihoodInput.get().enteringStateFor(child, site, mutationStore.getRootState(site));
 		byte to = mutationStore.getToState(childId, index);
 
+		int parentLast = getLastMutationIndex(mutationStore, parentId, site);
+		double gapTimeParent = parentLast  < 0 ? 1.0 : 1.0 - mutationStore.getMutationTimes(parentId, parentLast);
+
+		int sisterFirst = getFirstMutationIndex(mutationStore, sisterId, site);
+		double gapTimeSister = sisterFirst < 0 ? 1.0 : mutationStore.getMutationTimes(sisterId, sisterFirst);
+	 
 		mutationStore.releaseRootFlipCompensation(childId, index);
 		mutationStore.releaseCrossPair(childId, index);
 		mutationStore.removeMutation(childId, index);
 
-		mutationStore.addMutationToNode(parentId, site, from, to, Randomizer.nextDouble());
-		mutationStore.addMutationToNode(sisterId, site, to, from, Randomizer.nextDouble());
-
+		mutationStore.addMutationToNode(parentId, site, from, to, (1.0 - gapTimeParent) + Randomizer.nextDouble() * gapTimeParent);
+		mutationStore.addMutationToNode(sisterId, site, to, from, Randomizer.nextDouble() * gapTimeSister);
+		       
+        // gap at the target branch
+		int childFirst = getFirstMutationIndex(mutationStore, childId, site);
+		double gapTimeTarget = childFirst < 0 ? 1.0 : mutationStore.getMutationTimes(childId, childFirst);
+        
 		int reverseCandidates = findRelocateDownCandidates(tree, mutationStore, site).size();
 		if (reverseCandidates == 0) {
 			return Double.NEGATIVE_INFINITY;
 		}
-		return Math.log(candidates.size()) - Math.log(reverseCandidates);
+		
+		double logQForward = Math.log(0.5) - Math.log(candidates.size()) - Math.log(gapTimeParent) - Math.log(gapTimeSister);
+		double logQReverse = Math.log(0.5) - Math.log(reverseCandidates) - Math.log(gapTimeTarget);
+		return logQReverse - logQForward;
 	}
 
 	// B -> A: drop the parent's mutation and the sibling's revert, restore the child's
@@ -156,15 +166,17 @@ public class MutationTriangleOperator extends Operator {
 		Node[] chosen = candidates.get(Randomizer.nextInt(candidates.size()));
 		Node parent = chosen[0], reverter = chosen[1], target = chosen[2];
 		int parentId = parent.getNr(), reverterId = reverter.getNr(), targetId = target.getNr();
+		
 
 		mutationStore.markTouchedSite(site);
 
-		int parentIndex = mutationStore.getMutationsAtSiteAndBranch(parentId, site).get(0);
-		byte from = mutationStore.getFromState(parentId, parentIndex);
+		int parentIndex = getLastMutationIndex(mutationStore, parentId, site);
+		byte from = mutationStore.getTrueFromState(parentId, parentIndex);
 		byte to = mutationStore.getToState(parentId, parentIndex);
-		int reverterIndex = mutationStore.getMutationsAtSiteAndBranch(reverterId, site).get(0);
-
-		// remove the higher node id first so neither index shifts under the other
+		int reverterIndex = getFirstMutationIndex(mutationStore, reverterId, site);
+		
+		int sisterId = getSister(target).getNr();
+		
 		mutationStore.releaseRootFlipCompensation(parentId, parentIndex);
 		mutationStore.releaseCrossPair(parentId, parentIndex);
 		mutationStore.releaseRootFlipCompensation(reverterId, reverterIndex);
@@ -172,20 +184,38 @@ public class MutationTriangleOperator extends Operator {
 		mutationStore.removeMutation(parentId, parentIndex);
 		mutationStore.removeMutation(reverterId, reverterIndex);
 
-		mutationStore.addMutationToNode(targetId, site, from, to, Randomizer.nextDouble());
+        // get gap at the target branch
+		int targetFirst = getFirstMutationIndex(mutationStore, targetId, site);
+		double gapTimeTarget = targetFirst < 0 ? 1.0 : mutationStore.getMutationTimes(targetId, targetFirst);
+		
+		mutationStore.addMutationToNode(targetId, site, from, to, Randomizer.nextDouble() * gapTimeTarget);
 
+		// get gaps at the branches that would be child and parent
+		int parentLast = getLastMutationIndex(mutationStore, parentId, site);
+		double gapTimeParent = parentLast  < 0 ? 1.0 : 1.0 - mutationStore.getMutationTimes(parentId, parentLast);
+
+		int sisterFirst = getFirstMutationIndex(mutationStore, sisterId, site);
+		double gapTimeSister = sisterFirst < 0 ? 1.0 : mutationStore.getMutationTimes(sisterId, sisterFirst);
+
+		
 		int reverseCandidates = findRelocateUpCandidates(tree, mutationStore, site).size();
 		if (reverseCandidates == 0) {
 			return Double.NEGATIVE_INFINITY;
 		}
-		return Math.log(candidates.size()) - Math.log(reverseCandidates);
+		
+		double logQForward = Math.log(0.5) - Math.log(candidates.size())  - Math.log(gapTimeTarget);
+		double logQReverse = Math.log(0.5) - Math.log(reverseCandidates) - Math.log(gapTimeParent) - Math.log(gapTimeSister);
+		return logQReverse - logQForward;
+
 	}
 
 	private int countAtSite(MutationStore mutationStore, int nodeId, int site) {
 		return mutationStore.getMutationsAtSiteAndBranch(nodeId, site).size();
 	}
 
-	// state A: child carries the only mutation at this site among the three branches
+	// branch is a candidate for relocateUp if there is a mutation on the branch at this site
+	// sibling and parent can have mutations too as long as there is space at the bottom (child) or top (parent)
+	// to add a new mutation
 	private List<Node> findRelocateUpCandidates(TreeInterface tree, MutationStore mutationStore, int site) {
 		List<Node> candidates = new ArrayList<>();
 		for (Node child : tree.getNodesAsArray()) {
@@ -197,11 +227,28 @@ public class MutationTriangleOperator extends Operator {
 			if (sister == null) {
 				continue;
 			}
-			if (countAtSite(mutationStore, child.getNr(), site) != 1
-					|| countAtSite(mutationStore, sister.getNr(), site) != 0
-					|| countAtSite(mutationStore, parent.getNr(), site) != 0) {
+			
+			int sisterId = sister.getNr();
+			int parentId = parent.getNr();
+			int childId = child.getNr();
+			
+			if (countAtSite(mutationStore, childId, site) == 0) {
 				continue;
 			}
+			
+			// check if sister has space at the bottom of the branch
+	        int sisterFirst = getFirstMutationIndex(mutationStore, sisterId, site);
+	        
+	        // check if parent has space at the top of the branch
+	        int parentLast = getLastMutationIndex(mutationStore, parentId, site);
+	        
+	        double gapTimeSister = sisterFirst < 0 ? 1.0 : mutationStore.getMutationTimes(sisterId, sisterFirst);
+	        double gapTimeParent = parentLast  < 0 ? 1.0 : 1.0 - mutationStore.getMutationTimes(parentId, parentLast);
+	        
+	        if (gapTimeSister == 0.0 || gapTimeParent == 0.0) {
+	        	continue; // not a candidate
+	        }
+
 			// all three branches must be known in BOTH directions, or a configuration could
 			// be a candidate here without its image being a candidate for the reverse move,
 			// which would break detailed balance
@@ -215,8 +262,7 @@ public class MutationTriangleOperator extends Operator {
 		return candidates;
 	}
 
-	// state B: parent carries the mutation, one child its exact revert, the other nothing.
-	// returns {parent, reverting child, child the mutation would move back onto}
+	// branch is a candidate for relocateDown if the parent carries the mutation, and one child has the exact revert
 	private List<Node[]> findRelocateDownCandidates(TreeInterface tree, MutationStore mutationStore, int site) {
 		List<Node[]> candidates = new ArrayList<>();
 		for (Node parent : tree.getInternalNodes()) {
@@ -224,23 +270,36 @@ public class MutationTriangleOperator extends Operator {
 				continue;
 			}
 			int parentId = parent.getNr();
-			if (countAtSite(mutationStore, parentId, site) != 1) {
+			
+			// parent must have a mutation
+			if (countAtSite(mutationStore, parentId, site) == 0) {
 				continue;
 			}
-			int parentIndex = mutationStore.getMutationsAtSiteAndBranch(parentId, site).get(0);
-			byte from = mutationStore.getFromState(parentId, parentIndex);
+			
+	        int parentIndex = getLastMutationIndex(mutationStore, parentId, site);
+	        
+			byte from = mutationStore.getTrueFromState(parentId, parentIndex);
 			byte to = mutationStore.getToState(parentId, parentIndex);
 
 			for (int k = 0; k < 2; k++) {
 				Node reverter = parent.getChild(k);
 				Node target = parent.getChild(1 - k);
-				if (countAtSite(mutationStore, reverter.getNr(), site) != 1
-						|| countAtSite(mutationStore, target.getNr(), site) != 0) {
+				
+				// check if target has a gap to place the mutation
+				int targetIndex = getFirstMutationIndex(mutationStore, target.getNr(), site);
+		        double gapTimeIndex = targetIndex < 0 ? 1.0 : mutationStore.getMutationTimes(target.getNr(), targetIndex);
+		        if (gapTimeIndex == 0.0) {
+		        	continue; // not a candidate
+		        }
+		        
+				if (countAtSite(mutationStore, reverter.getNr(), site) == 0) {
 					continue;
 				}
-				int ri = mutationStore.getMutationsAtSiteAndBranch(reverter.getNr(), site).get(0);
-				if (mutationStore.getFromState(reverter.getNr(), ri) != to
-						|| mutationStore.getToState(reverter.getNr(), ri) != from) {
+				
+				int reverterIndex = getFirstMutationIndex(mutationStore, reverter.getNr(), site);
+				
+				if (mutationStore.getTrueFromState(reverter.getNr(), reverterIndex) != to
+						|| mutationStore.getToState(reverter.getNr(), reverterIndex) != from) {
 					continue; // not the exact revert, so this is some other history
 				}
 				// same predicate as findRelocateUpCandidates(), over the same three branches
