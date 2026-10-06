@@ -121,7 +121,13 @@ public class MutationTriangleOperatorHastingsBalanceTest {
         }
 
         MutationTriangleOperator triangleOp = new MutationTriangleOperator();
-        triangleOp.initByName("tree", tree, "mutationStore", store, "weight", 1.0,
+        // relocate is off here on purpose: this test asserts the total stays within
+        // [N_PAIRS, 2*N_PAIRS], which holds only while a cherry's mutation is confined to
+        // the cherry. the relocate move can carry it onto the cherry's parent with a revert
+        // on the cherry's sibling, so the count is no longer bounded and, against the flat
+        // target this test uses, the chain climbs past the bound. the move has its own check
+        // against an exactly known answer in SingletonOperatorProbe
+        triangleOp.initByName("tree", tree, "mutationStore", store, "weight", 1.0, "relocate", false,
                 "likelihood", unknownBranchLikelihood(data, tree, store));
 
         Randomizer.setSeed(11);

@@ -30,6 +30,11 @@ public class MutationTriangleOperator extends Operator {
      public final Input<MutationStore> mutationStoreInput = new Input<>("mutationStore", "store containing mutation events", Validate.REQUIRED);
      public final Input<EmatLikelihood> likelihoodInput = new Input<>("likelihood", "emat likelihood for unknown branch tracking", Validate.REQUIRED);
 
+	public final Input<Boolean> relocateInput = new Input<>("relocate",
+			"propose moving a mutation between a child branch and its parent, creating or "
+			+ "consuming a compensating revert on the sibling. Off restores the operator to "
+			+ "its push up / push down moves alone", true);
+
 	private boolean lastMoveWasUp;
 	private boolean debug = false;
 	private int upAttempts = 0, upAccepts = 0, downAttempts = 0, downAccepts = 0;
@@ -49,7 +54,7 @@ public class MutationTriangleOperator extends Operator {
 
 		// Two independent move families. The outer choice is symmetric and each family's
 		// reverse lies inside the same family, so the 0.5 cancels in every Hastings ratio.
-		if (Randomizer.nextDouble() < 0.5) {
+		if (relocateInput.get() && Randomizer.nextDouble() < 0.5) {
 			return relocateProposal();
 		}
 
@@ -197,9 +202,11 @@ public class MutationTriangleOperator extends Operator {
 					|| countAtSite(mutationStore, parent.getNr(), site) != 0) {
 				continue;
 			}
-			// the mutation and its revert would land on the parent and the sister, so
-			// neither may be a branch the likelihood has marginalised away
-			if (likelihoodInput.get().isUnknownBranch(parent.getNr(), site)
+			// all three branches must be known in BOTH directions, or a configuration could
+			// be a candidate here without its image being a candidate for the reverse move,
+			// which would break detailed balance
+			if (likelihoodInput.get().isUnknownBranch(child.getNr(), site)
+					|| likelihoodInput.get().isUnknownBranch(parent.getNr(), site)
 					|| likelihoodInput.get().isUnknownBranch(sister.getNr(), site)) {
 				continue;
 			}
@@ -236,7 +243,10 @@ public class MutationTriangleOperator extends Operator {
 						|| mutationStore.getToState(reverter.getNr(), ri) != from) {
 					continue; // not the exact revert, so this is some other history
 				}
-				if (likelihoodInput.get().isUnknownBranch(target.getNr(), site)) {
+				// same predicate as findRelocateUpCandidates(), over the same three branches
+				if (likelihoodInput.get().isUnknownBranch(target.getNr(), site)
+						|| likelihoodInput.get().isUnknownBranch(parentId, site)
+						|| likelihoodInput.get().isUnknownBranch(reverter.getNr(), site)) {
 					continue;
 				}
 				candidates.add(new Node[] {parent, reverter, target});
