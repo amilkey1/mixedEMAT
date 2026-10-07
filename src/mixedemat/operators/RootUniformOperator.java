@@ -9,7 +9,7 @@ import beast.base.core.Input.Validate;
 import beast.base.inference.Operator;
 import beast.base.inference.StateNode;
 import beast.base.util.Randomizer;
-import beast.base.evolution.tree.Tree;                                                                                                                                                   import beast.base.evolution.tree.TreeInterface;
+import beast.base.evolution.tree.Tree;                                                                                                                                                   
 import mixedemat.mutations.MutationStore;
 import mixedemat.likelihood.EmatLikelihood;
 

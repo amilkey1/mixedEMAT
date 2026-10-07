@@ -1,7 +1,6 @@
 package mixedemat.operators;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 
@@ -145,11 +144,6 @@ public class RootStateOperator extends Operator {
 		mutationStore.setRootState(site, newRoot);
 		mutationStore.addMutationToNode(leftId, site, newRoot, oldRoot, tLeft);
 		mutationStore.addMutationToNode(rightId, site, newRoot, oldRoot, tRight);
-		
-		int leftNewIndex = mutationStore.getMutationCount(leftId) - 1;
-		int rightNewIndex = mutationStore.getMutationCount(rightId) - 1;
-		
-
 
 		int nEligibleDownAfter = MutationMoveController.findRootFlipDownEligibleSites(mutationStore, tree).size();
 		if (debug) System.err.println("DIAG nEligibleDownAfter=" + nEligibleDownAfter);

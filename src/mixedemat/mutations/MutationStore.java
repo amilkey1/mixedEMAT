@@ -248,7 +248,7 @@ public class MutationStore extends StateNode {
 		mutationCounts[nodeId] = count + 1;
 		mutationCountsPerSiteCache[site]++;
 		refreshMultiMutationMembership(site);
-		mutationTimes[nodeId][count] = 1.0; // initialize mutation times to 1.0 (exactly at tips of tree; time goes root --> tips)
+		mutationTimes[nodeId][count] = 0.5; // initialize mutation times to 0.5 (exactly halfway between root and tip; time goes root --> tips)
 		addSiteMutationNodeId(site, nodeId);
 
 		changedSinceLastStore = true;

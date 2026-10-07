@@ -470,33 +470,10 @@ public class MutationMoveController {
 	    return total;
 	}
 		
-		// true if q, immediately after p, exactly reverses p
-		private static boolean formsRoundTrip(MutationStore store, int nodeId, int p, int q) {
-			return store.getTrueFromState(nodeId, q) == store.getToState(nodeId, p)
+	// true if q, immediately after p, exactly reverses p
+	private static boolean formsRoundTrip(MutationStore store, int nodeId, int p, int q) {
+		return store.getTrueFromState(nodeId, q) == store.getToState(nodeId, p)
 					&& store.getToState(nodeId, q) == store.getTrueFromState(nodeId, p);
-		}
-		
-		// index of the mutation on nodeId / site just before or after refIndex in time, or -1
-		private static int adjacentMutationIndex(MutationStore mutationStore, int nodeId, int site, int refIndex, boolean earlier) {
-			double refTime = mutationStore.getMutationTimes(nodeId, refIndex);
-			int best = -1;
-			double bestTime = earlier ? Double.NEGATIVE_INFINITY : Double.POSITIVE_INFINITY;
-			int count = mutationStore.getMutationCount(nodeId);
-			for (int i = 0; i < count; i++) {
-				if (i == refIndex || mutationStore.getSiteIndex(nodeId, i) != site) {
-					continue;
-				}
-				double t = mutationStore.getMutationTimes(nodeId, i);
-				if (earlier && t < refTime && t >bestTime) {
-					bestTime = t;
-					best = i;
-				}
-				if (!earlier && t > refTime && t < bestTime) {
-					bestTime = t;
-					best = i;
-				}
-			}
-			return best;
-		}
+	}
 
 }
