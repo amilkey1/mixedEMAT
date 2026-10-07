@@ -22,6 +22,11 @@ import targetedbeast.edgeweights.EdgeWeights;
 		+ "Felsenstein, Joseph (1981). Evolutionary trees from DNA sequences: a maximum likelihood approach. J Mol Evol 17 (6): 368-376.")
 public class RapidTreeLikelihood extends RapidGenericTreeLikelihood implements EdgeWeights {
 
+	final public Input<Boolean> useSIMDInput = new Input<>("useSIMD",
+			"merge the consensus vectors a machine word at a time. Requires the JVM option "
+			+ "--add-modules jdk.incubator.vector; without it this falls back to the scalar "
+			+ "merge, which gives identical results", true);
+
 	final public Input<Boolean> m_useAmbiguities = new Input<>("useAmbiguities",
 			"flag to indicate that sites containing ambiguous states should be handled instead of ignored (the default)",
 			false);
@@ -105,7 +110,15 @@ public class RapidTreeLikelihood extends RapidGenericTreeLikelihood implements E
 
 	private int[][][] map;
 
-	private double[][][] consensus;
+	// consensus only ever holds {0, 1/4, 1/2, 1}: 1/4 at an ambiguous leaf, 1 at an observed
+	// one, and the merge below clamps every internal value to 0, 1/2 or 1. Stored in quarters
+	// as a byte -- 0, 1, 2, 4 -- which is exact, and 8x smaller than the double array it
+	// replaces (1.24 GB -> 0.16 GB on a 3200 taxon alignment). Decode with / CONSENSUS_SCALE.
+	private static final int CONSENSUS_SCALE = 4;
+	private byte[][][] consensus;
+
+	// scalar unless the incubating vector module is present, see initConsensusMerge()
+	private ConsensusMerge consensusMerge = new ConsensusMerge();
 
 	private boolean[] changed;
 	private boolean[] changedChildren;
@@ -201,7 +214,8 @@ public class RapidTreeLikelihood extends RapidGenericTreeLikelihood implements E
 //        storedCalcForPatterns = new int[treeInput.get().getNodeCount()][patterns];
 
 		map = new int[2][treeInput.get().getNodeCount()][patterns];
-		consensus = new double[2][treeInput.get().getNodeCount()][patterns * stateCount];
+		consensus = new byte[2][treeInput.get().getNodeCount()][patterns * stateCount];
+		initConsensusMerge();
 //        storeMap = new int[treeInput.get().getNodeCount()][patterns];
 
 		activeIndex = new int[treeInput.get().getNodeCount()];
@@ -776,11 +790,11 @@ public class RapidTreeLikelihood extends RapidGenericTreeLikelihood implements E
 				patterns[i] = dataInput.get().getPattern(n.getNr(), i);
 				if (patterns[i] > 3) {
 					for (int j = 0; j < dataInput.get().getMaxStateCount(); j++) {
-						consensus[0][n.getNr()][i * stateCount + j] = 1.0/dataInput.get().getMaxStateCount();
+						consensus[0][n.getNr()][i * stateCount + j] = (byte) (CONSENSUS_SCALE / dataInput.get().getMaxStateCount());
 					}
 					patterns[i] = -2;
 				}else {				
-					consensus[0][n.getNr()][i * stateCount + patterns[i]] = 1;
+					consensus[0][n.getNr()][i * stateCount + patterns[i]] = CONSENSUS_SCALE;
 				}
 				
 				
@@ -814,17 +828,9 @@ public class RapidTreeLikelihood extends RapidGenericTreeLikelihood implements E
 				int activeInd = activeIndex[n.getNr()];
 				int activeIndLeft = activeIndex[n.getLeft().getNr()];
 				int activeIndRight = activeIndex[n.getRight().getNr()];
-				for (int i = 0; i < consensus[0][0].length; i++) {
-					double val = (consensus[activeIndLeft][n.getLeft().getNr()][i]
-							+ consensus[activeIndRight][n.getRight().getNr()][i]) / 2;
-					if (val > 0.5) {
-						val = 1;
-					} else if (val < 0.5) {
-						val = 0;
-					}
-					consensus[activeInd][n.getNr()][i] = val;
-
-				}
+				consensusMerge.merge(consensus[activeIndLeft][n.getLeft().getNr()],
+						consensus[activeIndRight][n.getRight().getNr()],
+						consensus[activeInd][n.getNr()], consensus[0][0].length, CONSENSUS_SCALE);
 
 				// copy the left pattern to the new map
 				System.arraycopy(left, 0, map[activeIndex[n.getNr()]][n.getNr()], 0, left.length);
@@ -859,16 +865,9 @@ public class RapidTreeLikelihood extends RapidGenericTreeLikelihood implements E
 				int activeIndRight = activeIndex[n.getRight().getNr()];
 				
 				if (n.getLeft().getNr() != ignore && n.getRight().getNr() != ignore) {
-					for (int i = 0; i < consensus[0][0].length; i++) {
-						double val = (consensus[activeIndLeft][n.getLeft().getNr()][i]
-								+ consensus[activeIndRight][n.getRight().getNr()][i]) / 2;
-						if (val > 0.5) {
-							val = 1;
-						} else if (val < 0.5) {
-							val = 0;
-						}
-						consensus[activeInd][n.getNr()][i] = val;
-					}
+					consensusMerge.merge(consensus[activeIndLeft][n.getLeft().getNr()],
+							consensus[activeIndRight][n.getRight().getNr()],
+							consensus[activeInd][n.getNr()], consensus[0][0].length, CONSENSUS_SCALE);
 				} else if (n.getLeft().getNr() == ignore) {
 					System.arraycopy(consensus[activeIndRight][n.getRight().getNr()], 0,
 							consensus[activeInd][n.getNr()], 0, consensus[0][0].length); // cop
@@ -889,6 +888,9 @@ public class RapidTreeLikelihood extends RapidGenericTreeLikelihood implements E
 		// get the number of leaves below left and right
 		double sumleft = 0.01;
 		double sumright = 0.01;
+		// accumulated in quarters so the inner loop stays integer
+		long diffLeft = 0;
+		long diffRight = 0;
 
 		int c = 0;
 		for (int i = 0; i < left.length; i++) {
@@ -900,21 +902,22 @@ public class RapidTreeLikelihood extends RapidGenericTreeLikelihood implements E
 					mutations_left[i] = i;
 					mutations_right[i] = i;
 					for (int j = 0; j < stateCount; j++) {
-						double parent = consensus[activeIndex[node]][node][i * stateCount + j];
+						int parent = consensus[activeIndex[node]][node][i * stateCount + j];
 						if (parent > 0) {
-							sumleft += Math
+							// differences stay in quarters and are scaled back once, below
+							diffLeft += Math
 									.abs(parent - consensus[activeIndex[nodeLeft]][nodeLeft][i * stateCount + j]);
-							sumright += Math
+							diffRight += Math
 									.abs(parent - consensus[activeIndex[nodeRight]][nodeRight][i * stateCount + j]);
 						}
 					}
 				}
 			} else {
 				for (int j = 0; j < stateCount; j++) {
-					double parent = consensus[activeIndex[node]][node][i * stateCount + j];
+					int parent = consensus[activeIndex[node]][node][i * stateCount + j];
 					if (parent > 0) {
-						sumleft += Math.abs(parent - consensus[activeIndex[nodeLeft]][nodeLeft][i * stateCount + j]);
-						sumright += Math.abs(parent - consensus[activeIndex[nodeRight]][nodeRight][i * stateCount + j]);
+						diffLeft += Math.abs(parent - consensus[activeIndex[nodeLeft]][nodeLeft][i * stateCount + j]);
+						diffRight += Math.abs(parent - consensus[activeIndex[nodeRight]][nodeRight][i * stateCount + j]);
 					}
 				}
 
@@ -936,6 +939,8 @@ public class RapidTreeLikelihood extends RapidGenericTreeLikelihood implements E
 			}
 		}
 		pattern[c] = -1;
+		sumleft += diffLeft / (double) CONSENSUS_SCALE;
+		sumright += diffRight / (double) CONSENSUS_SCALE;
 		edgeMutations[activeMutationsIndex[nodeLeft]][nodeLeft] = sumleft / 2;
 		edgeMutations[activeMutationsIndex[nodeRight]][nodeRight] = sumright / 2;
 	}
@@ -1048,7 +1053,33 @@ public class RapidTreeLikelihood extends RapidGenericTreeLikelihood implements E
 		return changed[i];
 	}
 
-	public double[] getConsensus(int nr) {
+	/**
+	 * Same reflective dance as Mascot's SIMD solver: the vector class is only resolved when
+	 * the incubating module is actually present, so a plain JVM falls back instead of failing
+	 * to load. Both implementations produce identical bytes.
+	 */
+	private void initConsensusMerge() {
+		if (!useSIMDInput.get()) {
+			return;
+		}
+		if (!ModuleLayer.boot().findModule("jdk.incubator.vector").isPresent()) {
+			Log.warning("useSIMD requires the JVM option --add-modules jdk.incubator.vector, "
+					+ "merging the consensus vectors scalar instead");
+			return;
+		}
+		try {
+			consensusMerge = (ConsensusMerge) Class
+					.forName("mixedemat.likelihood.ConsensusMergeVec", true,
+							RapidTreeLikelihood.class.getClassLoader())
+					.getDeclaredConstructor().newInstance();
+		} catch (ReflectiveOperationException | LinkageError e) {
+			Log.warning("could not load the vector consensus merge (" + e + "), using the scalar one");
+		}
+		Log.warning("consensus merge: " + consensusMerge.describe());
+	}
+
+	/** Consensus in quarters; divide by CONSENSUS_SCALE for the value. */
+	public byte[] getConsensus(int nr) {
 		return consensus[activeIndex[nr]][nr];
 	}
 
@@ -1105,10 +1136,11 @@ public class RapidTreeLikelihood extends RapidGenericTreeLikelihood implements E
 
 		if (!n.isRoot() && !n.getParent().isRoot()) {
 
-			double[] grandParentConsensus = getConsensus(n.getParent().getParent().getNr());
-			double[] parentConsensus = getConsensus(n.getParent().getNr());
+			// only compared for equality below, so the quarters encoding needs no decoding
+			byte[] grandParentConsensus = getConsensus(n.getParent().getParent().getNr());
+			byte[] parentConsensus = getConsensus(n.getParent().getNr());
 			Node otherChild = n.getParent().getLeft() == n ? n.getParent().getRight() : n.getParent().getLeft();
-			double[] otherChildConsensus = getConsensus(otherChild.getNr());
+			byte[] otherChildConsensus = getConsensus(otherChild.getNr());
 			// get any mutations from otherChild to parentConsensus, then check if that site
 			// mutated to grandParentConsensus
 			int doublemuts = 0;
@@ -1191,17 +1223,17 @@ public class RapidTreeLikelihood extends RapidGenericTreeLikelihood implements E
 	@Override
 	public double[] getTargetWeights(int fromNodeNr, List<Node> toNodeNrs) {
 		double[] distances = new double[toNodeNrs.size()];
-		double[] currConsensus = getConsensus(fromNodeNr);
+		byte[] currConsensus = getConsensus(fromNodeNr);
 		
 		for (int k = 0; k < toNodeNrs.size(); k++) {
 			int nodeNo = toNodeNrs.get(k).getNr();
-			double[] consensus = getConsensus(nodeNo);
-			// calculate the distance between the two consensus
-			double sum = 0.1;
+			byte[] consensus = getConsensus(nodeNo);
+			// calculate the distance between the two consensus, summed in quarters
+			long diff = 0;
 			for (int l = 0; l < consensus.length; l++) {
-				sum += Math.abs(currConsensus[l] - consensus[l]);
+				diff += Math.abs(currConsensus[l] - consensus[l]);
 			}
-			distances[k] = 1 / (sum);
+			distances[k] = 1 / (0.1 + diff / (double) CONSENSUS_SCALE);
 		}		
 		return distances;
 	}
@@ -1209,17 +1241,17 @@ public class RapidTreeLikelihood extends RapidGenericTreeLikelihood implements E
 	@Override
 	public double[] getTargetWeightsInteger(int fromNodeNr, List<Integer> toNodeNrs) {
 		double[] distances = new double[toNodeNrs.size()];
-		double[] currConsensus = getConsensus(fromNodeNr);
+		byte[] currConsensus = getConsensus(fromNodeNr);
 		
 		for (int k = 0; k < toNodeNrs.size(); k++) {
 			int nodeNo = toNodeNrs.get(k);
-			double[] consensus = getConsensus(nodeNo);
-			// calculate the distance between the two consensus
-			double sum = 0.1;
+			byte[] consensus = getConsensus(nodeNo);
+			// calculate the distance between the two consensus, summed in quarters
+			long diff = 0;
 			for (int l = 0; l < consensus.length; l++) {
-				sum += Math.abs(currConsensus[l] - consensus[l]);
+				diff += Math.abs(currConsensus[l] - consensus[l]);
 			}
-			distances[k] = 1 / (sum);
+			distances[k] = 1 / (0.1 + diff / (double) CONSENSUS_SCALE);
 		}		
 		return distances;
 	}
