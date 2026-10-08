@@ -9,7 +9,7 @@ import jdk.incubator.vector.VectorSpecies;
  * a 128 bit vector carries sixteen elements at a time against two for the double array this
  * replaced, and the clamp becomes two comparisons and two blends with no branch.
  *
- * <p>Resolved only by reflection from {@link RapidTreeLikelihood}, so a JVM started without
+ * <p>Resolved only by reflection from {@link SubtreePatternTreeLikelihood}, so a JVM started without
  * {@code --add-modules jdk.incubator.vector} never loads it and falls back to the scalar
  * version instead of failing.
  */

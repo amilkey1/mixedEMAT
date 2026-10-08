@@ -33,10 +33,10 @@ import beast.base.evolution.alignment.Alignment;
 import beast.base.evolution.alignment.Sequence;
 import beast.pkgmgmt.PackageManager;
 
-@Description("Adapted version of alignment where the first 4 bases are always 0, 1, 2, 3, etc. and the rest are the actual data. This is used for rapid calculations.")
-public class RapidAlignment extends Alignment {
+@Description("Alignment whose first four patterns are the constant columns, one per state, followed by the real data. Those four reserve the slots a subtree pattern core redirects every monomorphic subtree to.")
+public class SubtreePatternAlignment extends Alignment {
 
-	public RapidAlignment() {
+	public SubtreePatternAlignment() {
     	if (types.size() == 0) {
     		findDataTypes();    		
     	}
@@ -52,7 +52,7 @@ public class RapidAlignment extends Alignment {
      * at some point. Use {@link #Alignment(List, String)} instead.
      */
     @Deprecated
-    public RapidAlignment(List<Sequence> sequences, Integer stateCount, String dataType) {
+    public SubtreePatternAlignment(List<Sequence> sequences, Integer stateCount, String dataType) {
         this(sequences, dataType);
     }
 
@@ -62,7 +62,7 @@ public class RapidAlignment extends Alignment {
      * @param sequences
      * @param dataType
      */
-    public RapidAlignment(List<Sequence> sequences, String dataType) {
+    public SubtreePatternAlignment(List<Sequence> sequences, String dataType) {
         for (Sequence sequence : sequences) {
             sequenceInput.setValue(sequence, this);
         }

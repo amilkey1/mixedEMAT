@@ -14,13 +14,13 @@ import beast.base.evolution.tree.Node;
 import beast.base.evolution.tree.Tree;
 import beast.base.evolution.tree.TreeInterface;
 import beast.base.inference.State;
-import mixedemat.alignment.RapidAlignment;
+import mixedemat.alignment.SubtreePatternAlignment;
 import targetedbeast.edgeweights.EdgeWeights;
 
 @Description("Calculates the probability of sequence data on a beast.tree given a site and substitution model using "
 		+ "a variant of the 'peeling algorithm'. For details, see"
 		+ "Felsenstein, Joseph (1981). Evolutionary trees from DNA sequences: a maximum likelihood approach. J Mol Evol 17 (6): 368-376.")
-public class RapidTreeLikelihood extends RapidGenericTreeLikelihood implements EdgeWeights {
+public class SubtreePatternTreeLikelihood extends SubtreePatternGenericTreeLikelihood implements EdgeWeights {
 
 	final public Input<Boolean> useSIMDInput = new Input<>("useSIMD",
 			"merge the consensus vectors a machine word at a time. Requires the JVM option "
@@ -52,9 +52,9 @@ public class RapidTreeLikelihood extends RapidGenericTreeLikelihood implements E
 	/**
 	 * calculation engine *
 	 */
-	protected RapidLikelihoodCore likelihoodCore;
+	protected SubtreePatternLikelihoodCore likelihoodCore;
 
-	public RapidLikelihoodCore getLikelihoodCore() {
+	public SubtreePatternLikelihoodCore getLikelihoodCore() {
 		return likelihoodCore;
 	}
 
@@ -92,6 +92,12 @@ public class RapidTreeLikelihood extends RapidGenericTreeLikelihood implements E
 	 * memory allocation for likelihoods for each of the patterns *
 	 */
 	protected double[] patternLogLikelihoods;
+
+	/** Log likelihood per root slot, before it is spread back over the patterns. */
+	protected double[] slotLogLikelihoods;
+
+	/** The root's pattern-to-slot map, as of the last evaluation. */
+	protected int[] rootSlotMap;
 	/**
 	 * memory allocation for the root partials *
 	 */
@@ -109,6 +115,22 @@ public class RapidTreeLikelihood extends RapidGenericTreeLikelihood implements E
 	private int[][][] mutations;
 
 	private int[][][] map;
+
+	/**
+	 * Where each global pattern's partials live at this node, as a <em>dense slot</em>:
+	 * 0..stateCount-1 for the reserved constant states, stateCount+rank for a pattern still
+	 * unresolved here, -2 for wholly unknown. Slots are assigned in calcForPatterns order,
+	 * so a node's live patterns occupy one contiguous run and its arrays are sized to what
+	 * it actually uses rather than to the whole pattern axis.
+	 *
+	 * <p>This is kept alongside {@link #map} rather than replacing it: map's -1/0..3
+	 * encoding is what decides whether a pattern is still live, and dense slots from two
+	 * different children are not comparable, so the decision cannot be made from them.
+	 */
+	private int[][][] slot;
+
+	/** Number of live patterns at a node, so its arrays need stateCount + this slots. */
+	private int[][] liveCount;
 
 	// consensus only ever holds {0, 1/4, 1/2, 1}: 1/4 at an ambiguous leaf, 1 at an observed
 	// one, and the merge below clamps every internal value to 0, 1/2 or 1. Stored in quarters
@@ -166,6 +188,14 @@ public class RapidTreeLikelihood extends RapidGenericTreeLikelihood implements E
 		this.constantPattern = constantPattern;
 	}
 	
+	/**
+	 * Report the fraction of patterns actually computed per node. The count walks
+	 * calcForPatterns to its terminator for every updated node on every evaluation, which is
+	 * a second pass over the live patterns purely for a line printed once per 1000 calls, so
+	 * it is off unless someone wants the number.
+	 */
+	private static final boolean REPORT_RATIO = false;
+
 	long countwith=0;
 	long countwithout=0;
 	
@@ -214,6 +244,8 @@ public class RapidTreeLikelihood extends RapidGenericTreeLikelihood implements E
 //        storedCalcForPatterns = new int[treeInput.get().getNodeCount()][patterns];
 
 		map = new int[2][treeInput.get().getNodeCount()][patterns];
+		slot = new int[2][treeInput.get().getNodeCount()][patterns];
+		liveCount = new int[2][treeInput.get().getNodeCount()];
 		consensus = new byte[2][treeInput.get().getNodeCount()][patterns * stateCount];
 		initConsensusMerge();
 //        storeMap = new int[treeInput.get().getNodeCount()][patterns];
@@ -231,7 +263,7 @@ public class RapidTreeLikelihood extends RapidGenericTreeLikelihood implements E
 
 		String className = getClass().getSimpleName();
 
-		RapidAlignment alignment = dataInput.get();
+		SubtreePatternAlignment alignment = dataInput.get();
 
 		Log.info.println(className + "(" + getID() + ") uses " + likelihoodCore.getClass().getSimpleName());
 		Log.info.println("  " + alignment.toString(true));
@@ -248,6 +280,7 @@ public class RapidTreeLikelihood extends RapidGenericTreeLikelihood implements E
 		initCore();
 
 		patternLogLikelihoods = new double[patterns];
+		slotLogLikelihoods = new double[patterns + stateCount];
 		m_fRootPartials = new double[patterns * stateCount];
 		matrixSize = (stateCount + 1) * (stateCount + 1);
 		probabilities = new double[(stateCount + 1) * (stateCount + 1)];
@@ -262,12 +295,13 @@ public class RapidTreeLikelihood extends RapidGenericTreeLikelihood implements E
 		}
 	}
 
-	protected RapidLikelihoodCore createLikelihoodCore(int stateCount) {
+	protected SubtreePatternLikelihoodCore createLikelihoodCore(int stateCount) {
 		if (stateCount == 4) {
-			return new RapidLikelihoodCore4();
+			SubtreePatternLikelihoodCore4 vec = vectorCore();
+			return vec != null ? vec : new SubtreePatternLikelihoodCore4();
 		} else {
 			throw new IllegalArgumentException("Only stateCount=4 is supported at the moment");
-//			return new RapidLikelihoodCore(stateCount);
+//			return new SubtreePatternLikelihoodCore(stateCount);
 		}
 	}
 
@@ -355,7 +389,7 @@ public class RapidTreeLikelihood extends RapidGenericTreeLikelihood implements E
 	 *         data in the given alignment, or -1 if the taxon is not in the
 	 *         alignment.
 	 */
-	private int getTaxonIndex(String taxon, RapidAlignment data) {
+	private int getTaxonIndex(String taxon, SubtreePatternAlignment data) {
 		int taxonIndex = data.getTaxonIndex(taxon);
 		if (taxonIndex == -1) {
 			if (taxon.startsWith("'") || taxon.startsWith("\"")) {
@@ -373,7 +407,7 @@ public class RapidTreeLikelihood extends RapidGenericTreeLikelihood implements E
 	 */
 	protected void setPartials(Node node, int patternCount) {
 		if (node.isLeaf()) {
-			RapidAlignment data = dataInput.get();
+			SubtreePatternAlignment data = dataInput.get();
 			int states = data.getDataType().getStateCount();
 			double[] partials = new double[patternCount * states];
 			int k = 0;
@@ -454,10 +488,10 @@ public class RapidTreeLikelihood extends RapidGenericTreeLikelihood implements E
 			return Double.NEGATIVE_INFINITY;
 		}
 		
-		if (count%1000==0) {
-			System.out.println("Ratio: " + countwith/(0.0+countwithout));
-			countwith=0;
-			countwithout=0;
+		if (REPORT_RATIO && count % 1000 == 0) {
+			System.out.println("Ratio: " + countwith / (0.0 + countwithout));
+			countwith = 0;
+			countwithout = 0;
 		}
 		
 		count++;
@@ -496,14 +530,20 @@ public class RapidTreeLikelihood extends RapidGenericTreeLikelihood implements E
 
 	protected void calcLogP() {
 		logP = 0.0;
+		final SubtreePatternAlignment data = dataInput.get();
+		final int patternCount = data.getPatternCount();
+		// each pattern reads the root slot it resolved to; many patterns share a slot
+		for (int i = 0; i < patternCount; i++) {
+			patternLogLikelihoods[i] = slotLogLikelihoods[rootSlotMap[i]];
+		}
 		if (useAscertainedSitePatterns) {
-			final double ascertainmentCorrection = dataInput.get().getAscertainmentCorrection(patternLogLikelihoods);
-			for (int i = 0; i < dataInput.get().getPatternCount(); i++) {
-				logP += (patternLogLikelihoods[i] - ascertainmentCorrection) * dataInput.get().getPatternWeight(i);
+			final double ascertainmentCorrection = data.getAscertainmentCorrection(patternLogLikelihoods);
+			for (int i = 0; i < patternCount; i++) {
+				logP += (patternLogLikelihoods[i] - ascertainmentCorrection) * data.getPatternWeight(i);
 			}
 		} else {
-			for (int i = 0; i < dataInput.get().getPatternCount(); i++) {
-				logP += patternLogLikelihoods[i] * dataInput.get().getPatternWeight(i);
+			for (int i = 0; i < patternCount; i++) {
+				logP += patternLogLikelihoods[i] * data.getPatternWeight(i);
 			}
 		}
 	}
@@ -568,18 +608,21 @@ public class RapidTreeLikelihood extends RapidGenericTreeLikelihood implements E
 						likelihoodCore.calculatePartials(childNum1, childNum2, nodeIndex,
 								mutations[activeMutationsIndex[childNum1]][childNum1],
 								mutations[activeMutationsIndex[childNum2]][childNum2],
-								calcForPatterns[activeIndex[childNum1]][childNum1],
-								calcForPatterns[activeIndex[childNum2]][childNum2],
-								calcForPatterns[activeIndex[nodeIndex]][nodeIndex],
+								liveCount[activeIndex[childNum1]][childNum1],
+								liveCount[activeIndex[childNum2]][childNum2],
+								liveCount[activeIndex[nodeIndex]][nodeIndex],
 								update1 != Tree.IS_CLEAN, update2 != Tree.IS_CLEAN);
 						
-						countwithout+=calcForPatterns[0][0].length;
-						countwith +=4;
-						for (int i = 0; i < calcForPatterns[activeIndex[nodeIndex]][nodeIndex].length; i++) {
-							if (calcForPatterns[activeIndex[nodeIndex]][nodeIndex][i] == -1)
-								break;
-							countwith++;
-						}					
+						if (REPORT_RATIO) {
+							countwithout += calcForPatterns[0][0].length;
+							countwith += 4;
+							int[] forPatterns = calcForPatterns[activeIndex[nodeIndex]][nodeIndex];
+							for (int i = 0; i < forPatterns.length; i++) {
+								if (forPatterns[i] == -1)
+									break;
+								countwith++;
+							}
+						}
 						
 					} catch (Exception e) {
 						System.out.println(e.getMessage());
@@ -596,22 +639,26 @@ public class RapidTreeLikelihood extends RapidGenericTreeLikelihood implements E
 					// No parent this is the root of the beast.tree -
 					// calculate the pattern likelihoods
 
+					// Only the root's own slots carry distinct values: every other pattern
+					// resolved to one of them on the way up. So the integration and the logs
+					// run over stateCount + liveCount slots, not over all patterns.
+					final int rootSlots = stateCount + liveCount[activeIndex[nodeIndex]][nodeIndex];
 					final double[] proportions = m_siteModel.getCategoryProportions(node);
-					likelihoodCore.integratePartials(node.getNr(), proportions, m_fRootPartials);
+					likelihoodCore.integratePartials(node.getNr(), proportions, m_fRootPartials, rootSlots);
 
 					if (constantPattern != null) { // && !SiteModel.g_bUseOriginal) {
-						proportionInvariant = m_siteModel.getProportionInvariant();
-						// some portion of sites is invariant, so adjust root partials for this
-						for (final int i : constantPattern) {
-							m_fRootPartials[i] += proportionInvariant;
-						}
+						throw new UnsupportedOperationException(
+								"proportionInvariant is not supported here: the "
+								+ "correction is per pattern, but patterns share root slots here");
 					}
 
 					double[] rootFrequencies = substitutionModel.getFrequencies();
 					if (rootFrequenciesInput.get() != null) {
 						rootFrequencies = rootFrequenciesInput.get().getFreqs();
 					}
-					likelihoodCore.calculateLogLikelihoods(m_fRootPartials, rootFrequencies, patternLogLikelihoods);
+					likelihoodCore.calculateLogLikelihoods(m_fRootPartials, rootFrequencies,
+							slotLogLikelihoods, rootSlots);
+					rootSlotMap = slot[activeIndex[nodeIndex]][nodeIndex];
 				}
 
 			}
@@ -670,18 +717,21 @@ public class RapidTreeLikelihood extends RapidGenericTreeLikelihood implements E
 						likelihoodCore.calculatePartials(childNum1, childNum2, nodeIndex,
 								mutations[activeMutationsIndex[childNum1]][childNum1],
 								mutations[activeMutationsIndex[childNum2]][childNum2],
-								calcForPatterns[activeIndex[childNum1]][childNum1],
-								calcForPatterns[activeIndex[childNum2]][childNum2],
-								calcForPatterns[activeIndex[nodeIndex]][nodeIndex],
+								liveCount[activeIndex[childNum1]][childNum1],
+								liveCount[activeIndex[childNum2]][childNum2],
+								liveCount[activeIndex[nodeIndex]][nodeIndex],
 								update1 != Tree.IS_CLEAN, update2 != Tree.IS_CLEAN);
 						
-						countwithout+=calcForPatterns[0][0].length;
-						countwith +=4;
-						for (int i = 0; i < calcForPatterns[activeIndex[nodeIndex]][nodeIndex].length; i++) {
-							if (calcForPatterns[activeIndex[nodeIndex]][nodeIndex][i] == -1)
-								break;
-							countwith++;
-						}					
+						if (REPORT_RATIO) {
+							countwithout += calcForPatterns[0][0].length;
+							countwith += 4;
+							int[] forPatterns = calcForPatterns[activeIndex[nodeIndex]][nodeIndex];
+							for (int i = 0; i < forPatterns.length; i++) {
+								if (forPatterns[i] == -1)
+									break;
+								countwith++;
+							}
+						}
 						
 					} catch (Exception e) {
 						System.out.println(e.getMessage());
@@ -698,22 +748,26 @@ public class RapidTreeLikelihood extends RapidGenericTreeLikelihood implements E
 					// No parent this is the root of the beast.tree -
 					// calculate the pattern likelihoods
 
+					// Only the root's own slots carry distinct values: every other pattern
+					// resolved to one of them on the way up. So the integration and the logs
+					// run over stateCount + liveCount slots, not over all patterns.
+					final int rootSlots = stateCount + liveCount[activeIndex[nodeIndex]][nodeIndex];
 					final double[] proportions = m_siteModel.getCategoryProportions(node);
-					likelihoodCore.integratePartials(node.getNr(), proportions, m_fRootPartials);
+					likelihoodCore.integratePartials(node.getNr(), proportions, m_fRootPartials, rootSlots);
 
 					if (constantPattern != null) { // && !SiteModel.g_bUseOriginal) {
-						proportionInvariant = m_siteModel.getProportionInvariant();
-						// some portion of sites is invariant, so adjust root partials for this
-						for (final int i : constantPattern) {
-							m_fRootPartials[i] += proportionInvariant;
-						}
+						throw new UnsupportedOperationException(
+								"proportionInvariant is not supported here: the "
+								+ "correction is per pattern, but patterns share root slots here");
 					}
 
 					double[] rootFrequencies = substitutionModel.getFrequencies();
 					if (rootFrequenciesInput.get() != null) {
 						rootFrequencies = rootFrequenciesInput.get().getFreqs();
 					}
-					likelihoodCore.calculateLogLikelihoods(m_fRootPartials, rootFrequencies, patternLogLikelihoods);
+					likelihoodCore.calculateLogLikelihoods(m_fRootPartials, rootFrequencies,
+							slotLogLikelihoods, rootSlots);
+					rootSlotMap = slot[activeIndex[nodeIndex]][nodeIndex];
 				}
 
 			}
@@ -803,6 +857,9 @@ public class RapidTreeLikelihood extends RapidGenericTreeLikelihood implements E
 			calcForPatterns[0][n.getNr()][0] = -1;
 
 			System.arraycopy(patterns, 0, map[0][n.getNr()], 0, patterns.length);
+			// at a leaf every pattern is already resolved: its slot is its state, or -2
+			System.arraycopy(patterns, 0, slot[0][n.getNr()], 0, patterns.length);
+			liveCount[0][n.getNr()] = 0;
 		} else {
 			getLeaveMutations(n.getLeft());
 			getLeaveMutations(n.getRight());
@@ -832,14 +889,29 @@ public class RapidTreeLikelihood extends RapidGenericTreeLikelihood implements E
 						consensus[activeIndRight][n.getRight().getNr()],
 						consensus[activeInd][n.getNr()], consensus[0][0].length, CONSENSUS_SCALE);
 
-				// copy the left pattern to the new map
-				System.arraycopy(left, 0, map[activeIndex[n.getNr()]][n.getNr()], 0, left.length);
-				calcForPatterns[activeIndex[n.getNr()]][n.getNr()] = new int[dataInput.get().getPatternCount()];
+				// a pattern resolved the same way in both children keeps the child's answer,
+				// so both the decision array and the slot array start as copies of the left
+				final int leftNr = n.getLeft().getNr();
+				final int rightNr = n.getRight().getNr();
+				System.arraycopy(left, 0, map[activeInd][n.getNr()], 0, left.length);
+				System.arraycopy(slot[activeIndLeft][leftNr], 0, slot[activeInd][n.getNr()], 0, left.length);
 
-				updatePatterns(left, right, mutations[activeMutationsIndex[n.getLeft().getNr()]][n.getLeft().getNr()],
-						mutations[activeMutationsIndex[n.getRight().getNr()]][n.getRight().getNr()],
-						calcForPatterns[activeIndex[n.getNr()]][n.getNr()], map[activeIndex[n.getNr()]][n.getNr()],
-						n.getLeft().getNr(), n.getRight().getNr(), n.getNr());
+				// Reuse the slot's array rather than allocating one per node per evaluation.
+				// updatePatterns fills it from the front and terminates with -1, and nothing
+				// reads past the terminator, so whatever is left over does not matter. The
+				// two slots are separate arrays, so the stored state is untouched.
+				int[] forPatterns = calcForPatterns[activeInd][n.getNr()];
+				if (forPatterns == null || forPatterns.length < dataInput.get().getPatternCount()) {
+					forPatterns = new int[dataInput.get().getPatternCount()];
+					calcForPatterns[activeInd][n.getNr()] = forPatterns;
+				}
+
+				liveCount[activeInd][n.getNr()] = updatePatterns(left, right,
+						slot[activeIndLeft][leftNr], slot[activeIndRight][rightNr],
+						mutations[activeMutationsIndex[leftNr]][leftNr],
+						mutations[activeMutationsIndex[rightNr]][rightNr],
+						forPatterns, map[activeInd][n.getNr()], slot[activeInd][n.getNr()],
+						leftNr, rightNr, n.getNr());
 
 			} else {
 				getMutations(n.getLeft());
@@ -882,8 +954,15 @@ public class RapidTreeLikelihood extends RapidGenericTreeLikelihood implements E
 		}
 	}
 
-	private void updatePatterns(int[] left, int[] right, int[] mutations_left, int[] mutations_right, int[] pattern,
-			int[] map, int nodeLeft, int nodeRight, int node) {
+	/**
+	 * Decide which patterns are still live at this node, hand each one a dense slot, and
+	 * record for every live pattern which slot of each child it should be read from.
+	 *
+	 * @return the number of live patterns, so the node's arrays can be sized to it
+	 */
+	private int updatePatterns(int[] left, int[] right, int[] leftSlot, int[] rightSlot,
+			int[] mutations_left, int[] mutations_right, int[] pattern,
+			int[] map, int[] slot, int nodeLeft, int nodeRight, int node) {
 
 		// get the number of leaves below left and right
 		double sumleft = 0.01;
@@ -892,49 +971,51 @@ public class RapidTreeLikelihood extends RapidGenericTreeLikelihood implements E
 		long diffLeft = 0;
 		long diffRight = 0;
 
+		// Resolve the three consensus arrays once. Written inline they are re-read on every
+		// byte, and the JIT cannot hoist them: activeIndex is an int[], and this loop writes
+		// to pattern, map and mutations_left/right, which are also int[], so it has to assume
+		// those writes might alias activeIndex and reload the whole chain each time.
+		final byte[] parentCons = consensus[activeIndex[node]][node];
+		final byte[] leftCons = consensus[activeIndex[nodeLeft]][nodeLeft];
+		final byte[] rightCons = consensus[activeIndex[nodeRight]][nodeRight];
+		final int states = stateCount;
+		final int patterns = left.length;
+
 		int c = 0;
-		for (int i = 0; i < left.length; i++) {
+		for (int i = 0; i < patterns; i++) {
+			final int base = i * states;
 			// check if the consensus patterns differ
 			if (left[i] == right[i]) {
-				if (left[i] == -1) { // no new pattern has been added
+				if (left[i] == -1) { // live in both children, so this node must combine them
 					pattern[c] = i;
+					mutations_left[c] = leftSlot[i];
+					mutations_right[c] = rightSlot[i];
+					slot[i] = states + c;
 					c++;
-					mutations_left[i] = i;
-					mutations_right[i] = i;
-					for (int j = 0; j < stateCount; j++) {
-						int parent = consensus[activeIndex[node]][node][i * stateCount + j];
+					for (int j = 0; j < states; j++) {
+						int parent = parentCons[base + j];
 						if (parent > 0) {
 							// differences stay in quarters and are scaled back once, below
-							diffLeft += Math
-									.abs(parent - consensus[activeIndex[nodeLeft]][nodeLeft][i * stateCount + j]);
-							diffRight += Math
-									.abs(parent - consensus[activeIndex[nodeRight]][nodeRight][i * stateCount + j]);
+							diffLeft += Math.abs(parent - leftCons[base + j]);
+							diffRight += Math.abs(parent - rightCons[base + j]);
 						}
 					}
 				}
+				// otherwise both children resolved it the same way and the copied slot stands
 			} else {
-				for (int j = 0; j < stateCount; j++) {
-					int parent = consensus[activeIndex[node]][node][i * stateCount + j];
+				for (int j = 0; j < states; j++) {
+					int parent = parentCons[base + j];
 					if (parent > 0) {
-						diffLeft += Math.abs(parent - consensus[activeIndex[nodeLeft]][nodeLeft][i * stateCount + j]);
-						diffRight += Math.abs(parent - consensus[activeIndex[nodeRight]][nodeRight][i * stateCount + j]);
+						diffLeft += Math.abs(parent - leftCons[base + j]);
+						diffRight += Math.abs(parent - rightCons[base + j]);
 					}
 				}
 
 				pattern[c] = i;
+				mutations_left[c] = leftSlot[i];
+				mutations_right[c] = rightSlot[i];
+				slot[i] = states + c;
 				c++;
-				if (left[i] != -1) {
-					// get the current pattern for this nodes
-					mutations_left[i] = left[i];
-				} else { // the left edge already has this pattern
-					mutations_left[i] = i;
-				}
-				if (right[i] != -1) {
-					mutations_right[i] = right[i];
-
-				} else { // the right edge already has this pattern
-					mutations_right[i] = i;
-				}
 				map[i] = -1;
 			}
 		}
@@ -943,6 +1024,7 @@ public class RapidTreeLikelihood extends RapidGenericTreeLikelihood implements E
 		sumright += diffRight / (double) CONSENSUS_SCALE;
 		edgeMutations[activeMutationsIndex[nodeLeft]][nodeLeft] = sumleft / 2;
 		edgeMutations[activeMutationsIndex[nodeRight]][nodeRight] = sumright / 2;
+		return c;
 	}
 
 	
@@ -1058,6 +1140,32 @@ public class RapidTreeLikelihood extends RapidGenericTreeLikelihood implements E
 	 * the incubating module is actually present, so a plain JVM falls back instead of failing
 	 * to load. Both implementations produce identical bytes.
 	 */
+	/**
+	 * The vectorised nucleotide core, or null to stay scalar. Loaded by name so that a JVM
+	 * without the incubating vector module never has to resolve the class.
+	 */
+	private SubtreePatternLikelihoodCore4 vectorCore() {
+		if (!useSIMDInput.get()) {
+			return null;
+		}
+		if (!ModuleLayer.boot().findModule("jdk.incubator.vector").isPresent()) {
+			Log.warning("useSIMD requires the JVM option --add-modules jdk.incubator.vector, "
+					+ "computing the partials scalar instead");
+			return null;
+		}
+		try {
+			SubtreePatternLikelihoodCore4 core = (SubtreePatternLikelihoodCore4) Class
+					.forName("mixedemat.likelihood.SubtreePatternLikelihoodCore4Vec", true,
+							SubtreePatternTreeLikelihood.class.getClassLoader())
+					.getDeclaredConstructor().newInstance();
+			Log.warning("partials kernel: " + SubtreePatternLikelihoodCore4Vec.describe());
+			return core;
+		} catch (ReflectiveOperationException | LinkageError e) {
+			Log.warning("could not load the vector partials kernel (" + e + "), using the scalar one");
+			return null;
+		}
+	}
+
 	private void initConsensusMerge() {
 		if (!useSIMDInput.get()) {
 			return;
@@ -1070,7 +1178,7 @@ public class RapidTreeLikelihood extends RapidGenericTreeLikelihood implements E
 		try {
 			consensusMerge = (ConsensusMerge) Class
 					.forName("mixedemat.likelihood.ConsensusMergeVec", true,
-							RapidTreeLikelihood.class.getClassLoader())
+							SubtreePatternTreeLikelihood.class.getClassLoader())
 					.getDeclaredConstructor().newInstance();
 		} catch (ReflectiveOperationException | LinkageError e) {
 			Log.warning("could not load the vector consensus merge (" + e + "), using the scalar one");

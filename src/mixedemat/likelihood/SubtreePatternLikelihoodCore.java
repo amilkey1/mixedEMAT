@@ -8,7 +8,7 @@ import beast.base.evolution.likelihood.LikelihoodCore;
 /**
  * standard likelihood core, uses no caching *
  */
-public class RapidLikelihoodCore extends LikelihoodCore {
+public class SubtreePatternLikelihoodCore extends LikelihoodCore {
 	protected int nrOfStates;
 	protected int nrOfNodes;
 	protected int nrOfPatterns;
@@ -17,6 +17,18 @@ public class RapidLikelihoodCore extends LikelihoodCore {
 	protected int nrOfMatrices;
 
 	protected boolean integrateCategories;
+
+	/**
+	 * Step between consecutive patterns, which is nrOfStates * nrOfMatrices.
+	 *
+	 * <p>The rate categories are interleaved <em>inside</em> a pattern:
+	 * {@code partials[pattern * patternStride + category * nrOfStates + state]}. Both
+	 * kernels loop pattern-outer and category-inner, so this puts everything one pattern
+	 * needs - every state of every category - in one contiguous run. Held the other way
+	 * round, with a category-major block per rate, those same values sat in four blocks
+	 * tens of kilobytes apart and each pattern cost four cache lines on four pages.
+	 */
+	protected int patternStride;
 
 	protected double[][][] partials;
 
@@ -54,123 +66,74 @@ public class RapidLikelihoodCore extends LikelihoodCore {
 	private double scalingThreshold = 1.0E-100;
 	double SCALE = 2;
 
-	public RapidLikelihoodCore(int nrOfStates) {
+	public SubtreePatternLikelihoodCore(int nrOfStates) {
 		this.nrOfStates = nrOfStates;
 	} // c'tor
 
 	protected void calculateStatesPruning(int[] stateIndex, double[] matrices, double[] intermediatePartials) {
 
-		int v;
-		
+		// only the reserved constant slots, patterns 0 .. nrOfStates-1
 		for (int l = 0; l < nrOfMatrices; l++) {
-			v = l * nrOfPatterns * nrOfStates;
-			for (int k = 0; k < nrOfStates; k++) {			
-				int state1 = stateIndex[k];
-				int w = l * matrixSize;
+			final int co = l * nrOfStates;
+			for (int k = 0; k < nrOfStates; k++) {
+				final int state1 = stateIndex[k];
+				final int out = k * patternStride + co;
+				int w = l * matrixSize + state1;
 				for (int i = 0; i < nrOfStates; i++) {
-					intermediatePartials[v] = matrices[w + state1];	
-					v++;
-					w+= nrOfStates;
+					intermediatePartials[out + i] = matrices[w];
+					w += nrOfStates;
 				}
 			}
 		}
 	}
 
 	protected void calculatePartialPruning(double[] partials, double[] matrices, double[] intermediatePartials,
-			int[] calcForPatterns) {
-		
-		double sum;
-		int u,v,w;		
-		
+			int slots) {
+
+		// slots 0..nrOfStates-1 are the constant states, the rest are this node's live
+		// patterns in calcForPatterns order, so the whole range is one contiguous walk
 		for (int l = 0; l < nrOfMatrices; l++) {
-			u = l * nrOfPatterns * nrOfStates;
-			v=u;
-			for (int k = 0; k < nrOfStates; k++) {
-				w = l * matrixSize; // pick the correct matrix index
-				for (int i = 0; i < nrOfStates; i++) {
-					sum = 0.0;
-					for (int j = 0; j < nrOfStates; j++) {
-						sum += matrices[w] * partials[v + j];
-						w++;
-					}
-
-					intermediatePartials[u] = sum;
-					u++;
-				}
-				v += nrOfStates;
-			}
-		}	
-		for (int l = 0; l < nrOfMatrices; l++) {
-			for (int k = 0; k < nrOfPatterns; k++) {
-				if (calcForPatterns[k] == -1) {
-					break;
-				}
-				
-				u = l * nrOfPatterns * nrOfStates + (calcForPatterns[k]) * nrOfStates;
-				v = u;
-				w = 0;
-			
-				w = l * matrixSize;
-				
-
-
-				for (int i = 0; i < nrOfStates; i++) {
-					sum = 0.0;
-					for (int j = 0; j < nrOfStates; j++) {
-						sum += matrices[w] * partials[v + j];
-						w++;
-					}
-					intermediatePartials[u] = sum;
-					u++;
-				}
-				v += nrOfStates;
+			final int co = l * nrOfStates;
+			final int mo = l * matrixSize;
+			for (int k = 0; k < slots; k++) {
+				prunePattern(partials, matrices, intermediatePartials, k * patternStride + co, mo);
 			}
 		}
-		
+	}
 
+	/** One pattern, one category: out[off..] = M * in[off..]. */
+	private void prunePattern(double[] partials, double[] matrices, double[] intermediatePartials, int off, int mo) {
+		int w = mo;
+		for (int i = 0; i < nrOfStates; i++) {
+			double sum = 0.0;
+			for (int j = 0; j < nrOfStates; j++) {
+				sum += matrices[w] * partials[off + j];
+				w++;
+			}
+			intermediatePartials[off + i] = sum;
+		}
 	}
 
 	protected void updatePartials(double[] partials, 
 			double[] intermediatePartials1, double[] intermediatePartials2,
 			int[] mutations1, 
 			int[] mutations2,
-			int[] calcForPatterns) {
-		
+			int liveCount) {
 
-		// calculate the product for the first nrOfStates
-		for (int l = 0; l < nrOfMatrices; l++) {
-			int u = l * nrOfPatterns * nrOfStates;
-			for (int k = 0; k < nrOfStates; k++) {
-				for (int i = 0; i < nrOfStates; i++) {
-					partials[u] = intermediatePartials1[u] * intermediatePartials2[u];
-					u++;
-				}
-			}
-		}	
-		
-		// calculate the product of the two intermediate matrices to get the partials at the parent node
-		for (int m = 0; m < calcForPatterns.length; m++) {
-			if (calcForPatterns[m] == -1) {
-				break;
-			}
-			int mutation1 = mutations1[calcForPatterns[m]];
-			int mutation2 = mutations2[calcForPatterns[m]];
-			int parentMut = calcForPatterns[m];
-			
-						
-			for (int l = 0; l < nrOfMatrices; l++) {
-				int v1 = mutation1 * nrOfStates + l * nrOfPatterns * nrOfStates;
-				int v2 = mutation2 * nrOfStates + l * nrOfPatterns * nrOfStates;
-				int u = parentMut * nrOfStates + l * nrOfPatterns * nrOfStates;
+		// the constant slots line up one to one in both children
+		for (int i = 0; i < nrOfStates * patternStride; i++) {
+			partials[i] = intermediatePartials1[i] * intermediatePartials2[i];
+		}
 
-				for (int i = 0; i < nrOfStates; i++) {
-					partials[u] = intermediatePartials1[v1] * intermediatePartials2[v2];
-					u++;
-					v1++;
-					v2++;
-				}
+		// each live pattern reads the slot its own mutation list points at in each child
+		for (int rank = 0; rank < liveCount; rank++) {
+			final int u = (nrOfStates + rank) * patternStride;
+			final int v1 = mutations1[rank] * patternStride;
+			final int v2 = mutations2[rank] * patternStride;
+			for (int i = 0; i < patternStride; i++) {
+				partials[u + i] = intermediatePartials1[v1 + i] * intermediatePartials2[v2 + i];
 			}
-		}	
+		}
 	}
 	
 
@@ -183,31 +146,26 @@ public class RapidLikelihoodCore extends LikelihoodCore {
 	 */
 	@Override
 	protected void calculateIntegratePartials(double[] inPartials, double[] proportions, double[] outPartials) {
-		
-		int u = 0;
-		int v = 0;
-		for (int k = 0; k < nrOfPatterns; k++) {
+		throw new UnsupportedOperationException("this core integrates over subtree pattern slots, not over the whole pattern axis");
+	}
 
+	protected void calculateIntegratePartials(double[] inPartials, double[] proportions, double[] outPartials,
+			int slots) {
+		// the input is interleaved, so one pattern's whole block is read in one run; the
+		// output stays plain array-of-structs, which is what calculateLogLikelihoods and
+		// the constantPattern indices expect
+		for (int k = 0; k < slots; k++) {
+			final int in = k * patternStride;
+			final int out = k * nrOfStates;
+			final double p0 = proportions[0];
 			for (int i = 0; i < nrOfStates; i++) {
-
-				outPartials[u] = inPartials[v] * proportions[0];
-
-				u++;
-				v++;
+				outPartials[out + i] = inPartials[in + i] * p0;
 			}
-		}
-
-
-		for (int l = 1; l < nrOfMatrices; l++) {
-			u = 0;
-
-			for (int k = 0; k < nrOfPatterns; k++) {
-
+			for (int l = 1; l < nrOfMatrices; l++) {
+				final int src = in + l * nrOfStates;
+				final double pl = proportions[l];
 				for (int i = 0; i < nrOfStates; i++) {
-
-					outPartials[u] += inPartials[v] * proportions[l];
-					u++;
-					v++;
+					outPartials[out + i] += inPartials[src + i] * pl;
 				}
 			}
 		}
@@ -223,8 +181,13 @@ public class RapidLikelihoodCore extends LikelihoodCore {
 	 */
 	@Override
 	public void calculateLogLikelihoods(double[] partials, double[] frequencies, double[] outLogLikelihoods) {
+		throw new UnsupportedOperationException("this core works over subtree pattern slots, not over the whole pattern axis");
+	}
+
+	public void calculateLogLikelihoods(double[] partials, double[] frequencies, double[] outLogLikelihoods,
+			int slots) {
 		int v = 0;
-		for (int k = 0; k < nrOfPatterns; k++) {
+		for (int k = 0; k < slots; k++) {
 
 			double sum = 0.0;
 			for (int i = 0; i < nrOfStates; i++) {
@@ -258,8 +221,10 @@ public class RapidLikelihoodCore extends LikelihoodCore {
 
 		if (integrateCategories) {
 			partialsSize = patternCount * nrOfStates * matrixCount;
+			patternStride = nrOfStates * matrixCount;
 		} else {
 			partialsSize = patternCount * nrOfStates;
+			patternStride = nrOfStates;
 		}
 
 		partials = new double[2][nodeCount][];
@@ -329,14 +294,36 @@ public class RapidLikelihoodCore extends LikelihoodCore {
 	 */
 	@Override
 	public void createNodePartials(int nodeIndex) {
-
-		this.partials[0][nodeIndex] = new double[partialsSize];
-		this.partials[1][nodeIndex] = new double[partialsSize];
+		// start at the constant slots only; grown to fit as the node's live set is known
+		this.partials[0][nodeIndex] = new double[nrOfStates * patternStride];
+		this.partials[1][nodeIndex] = new double[nrOfStates * patternStride];
 	}
 
 	public void createEdgePartials(int nodeIndex){
-		this.edgePartials[0][nodeIndex] = new double[partialsSize];
-		this.edgePartials[1][nodeIndex] = new double[partialsSize];
+		this.edgePartials[0][nodeIndex] = new double[nrOfStates * patternStride];
+		this.edgePartials[1][nodeIndex] = new double[nrOfStates * patternStride];
+	}
+
+	/**
+	 * Make sure a buffer holds at least this many slots. The arrays are sized to what a
+	 * node actually uses rather than to the whole pattern axis, which is the point of the
+	 * dense numbering: a node's working set is its own live patterns, not 3000-odd of them
+	 * scattered through a much larger array.
+	 */
+	private static double[] fit(double[] array, int needed) {
+		return array != null && array.length >= needed ? array : new double[needed];
+	}
+
+	protected void fitPartials(int nodeIndex, int slots) {
+		final int needed = slots * patternStride;
+		partials[currentPartialsIndex[nodeIndex]][nodeIndex] =
+				fit(partials[currentPartialsIndex[nodeIndex]][nodeIndex], needed);
+	}
+
+	protected void fitEdge(int nodeIndex, int slots) {
+		final int needed = slots * patternStride;
+		edgePartials[currentEdgeIndex[nodeIndex]][nodeIndex] =
+				fit(edgePartials[currentEdgeIndex[nodeIndex]][nodeIndex], needed);
 	}
 	
 	
@@ -349,14 +336,22 @@ public class RapidLikelihoodCore extends LikelihoodCore {
 		if (this.partials[0][nodeIndex] == null) {
 			createNodePartials(nodeIndex);
 		}
-		if (partials.length < partialsSize) {
-			int k = 0;
-			for (int i = 0; i < nrOfMatrices; i++) {
-				System.arraycopy(partials, 0, this.partials[0][nodeIndex], k, partials.length);
-				k += partials.length;
+		spread(partials, this.partials[0][nodeIndex]);
+	}
+
+	/**
+	 * Copy one category's worth of partials into every category slot. With the categories
+	 * interleaved these are strided writes, not one block per category.
+	 */
+	private void spread(double[] from, double[] to) {
+		if (from.length < partialsSize) {
+			for (int k = 0; k < nrOfPatterns; k++) {
+				for (int l = 0; l < nrOfMatrices; l++) {
+					System.arraycopy(from, k * nrOfStates, to, k * patternStride + l * nrOfStates, nrOfStates);
+				}
 			}
 		} else {
-			System.arraycopy(partials, 0, this.partials[0][nodeIndex], 0, partials.length);
+			System.arraycopy(from, 0, to, 0, from.length);
 		}
 	}
 	
@@ -456,17 +451,7 @@ public class RapidLikelihoodCore extends LikelihoodCore {
 	 * to repeatedly copy the partials for the different category partitions
 	 */
 	public void setCurrentNodePartials(int nodeIndex, double[] partials) {
-		if (partials.length < partialsSize) {
-			int k = 0;
-			for (int i = 0; i < nrOfMatrices; i++) {
-				System.arraycopy(partials, 0, this.partials[currentPartialsIndex[nodeIndex]][nodeIndex], k,
-						partials.length);
-				k += partials.length;
-			}
-		} else {
-			System.arraycopy(partials, 0, this.partials[currentPartialsIndex[nodeIndex]][nodeIndex], 0,
-					partials.length);
-		}
+		spread(partials, this.partials[currentPartialsIndex[nodeIndex]][nodeIndex]);
 	}
 
 	/**
@@ -481,73 +466,57 @@ public class RapidLikelihoodCore extends LikelihoodCore {
 	 * @param calcForPatterns2
 	 */
 	public void calculatePartials(int nodeIndex1, int nodeIndex2, int nodeIndex3, int[] mutations1,
-			int[] mutations2, int[] calcForPatterns1, int[] calcForPatterns2, int[] calcForPatternsParent,
+			int[] mutations2, int liveCount1, int liveCount2, int liveCountParent,
 			boolean recalculate1, boolean recalculate2) {
-		
-		
+
+		final int slots1 = nrOfStates + liveCount1;
+		final int slots2 = nrOfStates + liveCount2;
+		final int slotsParent = nrOfStates + liveCountParent;
+
 		if (recalculate1) {
+			fitEdge(nodeIndex1, slots1);
 			if (states[nodeIndex1] != null) {
-				calculateStatesPruning(states[nodeIndex1], 
+				calculateStatesPruning(states[nodeIndex1],
 						matrices[currentMatrixIndex[nodeIndex1]][nodeIndex1],
 						edgePartials[currentEdgeIndex[nodeIndex1]][nodeIndex1]);
 			} else {
-				 calculatePartialPruning(partials[currentPartialsIndex[nodeIndex1]][nodeIndex1],
-						matrices[currentMatrixIndex[nodeIndex1]][nodeIndex1], 
-						edgePartials[currentEdgeIndex[nodeIndex1]][nodeIndex1], calcForPatterns1);
+				calculatePartialPruning(partials[currentPartialsIndex[nodeIndex1]][nodeIndex1],
+						matrices[currentMatrixIndex[nodeIndex1]][nodeIndex1],
+						edgePartials[currentEdgeIndex[nodeIndex1]][nodeIndex1], slots1);
 			}
 		}
-		
+
 		if (recalculate2) {
+			fitEdge(nodeIndex2, slots2);
 			if (states[nodeIndex2] != null) {
-				calculateStatesPruning(states[nodeIndex2], 
+				calculateStatesPruning(states[nodeIndex2],
 						matrices[currentMatrixIndex[nodeIndex2]][nodeIndex2],
 						edgePartials[currentEdgeIndex[nodeIndex2]][nodeIndex2]);
-	        } else {
-	        	calculatePartialPruning(partials[currentPartialsIndex[nodeIndex2]][nodeIndex2],
-						matrices[currentMatrixIndex[nodeIndex2]][nodeIndex2], 
-						edgePartials[currentEdgeIndex[nodeIndex2]][nodeIndex2], calcForPatterns2);
-	        }
+			} else {
+				calculatePartialPruning(partials[currentPartialsIndex[nodeIndex2]][nodeIndex2],
+						matrices[currentMatrixIndex[nodeIndex2]][nodeIndex2],
+						edgePartials[currentEdgeIndex[nodeIndex2]][nodeIndex2], slots2);
+			}
 		}
-		
-		updatePartials(partials[currentPartialsIndex[nodeIndex3]][nodeIndex3], 
-				edgePartials[currentEdgeIndex[nodeIndex1]][nodeIndex1], edgePartials[currentEdgeIndex[nodeIndex2]][nodeIndex2],
-				mutations1, mutations2, calcForPatternsParent);		
-		
-		
-		
-//		if (states[nodeIndex1] != null) {
-//			calculateStatesPruning(states[nodeIndex1], 
-//					matrices[currentMatrixIndex[nodeIndex1]][nodeIndex1],
-//					intermediatePartials1);
-//		} else {
-//			 calculatePartialPruning(partials[currentPartialsIndex[nodeIndex1]][nodeIndex1],
-//					matrices[currentMatrixIndex[nodeIndex1]][nodeIndex1], 
-//					intermediatePartials1, calcForPatterns1);
-//		}
-//		
-//		if (states[nodeIndex2] != null) {
-//			calculateStatesPruning(states[nodeIndex2], 
-//					matrices[currentMatrixIndex[nodeIndex2]][nodeIndex2],
-//					intermediatePartials2);
-//        } else {
-//        	calculatePartialPruning(partials[currentPartialsIndex[nodeIndex2]][nodeIndex2],
-//					matrices[currentMatrixIndex[nodeIndex2]][nodeIndex2], 
-//					intermediatePartials2, calcForPatterns2);
-//        }
-//		
-//		updatePartials(partials[currentPartialsIndex[nodeIndex3]][nodeIndex3], 
-//				intermediatePartials1, intermediatePartials2,
-//				mutations1, mutations2, calcForPatternsParent);		
-        
-		// print out all the targets fo mutations1
+
+		fitPartials(nodeIndex3, slotsParent);
+		updatePartials(partials[currentPartialsIndex[nodeIndex3]][nodeIndex3],
+				edgePartials[currentEdgeIndex[nodeIndex1]][nodeIndex1],
+				edgePartials[currentEdgeIndex[nodeIndex2]][nodeIndex2],
+				mutations1, mutations2, liveCountParent);
+
 		if (useScaling) {
-			scalePartials(nodeIndex3);
+			scalePartials(nodeIndex3, slotsParent);
 		}
 	}
 
-	@Override
+	public void integratePartials(int nodeIndex, double[] proportions, double[] outPartials, int slots) {
+		calculateIntegratePartials(partials[currentPartialsIndex[nodeIndex]][nodeIndex], proportions, outPartials,
+				slots);
+	}
+
 	public void integratePartials(int nodeIndex, double[] proportions, double[] outPartials) {
-		calculateIntegratePartials(partials[currentPartialsIndex[nodeIndex]][nodeIndex], proportions, outPartials);
+		throw new UnsupportedOperationException("this core integrates over subtree pattern slots, not over the whole pattern axis");
 	}
 
 	/**
@@ -566,7 +535,7 @@ public class RapidLikelihoodCore extends LikelihoodCore {
 	 *
 	 * @param nodeIndex
 	 */
-	protected void scalePartials(int nodeIndex) {
+	protected void scalePartials(int nodeIndex, int slots) {
 //        int v = 0;
 //    	double [] partials = m_fPartials[m_iCurrentPartialsIndices[nodeIndex]][nodeIndex];
 //        for (int i = 0; i < m_nPatternCount; i++) {
@@ -577,39 +546,28 @@ public class RapidLikelihoodCore extends LikelihoodCore {
 //                }
 //            }
 //        }
-		int u = 0;
+		final double[] nodePartials = partials[currentPartialsIndex[nodeIndex]][nodeIndex];
+		final double[] nodeFactors = scalingFactors[currentPartialsIndex[nodeIndex]][nodeIndex];
 
-		for (int i = 0; i < nrOfPatterns; i++) {
+		// interleaved: a slot's entries are one contiguous block of patternStride
+		for (int i = 0; i < slots; i++) {
+			final int u = i * patternStride;
 
 			double scaleFactor = 0.0;
-			int v = u;
-			for (int k = 0; k < nrOfMatrices; k++) {
-				for (int j = 0; j < nrOfStates; j++) {
-					if (partials[currentPartialsIndex[nodeIndex]][nodeIndex][v] > scaleFactor) {
-						scaleFactor = partials[currentPartialsIndex[nodeIndex]][nodeIndex][v];
-					}
-					v++;
+			for (int j = 0; j < patternStride; j++) {
+				if (nodePartials[u + j] > scaleFactor) {
+					scaleFactor = nodePartials[u + j];
 				}
-				v += (nrOfPatterns - 1) * nrOfStates;
 			}
 
 			if (scaleFactor < scalingThreshold) {
-
-				v = u;
-				for (int k = 0; k < nrOfMatrices; k++) {
-					for (int j = 0; j < nrOfStates; j++) {
-						partials[currentPartialsIndex[nodeIndex]][nodeIndex][v] /= scaleFactor;
-						v++;
-					}
-					v += (nrOfPatterns - 1) * nrOfStates;
+				for (int j = 0; j < patternStride; j++) {
+					nodePartials[u + j] /= scaleFactor;
 				}
-				scalingFactors[currentPartialsIndex[nodeIndex]][nodeIndex][i] = Math.log(scaleFactor);
-
+				nodeFactors[i] = Math.log(scaleFactor);
 			} else {
-				scalingFactors[currentPartialsIndex[nodeIndex]][nodeIndex][i] = 0.0;
+				nodeFactors[i] = 0.0;
 			}
-			u += nrOfStates;
-
 		}
 	}
 

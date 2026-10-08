@@ -1,7 +1,7 @@
 <package name='mixedEMAT' version='0.0.1'>
   <depends on='BEAST.base' atleast='2.7.2'/>
   <depends on='BEAST.app' atleast='2.7.2'/>
-  <!-- RapidTreeLikelihood implements targetedbeast.edgeweights.EdgeWeights, so it can act as
+  <!-- SubtreePatternTreeLikelihood implements targetedbeast.edgeweights.EdgeWeights, so it can act as
        an edge-weight source for the targeted tree operators -->
   <depends on='TargetedBeast' atleast='2.0.0'/>
 
@@ -9,11 +9,11 @@
       <service type="beast.base.core.BEASTInterface">
 
         <provider classname="mixedemat.alignment.ParsimonyFilteredAlignment"/>
-        <provider classname="mixedemat.alignment.RapidAlignment"/>
-        <provider classname="mixedemat.alignment.RapidParsimonyFilteredAlignment"/>
+        <provider classname="mixedemat.alignment.SubtreePatternAlignment"/>
+        <provider classname="mixedemat.alignment.SubtreePatternParsimonyFilteredAlignment"/>
         
         <provider classname="mixedemat.likelihood.EmatLikelihood"/>
-        <provider classname="mixedemat.likelihood.RapidTreeLikelihood"/>
+        <provider classname="mixedemat.likelihood.SubtreePatternTreeLikelihood"/>
 
         <provider classname="mixedemat.operators.MutationTimeOperator"/>
         <provider classname="mixedemat.operators.MutationBranchOperator"/>

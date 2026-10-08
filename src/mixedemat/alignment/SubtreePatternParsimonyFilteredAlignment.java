@@ -9,21 +9,21 @@ import beast.base.evolution.alignment.Alignment;
 import beast.base.evolution.datatype.DataType;
 
 /**
- * The same filtering as ParsimonyFilteredAlignment, but as a RapidAlignment so that
- * TargetedBeast's RapidTreeLikelihood will take it.
+ * The same filtering as ParsimonyFilteredAlignment, but as a SubtreePatternAlignment so that
+ * TargetedBeast's SubtreePatternTreeLikelihood will take it.
  *
- * RapidTreeLikelihood declares its data input as Input&lt;RapidAlignment&gt;, and
- * RapidAlignment reads sequences directly rather than wrapping another alignment, so a
+ * SubtreePatternTreeLikelihood declares its data input as Input&lt;SubtreePatternAlignment&gt;, and
+ * SubtreePatternAlignment reads sequences directly rather than wrapping another alignment, so a
  * ParsimonyFilteredAlignment cannot be handed to it. This subclass fills in the filtered
- * sites and then lets RapidAlignment's own calcPatterns run, which is what appends the
+ * sites and then lets SubtreePatternAlignment's own calcPatterns run, which is what appends the
  * four constant columns its bookkeeping relies on.
  *
  * Only worth using for the informative partition. The EMAT side must stay on
  * ParsimonyFilteredAlignment, since those extra columns would show up there as four more
  * constant patterns carrying real weight.
  */
-@Description("Parsimony filtered alignment in the form RapidTreeLikelihood expects.")
-public class RapidParsimonyFilteredAlignment extends RapidAlignment {
+@Description("Parsimony filtered alignment in the form SubtreePatternTreeLikelihood expects.")
+public class SubtreePatternParsimonyFilteredAlignment extends SubtreePatternAlignment {
 
     public final Input<Alignment> rawAlignmentInput = new Input<>(
             "alignment",
@@ -184,7 +184,7 @@ public class RapidParsimonyFilteredAlignment extends RapidAlignment {
             }
         }
 
-        // RapidAlignment's version, which appends the four constant columns
+        // SubtreePatternAlignment's version, which appends the four constant columns
         calcPatterns();
     }
 }

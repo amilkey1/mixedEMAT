@@ -1,7 +1,7 @@
 package mixedemat.likelihood;
 
 /**
- * The consensus merge from {@link RapidTreeLikelihood}: for every element of two children's
+ * The consensus merge from {@link SubtreePatternTreeLikelihood}: for every element of two children's
  * consensus vectors, average them and clamp to 0, a half or one.
  *
  * <p>Consensus is held in quarters as a byte, so the average-and-clamp is integer: with

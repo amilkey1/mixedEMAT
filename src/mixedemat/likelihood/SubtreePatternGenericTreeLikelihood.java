@@ -12,16 +12,16 @@ import beast.base.evolution.sitemodel.SiteModelInterface;
 import beast.base.evolution.tree.TreeInterface;
 import beast.base.inference.Distribution;
 import beast.base.inference.State;
-import mixedemat.alignment.RapidAlignment;
+import mixedemat.alignment.SubtreePatternAlignment;
 
 
 
 
 
 @Description("Generic tree likelihood adapted by NFM to work with different Alignment type")
-public class RapidGenericTreeLikelihood extends Distribution {
+public class SubtreePatternGenericTreeLikelihood extends Distribution {
     
-    final public Input<RapidAlignment> dataInput = new Input<>("data", "sequence data for the beast.tree", Validate.REQUIRED);
+    final public Input<SubtreePatternAlignment> dataInput = new Input<>("data", "sequence data for the beast.tree", Validate.REQUIRED);
 
     final public Input<TreeInterface> treeInput = new Input<>("tree", "phylogenetic beast.tree with sequence data in the leafs", Validate.REQUIRED);
 
