@@ -1061,7 +1061,7 @@ public class EmatLikelihood extends TreeLikelihood {
 		int mutationCount = mutationStore.getMutationCountAtSite(site);
 		
 		if (mutationCount >= 1) {
-			// TODO: only need to check consistency when there is an internal mutation
+			// only need to check consistency when there is an internal mutation
 			if (siteHasInternalMutation(site)) {
 				// if they are all tip branches, there's no way to break consistency
 				if (!allTipsConsistent(site)) {

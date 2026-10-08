@@ -1,7 +1,6 @@
 package mixedemat.operators;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 
@@ -96,9 +95,9 @@ public class RootStateOperator extends Operator {
 		int nSites = mutationStore.getMutationCountsPerSiteReadOnly().length;
 		
 		// almost every site is eligible
-		// only sites not available are ones with a mutation at exactly time 0
+		// only sites not available are ones with a mutation at exactly time 0 and BOTH children unknown
 		// build list of non eligible sites only to save time
-		Set<Integer> inEligibleSites = MutationMoveController.findRootFlipUpNonEligibleSites(mutationStore, tree); // returns sorted set
+		Set<Integer> inEligibleSites = MutationMoveController.findRootFlipUpNonEligibleSites(mutationStore, tree, likelihoodInput); // returns sorted set
 		int nEligibleSites = nSites - inEligibleSites.size();
 		
 		if (nEligibleSites == 0) {
@@ -136,22 +135,22 @@ public class RootStateOperator extends Operator {
 
 		double tLeft = Randomizer.nextDouble() * gapEndLeft;
 		double tRight = Randomizer.nextDouble() * gapEndRight;
-		
-		// check if proposal is on an unknown branch
-		if (likelihoodInput.get().isUnknownBranch(leftId, site) || (likelihoodInput.get().isUnknownBranch(rightId, site))) {
-			return Double.NEGATIVE_INFINITY;
-		}
 
 		mutationStore.setRootState(site, newRoot);
-		mutationStore.addMutationToNode(leftId, site, newRoot, oldRoot, tLeft);
-		mutationStore.addMutationToNode(rightId, site, newRoot, oldRoot, tRight);
 		
-		int leftNewIndex = mutationStore.getMutationCount(leftId) - 1;
-		int rightNewIndex = mutationStore.getMutationCount(rightId) - 1;
-		
+		// only add the root flip if the branch is not unknown
+		if (!likelihoodInput.get().isUnknownBranch(leftId, site)) {
+			mutationStore.addMutationToNode(leftId, site, newRoot, oldRoot, tLeft);
+		} else {
+			gapEndLeft = 1.0;
+		}
+		if (!likelihoodInput.get().isUnknownBranch(rightId, site)) {
+			mutationStore.addMutationToNode(rightId, site, newRoot, oldRoot, tRight);
+		} else {
+			gapEndRight = 1.0;
+		}
 
-
-		int nEligibleDownAfter = MutationMoveController.findRootFlipDownEligibleSites(mutationStore, tree).size();
+		int nEligibleDownAfter = MutationMoveController.findRootFlipDownEligibleSites(mutationStore, tree, likelihoodInput).size();
 		if (debug) System.err.println("DIAG nEligibleDownAfter=" + nEligibleDownAfter);
 		
 		// Qup = 
@@ -185,7 +184,7 @@ public class RootStateOperator extends Operator {
         MutationStore mutationStore = mutationStoreInput.get();
         TreeInterface tree = treeInput.get();
 
-        List<int[]> eligible = MutationMoveController.findRootFlipDownEligibleSites(mutationStore, tree);
+        List<int[]> eligible = MutationMoveController.findRootFlipDownEligibleSites(mutationStore, tree, likelihoodInput);
 
         if (eligible.isEmpty()) {
             return Double.NEGATIVE_INFINITY; // no root-flip-pattern sites available to collapse
@@ -208,16 +207,26 @@ public class RootStateOperator extends Operator {
         }
 
         // gap bounds as they'll be AFTER removal - needed for the reverse move's Hastings term
+        double gapBAfter = 1.0;
+   
         double gapAAfter = MutationMoveController.gapBeforeEarliestMutation(
                 mutationStore, nodeIdA, site, indexA);
-        double gapBAfter = MutationMoveController.gapBeforeEarliestMutation(
+        
+        // guard against B being unknown
+        if (nodeIdB >= 0) {
+        	gapBAfter = MutationMoveController.gapBeforeEarliestMutation(
                 mutationStore, nodeIdB, site, indexB);
+        }
 
         mutationStore.removeMutation(nodeIdA, indexA);
-        mutationStore.removeMutation(nodeIdB, indexB);
+        
+        if (nodeIdB >= 0) {
+        	mutationStore.removeMutation(nodeIdB, indexB);
+        }
         mutationStore.setRootState(site, restoredRoot);
 
-        int nEligibleUpAfter = MutationMoveController.findRootFlipUpEligibleSites(mutationStore, tree).size();
+        // TODO: why use this and not just reuse root flip non eligible?
+        int nEligibleUpAfter = MutationMoveController.findRootFlipUpEligibleSites(mutationStore, tree, likelihoodInput).size();
 
 		// Qup = 
 		// prob choosing to move up (pUp)
