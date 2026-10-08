@@ -11,10 +11,12 @@ import java.util.Map;
 import java.util.HashMap;
 import java.util.Comparator;
 
+import beast.base.core.Input;
 import beast.base.evolution.tree.Node;
 import beast.base.evolution.tree.TreeInterface;
 import beast.base.util.Randomizer;
 import mixedemat.mutations.MutationStore;
+import mixedemat.likelihood.EmatLikelihood;
 
 // holds functions that handle the mutation branch operator moves
 // helper functions to implement the moves
@@ -282,7 +284,8 @@ public class MutationMoveController {
     // both of root's child branches must have room (gap > 0) to insert new compensating mutation
     // before whatever is already there
     // false if there's an existing mutation at t = 0
-    static List<Integer> findRootFlipUpEligibleSites(MutationStore mutationStore, TreeInterface tree) {
+    static List<Integer> findRootFlipUpEligibleSites(MutationStore mutationStore, TreeInterface tree,
+    		Input<EmatLikelihood> likelihoodInput) {
     	Node root = tree.getRoot();
     	
     	Node leftChild = root.getLeft();
@@ -306,12 +309,16 @@ public class MutationMoveController {
 	    		}
     		}
     		
+    		// exclude sites where both children of root are unknown
+    		if (likelihoodInput.get().isUnknownBranch(leftId, site) && likelihoodInput.get().isUnknownBranch(rightId, site)) {
+    			continue;
+    		}
     		sites.add(site);
     	}
     	return sites;
     }
     
-    static Set<Integer> findRootFlipUpNonEligibleSites(MutationStore mutationStore, TreeInterface tree) {
+    static Set<Integer> findRootFlipUpNonEligibleSites(MutationStore mutationStore, TreeInterface tree, Input<EmatLikelihood> likelihoodInput) {
     	Set<Integer> inEligibleSites = new TreeSet<>(); // in increasing order
     	
     	int leftId = tree.getRoot().getLeft().getNr();
@@ -330,15 +337,26 @@ public class MutationMoveController {
     			}
     		}
     	}
+    	
+    	// check for any sites where both children of root are unknown
+    	// TODO: may be slow
+    	int nSites = mutationStore.getMutationCountsPerSiteReadOnly().length;
+    	for (int site = 0; site < nSites; site++)
+    	    if (likelihoodInput.get().isUnknownBranch(leftId, site) && likelihoodInput.get().isUnknownBranch(rightId, site)) {
+    	    	inEligibleSites.add(site);
+    	}
  
     	return inEligibleSites;
     }
     
     // sites eligible for root state operator's flip down move
-    // TODO: if there's a topology change, a root flip mutation could possibly get stranded
+    // a site is eligible if there's the same mutation on both children
+    // or there's a mutation on one child and the other child is unknown
     // returns {site, nodeIdA, indexA, nodeIdB, indexB}
-    static List<int[]> findRootFlipDownEligibleSites(MutationStore mutationStore, TreeInterface tree) {
+    static List<int[]> findRootFlipDownEligibleSites(MutationStore mutationStore, TreeInterface tree,
+    		Input<EmatLikelihood> likelihoodInput) {
     	int stateCount = 4;
+    	List<int[]> eligible = new ArrayList<>();
     	
     	// bucket key: site * stateCount + toState -> candidates {nodeId, index}
     	Map<Integer, List<int[]>> buckets = new HashMap<>();
@@ -347,12 +365,27 @@ public class MutationMoveController {
     		if (tree.getNode(nodeId).isRoot() || !tree.getNode(nodeId).getParent().isRoot()) {
     			continue;
     		}
+    		
+    		
     		int count = mutationStore.getMutationCount(nodeId);
     		for (int i = 0; i < count; i++) {
     			int site = mutationStore.getSiteIndex(nodeId, i);
     			if (i != earliestMutationIndex(mutationStore, nodeId, site)) {
     				continue; // not eligible for root flip if not earliest mutation (closest to parent)
     			}
+    			
+        		// get sister Id
+    			Node node = tree.getNode(nodeId);
+    			// parent of node is root
+    			
+        		int sisterId = (nodeId == node.getParent().getLeft().getNr()) ?
+        				node.getParent().getRight().getNr() : node.getParent().getLeft().getNr();
+        		// check if that branch is unknown
+        		if (likelihoodInput.get().isUnknownBranch(sisterId, site)) {
+        			// sister is unknown, so the first mutation on this node is eligible
+        			eligible.add(new int[] {site, nodeId, i, -1, -1});
+        			continue;
+        		}
     			
     			byte toState = mutationStore.getToState(nodeId, i);
     			int key = site * stateCount + toState;
@@ -361,7 +394,6 @@ public class MutationMoveController {
     		}
     		
 	    	// look through buckets
-	    	List<int[]> eligible = new ArrayList<>();
 	    	for (Map.Entry<Integer, List<int[]>> entry : buckets.entrySet()) {
 	    		int site = entry.getKey() / stateCount; // get back to site component
 	    		List<int[]> candidates = entry.getValue();
@@ -370,10 +402,10 @@ public class MutationMoveController {
 	    				int[] first = candidates.get(a);
 	    				int[] second = candidates.get(b);
 	    				if (first[0] == second[0]) {
-	    					continue; // candidates can't be on the same branch
+	    					continue; // candidates can't be on the same branch if not equal and one is not unknown
 	    			}
 	    				eligible.add(new int[] {site, first[0], first[1], second[0], second[1]});
-	    		}
+	    			}
 	    		}
 	    	}
 	    	return eligible;
