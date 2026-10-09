@@ -106,6 +106,7 @@ public class MutationTriangleOperator extends Operator {
 	}
 
 	// A -> B: take the child's mutation to the parent and put the revert on the sibling
+	// sibling must be known - if it's not, the situation is already handled by the pushup/pushdown functions
 	private double relocateUp(int site) {
 		TreeInterface tree = treeInput.get();
 		MutationStore mutationStore = mutationStoreInput.get();

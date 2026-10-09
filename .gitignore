@@ -27,3 +27,5 @@ src/beast/mascot/operators/BitFlipBSSVSOperator.java
 .beast/
 *.fasta
 *.nex
+/build-targetedbeast/
+/targetedbeast-source/
