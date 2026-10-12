@@ -142,8 +142,40 @@ public class SubtreePatternTreeLikelihood extends SubtreePatternGenericTreeLikel
 	// scalar unless the incubating vector module is present, see initConsensusMerge()
 	private ConsensusMerge consensusMerge = new ConsensusMerge();
 
+	// scalar unless the incubating vector module is present, see initPatternScan()
+	private PatternScan patternScan = new PatternScan();
+
 	private boolean[] changed;
 	private boolean[] changedChildren;
+
+	/** What getFilthyNodes would have returned for each node, so one walk can do both jobs. */
+	private boolean[] subtreeDirty;
+
+	/**
+	 * The tree's shape as flat arrays, refreshed once per evaluation.
+	 *
+	 * <p>Walking Node objects is expensive out of proportion to the work done at each node:
+	 * getLeft() is children.size() followed by children.get(0), three dependent loads through
+	 * an ArrayList and its backing array, and the nodes themselves are scattered across the
+	 * heap. A profile of a 10000 taxon tree put 84% of the pattern walk in the walk itself
+	 * rather than in anything it computed.
+	 *
+	 * <p>getParent() by contrast is a plain field and getNodesAsArray() hands back the node
+	 * array directly, so the whole shape can be read in one linear scan and everything after
+	 * that is integer indexing. The topology changes every step here, so this is rebuilt
+	 * every evaluation; it is still far cheaper than descending through Node twice.
+	 */
+	private int[] parentOf, leftOf, rightOf, postOrder, dirtyOf, walkStack, updateOf;
+	private double[] heightOf;
+	private int rootNr;
+
+	/**
+	 * The clock rate, read once per evaluation. traverseStrict is the strict clock path, so
+	 * the rate is the same for every branch, but it was being fetched through the branch
+	 * rate model at each of the tree's nodes - twenty thousand virtual calls on a large
+	 * tree, for one value.
+	 */
+	private double strictClockRate;
 
 	private int[] activeIndex;
 	private int[] storedActiveIndex;
@@ -248,6 +280,7 @@ public class SubtreePatternTreeLikelihood extends SubtreePatternGenericTreeLikel
 		liveCount = new int[2][treeInput.get().getNodeCount()];
 		consensus = new byte[2][treeInput.get().getNodeCount()][patterns * stateCount];
 		initConsensusMerge();
+		initPatternScan();
 //        storeMap = new int[treeInput.get().getNodeCount()][patterns];
 
 		activeIndex = new int[treeInput.get().getNodeCount()];
@@ -258,6 +291,15 @@ public class SubtreePatternTreeLikelihood extends SubtreePatternGenericTreeLikel
 
 		changed = new boolean[treeInput.get().getNodeCount()];
 		changedChildren = new boolean[treeInput.get().getNodeCount()];
+		subtreeDirty = new boolean[treeInput.get().getNodeCount()];
+		parentOf = new int[treeInput.get().getNodeCount()];
+		leftOf = new int[treeInput.get().getNodeCount()];
+		rightOf = new int[treeInput.get().getNodeCount()];
+		postOrder = new int[treeInput.get().getNodeCount()];
+		dirtyOf = new int[treeInput.get().getNodeCount()];
+		walkStack = new int[treeInput.get().getNodeCount()];
+		updateOf = new int[treeInput.get().getNodeCount()];
+		heightOf = new double[treeInput.get().getNodeCount()];
 
 		getLeaveMutations(treeInput.get().getRoot());
 
@@ -464,10 +506,12 @@ public class SubtreePatternTreeLikelihood extends SubtreePatternGenericTreeLikel
 		final TreeInterface tree = treeInput.get();
 
 		if (!operatorUpdated) {
+			// when the operator took the updateByOperator path it already refreshed these,
+			// so doing it again here was scanning every node twice per evaluation
+			refreshTopology(tree);
 			Arrays.fill(changed, false);
 			Arrays.fill(changedChildren, false);
-			getFilthyNodes(tree.getRoot());
-			getMutations(tree.getRoot());
+			markAndGetMutationsFlat();
 		}
 
 		operatorUpdated = false;
@@ -478,7 +522,8 @@ public class SubtreePatternTreeLikelihood extends SubtreePatternGenericTreeLikel
 
 		try {
 			if (isStrictClock) {
-				if (traverseStrict(tree.getRoot()) != Tree.IS_CLEAN)
+				strictClockRate = branchRateModel.getRateForBranch(tree.getRoot());
+				if (traverseStrictFlat(tree.getNodesAsArray()) != Tree.IS_CLEAN)
                     calcLogP();
 			} else {
 				if (traverse(tree.getRoot()) != Tree.IS_CLEAN)
@@ -666,6 +711,86 @@ public class SubtreePatternTreeLikelihood extends SubtreePatternGenericTreeLikel
 		return update;
 	}
 	
+	/**
+	 * The strict clock traversal, over the flat topology arrays.
+	 *
+	 * <p>Nothing here descends through Node: the shape, the heights and the per-node dirty
+	 * flags all come from the linear scan in refreshTopology, and a Node is dereferenced
+	 * only where a transition matrix actually has to be rebuilt, or at the root. Children
+	 * precede parents in postOrder, so a node's two child results are already in updateOf
+	 * by the time it is reached.
+	 */
+	protected int traverseStrictFlat(final Node[] nodes) {
+		final double branchRate = strictClockRate;
+
+		for (int k = 0; k < postOrder.length; k++) {
+			final int nodeIndex = postOrder[k];
+			final int parent = parentOf[nodeIndex];
+			int update = (dirtyOf[nodeIndex] | hasDirt);
+
+			if (parent >= 0) {
+				final double branchTime = (heightOf[parent] - heightOf[nodeIndex]) * branchRate;
+				if (update != Tree.IS_CLEAN || branchTime != m_branchLengths[nodeIndex]) {
+					update = updateMatrix(nodes[nodeIndex], nodeIndex, branchRate, branchTime, update);
+				}
+			}
+
+			final int childNum1 = leftOf[nodeIndex];
+			if (childNum1 >= 0) {
+				final int childNum2 = rightOf[nodeIndex];
+				final int update1 = updateOf[childNum1];
+				final int update2 = updateOf[childNum2];
+
+				if (update1 != Tree.IS_CLEAN || update2 != Tree.IS_CLEAN) {
+					likelihoodCore.setNodePartialsForUpdate(nodeIndex);
+					update |= (update1 | update2);
+					if (update >= Tree.IS_FILTHY) {
+						likelihoodCore.setNodeStatesForUpdate(nodeIndex);
+					}
+					if (update1 != Tree.IS_CLEAN) {
+						likelihoodCore.setEdgeForUpdate(childNum1);
+					}
+					if (update2 != Tree.IS_CLEAN) {
+						likelihoodCore.setEdgeForUpdate(childNum2);
+					}
+
+					if (!m_siteModel.integrateAcrossCategories()) {
+						throw new RuntimeException("Error TreeLikelihood 201: Site categories not supported");
+					}
+					likelihoodCore.calculatePartials(childNum1, childNum2, nodeIndex,
+							mutations[activeMutationsIndex[childNum1]][childNum1],
+							mutations[activeMutationsIndex[childNum2]][childNum2],
+							liveCount[activeIndex[childNum1]][childNum1],
+							liveCount[activeIndex[childNum2]][childNum2],
+							liveCount[activeIndex[nodeIndex]][nodeIndex],
+							update1 != Tree.IS_CLEAN, update2 != Tree.IS_CLEAN);
+
+					if (parent < 0) { // the root: turn the partials into pattern log likelihoods
+						final int rootSlots = stateCount + liveCount[activeIndex[nodeIndex]][nodeIndex];
+						final double[] proportions = m_siteModel.getCategoryProportions(nodes[nodeIndex]);
+						likelihoodCore.integratePartials(nodeIndex, proportions, m_fRootPartials, rootSlots);
+
+						if (constantPattern != null) {
+							throw new UnsupportedOperationException(
+									"proportionInvariant is not supported here: the "
+									+ "correction is per pattern, but patterns share root slots here");
+						}
+
+						double[] rootFrequencies = substitutionModel.getFrequencies();
+						if (rootFrequenciesInput.get() != null) {
+							rootFrequencies = rootFrequenciesInput.get().getFreqs();
+						}
+						likelihoodCore.calculateLogLikelihoods(m_fRootPartials, rootFrequencies,
+								slotLogLikelihoods, rootSlots);
+						rootSlotMap = slot[activeIndex[nodeIndex]][nodeIndex];
+					}
+				}
+			}
+			updateOf[nodeIndex] = update;
+		}
+		return updateOf[rootNr];
+	}
+
 	protected int traverseStrict(final Node node) {
 
 		int update = (node.isDirty() | hasDirt);
@@ -673,7 +798,7 @@ public class SubtreePatternTreeLikelihood extends SubtreePatternGenericTreeLikel
 		int nodeIndex = node.getNr();
 
 
-		double branchRate = branchRateModel.getRateForBranch(node);
+		double branchRate = strictClockRate;
 		double branchTime = node.getLength() * branchRate;
 
 		// First update the transition probability matrix(ices) for this branch
@@ -793,8 +918,8 @@ public class SubtreePatternTreeLikelihood extends SubtreePatternGenericTreeLikel
 		operatorUpdated = true;
 		Arrays.fill(changed, false);
 		Arrays.fill(changedChildren, false);
-		getFilthyNodes(treeInput.get().getRoot());
-		getMutations(treeInput.get().getRoot());
+		refreshTopology(treeInput.get());
+		markAndGetMutationsFlat();
 	}
 
 	public void updateByOperatorWithoutNode(int ignore, List<Integer> nodes) {
@@ -866,6 +991,84 @@ public class SubtreePatternTreeLikelihood extends SubtreePatternGenericTreeLikel
 		}
 	}
 
+	/**
+	 * Read the tree's shape into {@link #parentOf} and friends with one linear scan, and
+	 * lay out a visiting order in which children always precede their parent.
+	 *
+	 * <p>Children are recovered from the parent links rather than read through getLeft and
+	 * getRight, so which child lands in leftOf may be the other way round from the Node API.
+	 * Nothing downstream cares: the liveness test is symmetric in the two children, and each
+	 * child's mutations and slot arrays are its own, keyed by node number rather than side.
+	 */
+	private void refreshTopology(TreeInterface tree) {
+		final Node[] nodes = tree.getNodesAsArray();
+		final int n = nodes.length;
+		for (int i = 0; i < n; i++) {
+			final Node node = nodes[i];
+			final Node p = node.getParent();
+			parentOf[i] = p == null ? -1 : p.getNr();
+			dirtyOf[i] = node.isDirty();
+			heightOf[i] = node.getHeight();
+			leftOf[i] = -1;
+			rightOf[i] = -1;
+			if (p == null) {
+				rootNr = i;
+			}
+		}
+		for (int i = 0; i < n; i++) {
+			final int p = parentOf[i];
+			if (p >= 0) {
+				if (leftOf[p] < 0) {
+					leftOf[p] = i;
+				} else {
+					rightOf[p] = i;
+				}
+			}
+		}
+		// fill from the back, so popping a node before pushing its children leaves the
+		// array with every child ahead of its parent
+		int sp = 0;
+		int k = n;
+		walkStack[sp++] = rootNr;
+		while (sp > 0) {
+			final int nr = walkStack[--sp];
+			postOrder[--k] = nr;
+			final int l = leftOf[nr];
+			final int r = rightOf[nr];
+			if (l >= 0) {
+				walkStack[sp++] = l;
+			}
+			if (r >= 0) {
+				walkStack[sp++] = r;
+			}
+		}
+	}
+
+	/** The fused dirty-marking and pattern update, over the flat arrays. */
+	private void markAndGetMutationsFlat() {
+		for (int k = 0; k < postOrder.length; k++) {
+			final int nr = postOrder[k];
+			final int l = leftOf[nr];
+			if (l < 0) { // a tip resolves everything, so nothing propagates from it
+				subtreeDirty[nr] = false;
+				continue;
+			}
+			final int r = rightOf[nr];
+
+			boolean propagate = false;
+			if (subtreeDirty[l] || subtreeDirty[r] || dirtyOf[nr] > 1) {
+				changed[nr] = true;
+				propagate = dirtyOf[nr] != 3;
+			}
+			subtreeDirty[nr] = propagate;
+
+			if (changed[nr]) {
+				updateNodePatterns(nr, l, r, map[activeIndex[l]][l], map[activeIndex[r]][r]);
+			}
+		}
+	}
+
+
 	public int[] getMutations(Node n) {
 		if (n.isLeaf()) {
 			// the active index for leaves is always 0, could be changed to make the arrays
@@ -873,54 +1076,51 @@ public class SubtreePatternTreeLikelihood extends SubtreePatternGenericTreeLikel
 			return map[0][n.getNr()];
 		} else {
 			if (changed[n.getNr()]) {
-				// compare the patterns of the two lineages
-				int[] left = getMutations(n.getLeft());
-				int[] right = getMutations(n.getRight());
-
-				// set this node index to the active index
-				activeIndex[n.getNr()] = 1 - activeIndex[n.getNr()];
-				activeMutationsIndex[n.getLeft().getNr()] = 1 - activeMutationsIndex[n.getLeft().getNr()];
-				activeMutationsIndex[n.getRight().getNr()] = 1 - activeMutationsIndex[n.getRight().getNr()];
-
-				int activeInd = activeIndex[n.getNr()];
-				int activeIndLeft = activeIndex[n.getLeft().getNr()];
-				int activeIndRight = activeIndex[n.getRight().getNr()];
-				consensusMerge.merge(consensus[activeIndLeft][n.getLeft().getNr()],
-						consensus[activeIndRight][n.getRight().getNr()],
-						consensus[activeInd][n.getNr()], consensus[0][0].length, CONSENSUS_SCALE);
-
-				// a pattern resolved the same way in both children keeps the child's answer,
-				// so both the decision array and the slot array start as copies of the left
-				final int leftNr = n.getLeft().getNr();
-				final int rightNr = n.getRight().getNr();
-				System.arraycopy(left, 0, map[activeInd][n.getNr()], 0, left.length);
-				System.arraycopy(slot[activeIndLeft][leftNr], 0, slot[activeInd][n.getNr()], 0, left.length);
-
-				// Reuse the slot's array rather than allocating one per node per evaluation.
-				// updatePatterns fills it from the front and terminates with -1, and nothing
-				// reads past the terminator, so whatever is left over does not matter. The
-				// two slots are separate arrays, so the stored state is untouched.
-				int[] forPatterns = calcForPatterns[activeInd][n.getNr()];
-				if (forPatterns == null || forPatterns.length < dataInput.get().getPatternCount()) {
-					forPatterns = new int[dataInput.get().getPatternCount()];
-					calcForPatterns[activeInd][n.getNr()] = forPatterns;
-				}
-
-				liveCount[activeInd][n.getNr()] = updatePatterns(left, right,
-						slot[activeIndLeft][leftNr], slot[activeIndRight][rightNr],
-						mutations[activeMutationsIndex[leftNr]][leftNr],
-						mutations[activeMutationsIndex[rightNr]][rightNr],
-						forPatterns, map[activeInd][n.getNr()], slot[activeInd][n.getNr()],
-						leftNr, rightNr, n.getNr());
-
+				updateNodePatterns(n.getNr(), n.getLeft().getNr(), n.getRight().getNr(),
+						getMutations(n.getLeft()), getMutations(n.getRight()));
 			} else {
 				getMutations(n.getLeft());
 				getMutations(n.getRight());
 			}
-			// print the left and the right
-
 			return map[activeIndex[n.getNr()]][n.getNr()];
 		}
+	}
+
+	/** The work done at a node whose subtree changed, shared by both walks. */
+	private void updateNodePatterns(int nr, int leftNr, int rightNr, int[] left, int[] right) {
+			// set this node index to the active index
+			activeIndex[nr] = 1 - activeIndex[nr];
+			activeMutationsIndex[leftNr] = 1 - activeMutationsIndex[leftNr];
+			activeMutationsIndex[rightNr] = 1 - activeMutationsIndex[rightNr];
+
+			int activeInd = activeIndex[nr];
+			int activeIndLeft = activeIndex[leftNr];
+			int activeIndRight = activeIndex[rightNr];
+			consensusMerge.merge(consensus[activeIndLeft][leftNr],
+					consensus[activeIndRight][rightNr],
+					consensus[activeInd][nr], consensus[0][0].length, CONSENSUS_SCALE);
+
+			// a pattern resolved the same way in both children keeps the child's answer,
+			// so both the decision array and the slot array start as copies of the left
+			System.arraycopy(left, 0, map[activeInd][nr], 0, left.length);
+			System.arraycopy(slot[activeIndLeft][leftNr], 0, slot[activeInd][nr], 0, left.length);
+
+			// Reuse the slot's array rather than allocating one per node per evaluation.
+			// updatePatterns fills it from the front and terminates with -1, and nothing
+			// reads past the terminator, so whatever is left over does not matter. The
+			// two slots are separate arrays, so the stored state is untouched.
+			int[] forPatterns = calcForPatterns[activeInd][nr];
+			if (forPatterns == null || forPatterns.length < dataInput.get().getPatternCount()) {
+				forPatterns = new int[dataInput.get().getPatternCount()];
+				calcForPatterns[activeInd][nr] = forPatterns;
+			}
+
+			liveCount[activeInd][nr] = updatePatterns(left, right,
+					slot[activeIndLeft][leftNr], slot[activeIndRight][rightNr],
+					mutations[activeMutationsIndex[leftNr]][leftNr],
+					mutations[activeMutationsIndex[rightNr]][rightNr],
+					forPatterns, map[activeInd][nr], slot[activeInd][nr],
+					leftNr, rightNr, nr);
 	}
 
 	public void getConsensusWithoutNode(Node n, int ignore) {
@@ -981,42 +1181,29 @@ public class SubtreePatternTreeLikelihood extends SubtreePatternGenericTreeLikel
 		final int states = stateCount;
 		final int patterns = left.length;
 
-		int c = 0;
-		for (int i = 0; i < patterns; i++) {
-			final int base = i * states;
-			// check if the consensus patterns differ
-			if (left[i] == right[i]) {
-				if (left[i] == -1) { // live in both children, so this node must combine them
-					pattern[c] = i;
-					mutations_left[c] = leftSlot[i];
-					mutations_right[c] = rightSlot[i];
-					slot[i] = states + c;
-					c++;
-					for (int j = 0; j < states; j++) {
-						int parent = parentCons[base + j];
-						if (parent > 0) {
-							// differences stay in quarters and are scaled back once, below
-							diffLeft += Math.abs(parent - leftCons[base + j]);
-							diffRight += Math.abs(parent - rightCons[base + j]);
-						}
-					}
-				}
-				// otherwise both children resolved it the same way and the copied slot stands
-			} else {
-				for (int j = 0; j < states; j++) {
-					int parent = parentCons[base + j];
-					if (parent > 0) {
-						diffLeft += Math.abs(parent - leftCons[base + j]);
-						diffRight += Math.abs(parent - rightCons[base + j]);
-					}
-				}
+		// Which patterns survive is two integer comparisons each and runs over the whole
+		// axis, so it is vectorised; everything after it touches only the survivors, so it
+		// stays scalar. Writing the indices into pattern[] directly means the second pass
+		// reads them back in order with no extra array.
+		final int c = patternScan.select(left, right, pattern, patterns);
 
-				pattern[c] = i;
-				mutations_left[c] = leftSlot[i];
-				mutations_right[c] = rightSlot[i];
-				slot[i] = states + c;
-				c++;
-				map[i] = -1;
+		for (int k = 0; k < c; k++) {
+			final int i = pattern[k];
+			mutations_left[k] = leftSlot[i];
+			mutations_right[k] = rightSlot[i];
+			slot[i] = states + k;
+			// in the both-children-live case map[i] was already -1 from the copy, so this
+			// is unconditional rather than split across the two branches it used to be
+			map[i] = -1;
+
+			final int base = i * states;
+			for (int j = 0; j < states; j++) {
+				final int parent = parentCons[base + j];
+				if (parent > 0) {
+					// differences stay in quarters and are scaled back once, below
+					diffLeft += Math.abs(parent - leftCons[base + j]);
+					diffRight += Math.abs(parent - rightCons[base + j]);
+				}
 			}
 		}
 		pattern[c] = -1;
@@ -1164,6 +1351,22 @@ public class SubtreePatternTreeLikelihood extends SubtreePatternGenericTreeLikel
 			Log.warning("could not load the vector partials kernel (" + e + "), using the scalar one");
 			return null;
 		}
+	}
+
+	/** The vectorised pattern scan, or the scalar one if the vector module is absent. */
+	private void initPatternScan() {
+		if (!useSIMDInput.get() || !ModuleLayer.boot().findModule("jdk.incubator.vector").isPresent()) {
+			return;
+		}
+		try {
+			patternScan = (PatternScan) Class
+					.forName("mixedemat.likelihood.PatternScanVec", true,
+							SubtreePatternTreeLikelihood.class.getClassLoader())
+					.getDeclaredConstructor().newInstance();
+		} catch (ReflectiveOperationException | LinkageError e) {
+			Log.warning("could not load the vector pattern scan (" + e + "), using the scalar one");
+		}
+		Log.warning("pattern scan: " + patternScan.describe());
 	}
 
 	private void initConsensusMerge() {
