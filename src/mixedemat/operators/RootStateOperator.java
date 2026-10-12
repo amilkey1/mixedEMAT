@@ -51,6 +51,10 @@ public class RootStateOperator extends Operator {
 
 	@Override
 	public double proposal() {
+		if (mutationStoreInput.get().dataInput.get().getSiteCount() == 0) {
+			return Double.NEGATIVE_INFINITY;
+		}
+		
 		double pUp = 0.5; // TODO: hard coding for now
 		// pUp is prob of adding a compensating mutation
 		// pDown is prob of removing

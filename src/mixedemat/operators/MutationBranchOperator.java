@@ -42,6 +42,10 @@ public class MutationBranchOperator extends Operator {
 	@Override
 	public double proposal() {
 		TreeInterface tree = treeInput.get();
+		if (mutationStoreInput.get().dataInput.get().getSiteCount() == 0) {
+			return Double.NEGATIVE_INFINITY;
+		}
+		
 		MutationStore mutationStore = mutationStoreInput.get();
 		
 		mutationStoreInput.get().clearTouchedSites();

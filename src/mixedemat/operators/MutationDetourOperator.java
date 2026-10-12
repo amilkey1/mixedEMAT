@@ -41,6 +41,10 @@ public class MutationDetourOperator extends Operator {
 
 	@Override
 	public double proposal() {
+		if (mutationStoreInput.get().dataInput.get().getSiteCount() == 0) {
+			return Double.NEGATIVE_INFINITY;
+		}
+		
 		double pSplit = 0.5; // TODO: hard coding for now
 		boolean split = Randomizer.nextDouble() < pSplit;
 

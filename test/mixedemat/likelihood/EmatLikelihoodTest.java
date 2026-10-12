@@ -133,8 +133,9 @@ public class EmatLikelihoodTest {
                 "frequencies", frequencies("0.4 0.15 0.3 0.15"));
 
         // t1=A (== root state A, no mutation); t2=C (derived) -> MutationStore auto-adds a
-        // single A->C mutation, initialized at relative time 1.0 (i.e. at the tip end of
-        // t2's branch, per MutationStore.addMutationToNode).
+        // single A->C mutation, initialized at some relative time along t2's branch (0 = parent end,
+        // 1 = tip end). The expected value below reads that time back from the store, so it does not
+        // depend on where MutationStore chooses to put it (it used to be 1.0, it is now 0.5).
         Alignment data = alignment("A", "C");
         TreeParser tree = tree(data, "(t1:1.3,t2:0.7):0.0");
 
@@ -162,15 +163,24 @@ public class EmatLikelihoodTest {
         // guard: the test only distinguishes direction if the matrix is asymmetric here
         assertNotEquals(Q[a][c], Q[c][a], 1e-6);
 
-        // root state A; t1 stays A over length 1.3; t2 waits in A for its full length 0.7 (the
-        // mutation sits at relative time 1.0, i.e. right at the tip) then does A->C at the end.
+        // root state A; t1 stays A over length 1.3; t2 waits in A until the mutation at relative time t,
+        // does A->C, and stays in C for the rest of its length 0.7.
+        Node t2 = null;
+        for (Node leaf : tree.getExternalNodes()) {
+            if ("t2".equals(leaf.getID())) {
+                t2 = leaf;
+            }
+        }
+        double t = mutationStore.getMutationTimes(t2.getNr(), 0);
         double[] freq = gtr.getFrequencies();
         double exitA = -Q[a][a];
+        double exitC = -Q[c][c];
         double expected = Math.log(freq[a])                   // root state prior
                 - exitA * 1.3                                 // t1: no event in state A
                 + Math.log(0.7)                                // Jacobian for the mutation's fractional-time storage
-                - exitA * 0.7                                  // t2: waits in A for its full length...
-                + Math.log(Q[a][c])                           // ...then A->C right at the tip
+                - exitA * (t * 0.7)                            // t2: waits in A until the mutation...
+                + Math.log(Q[a][c])                           // ...does A->C...
+                - exitC * ((1.0 - t) * 0.7)                    // ...and stays in C to the tip
                 + paddingLogP(gtr, 1.0, tree);                 // the four padding columns
         assertEquals(expected, likelihood.calculateLogP(), DELTA);
     }

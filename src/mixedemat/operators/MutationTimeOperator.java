@@ -31,6 +31,10 @@ public class MutationTimeOperator extends Operator {
 
 	@Override
 	public double proposal() {
+		if (mutationStoreInput.get().dataInput.get().getSiteCount() == 0) {
+			return Double.NEGATIVE_INFINITY;
+		}
+		
 		if (debug) {
 			attempts++;
 			if (attempts % 100 == 0) {

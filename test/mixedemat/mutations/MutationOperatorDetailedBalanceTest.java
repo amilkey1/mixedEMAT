@@ -517,12 +517,22 @@ public class MutationOperatorDetailedBalanceTest {
                     + " to " + c.maxH + "), but the class fixes every discrete choice and gap");
         }
 
-        // replay the forward outcome x' exactly, then propose from x'
+        // replay the forward outcome x' exactly, then propose from x'. A proposal can depend on more than the
+        // mutations and the seed: the Triangle relocate move picks its site by position in the store's list of
+        // active sites, and that order drifts as proposals are made and restored. So the replay runs the same
+        // history as the forward loop (the same warm-up, then every earlier iteration, each restored) before the
+        // iteration that first produced this class, instead of a different warm-up
         Env back = new Env(operator, stateBuilder, offset);
-        Randomizer.setSeed(SEED_BASE - 2);
+        Randomizer.setSeed(SEED_BASE - 1);
         back.store.store();
         back.op.proposal();
         back.store.restore();
+        for (long it = 0; it < c.firstIteration; it++) {
+            Randomizer.setSeed(seedFor(it));
+            back.store.store();
+            back.op.proposal();
+            back.store.restore();
+        }
         Randomizer.setSeed(seedFor(c.firstIteration));
         back.store.store();
         double replayH = back.op.proposal();

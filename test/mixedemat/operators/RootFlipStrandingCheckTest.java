@@ -137,7 +137,8 @@ public class RootFlipStrandingCheckTest {
 
         MutationStore mutationStore = (MutationStore) idMap.get("mutationStore");
         TreeInterface tree = (TreeInterface) idMap.get("tree");
-        int stillMatchable = MutationMoveController.findRootFlipDownEligibleSites(mutationStore, tree).size();
+        int stillMatchable = MutationMoveController.findRootFlipDownEligibleSites(mutationStore, tree,
+                ((RootStateOperator) idMap.get("RootStateOperator")).likelihoodInput).size();
 
         int netOpen = upAccepts - downAccepts;
         int strandedEstimate = netOpen - stillMatchable;

@@ -45,6 +45,10 @@ public class RootUniformOperator extends Operator {
 
 	@Override
 	public double proposal() {
+		if (mutationStoreInput.get().dataInput.get().getSiteCount() == 0) {
+			return Double.NEGATIVE_INFINITY;
+		}
+		
 		MutationStore mutationStore = mutationStoreInput.get();
 		Tree tree = treeInput.get();
 		

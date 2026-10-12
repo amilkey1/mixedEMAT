@@ -34,6 +34,8 @@ public class ParsimonyFilteredAlignment extends Alignment {
     		
     
     public record BooleanPair(boolean first, boolean second) {}
+    
+    private boolean isPlaceholder = false; // keep track of whether a constant placeholder site was added in case there are no uninformative sites
 
     @Override
     public void initAndValidate() {
@@ -102,6 +104,8 @@ public class ParsimonyFilteredAlignment extends Alignment {
         if (selectedSiteIndices.isEmpty()) {
         	System.out.println(String.format("alignment %s is empty", getID()));
         	
+        	isPlaceholder = true;
+        	
         	// make up a new unknown site
         	this.counts = new ArrayList<>();
         	int unknownState = dataType.getStateCount();
@@ -123,12 +127,6 @@ public class ParsimonyFilteredAlignment extends Alignment {
         // Initialize pattern structures for the selected sites
         filterSites(rawAlignment, selectedSiteIndices);
         
-    }
-    
-    @Override
-    public int getSiteCount() {
-        // Returns 0 if patternWeight is empty
-        return (patternWeight == null || patternWeight.length == 0) ? 0 : super.getSiteCount();
     }
     
     @Override
@@ -204,5 +202,10 @@ public class ParsimonyFilteredAlignment extends Alignment {
 
         // Calculate site pattern frequencies
         calcPatterns();
+    }
+    
+    @Override
+    public int getSiteCount() {
+        return (isPlaceholder || patternWeight == null || patternWeight.length == 0) ? 0 : super.getSiteCount();
     }
 }

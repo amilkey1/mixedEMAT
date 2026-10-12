@@ -472,13 +472,15 @@ public class EmatLikelihood extends TreeLikelihood {
 		m_siteModel.setPropInvariantIsCategory(true); // make sure pinvar 0 category is true; even if no pinvar, this
 												// will still work
 		
+		buildRootToLeafPaths();
+		
 		// If alignment has 0 sites, return 0.0
 		if (dataInput.get() == null || dataInput.get().getPatternCount() == 0
 				|| dataInput.get().getPatternWeight(0) == 0) {
+			logP = 0.0;
 			return logP;
 		}
 		
-		buildRootToLeafPaths();
 
 		EigenDecomposition eigen = substModel.getEigenDecomposition(null);
 

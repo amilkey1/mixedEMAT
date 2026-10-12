@@ -8,6 +8,7 @@ import java.util.List;
 
 import org.junit.Test;
 
+import beast.base.core.Input;
 import beast.base.evolution.alignment.Alignment;
 import beast.base.evolution.alignment.Sequence;
 import beast.base.evolution.branchratemodel.StrictClockModel;
@@ -128,7 +129,7 @@ public class MutationMoveControllerRootFlipTest {
         store.addMutationToNode(t1, 0, (byte) 1, (byte) 0, 0.02);
         store.addMutationToNode(t3, 0, (byte) 1, (byte) 0, 0.03);
 
-        List<int[]> eligible = MutationMoveController.findRootFlipDownEligibleSites(store, tree);
+        List<int[]> eligible = MutationMoveController.findRootFlipDownEligibleSites(store, tree, likelihoodInput(data, tree, store));
 
         assertFalse("t1/t3 are not root's current children, so they must not be found eligible "
                         + "even though they carry a matching tagged pair",
@@ -149,7 +150,7 @@ public class MutationMoveControllerRootFlipTest {
         
         // no eligible root sites to flip down (combine into one new ancestral state) b/c child mutations don't match
 
-        assertTrue(MutationMoveController.findRootFlipDownEligibleSites(store, tree).isEmpty());
+        assertTrue(MutationMoveController.findRootFlipDownEligibleSites(store, tree, likelihoodInput(data, tree, store)).isEmpty());
     }
 
     @Test
@@ -162,7 +163,7 @@ public class MutationMoveControllerRootFlipTest {
         int leftId = tree.getRoot().getLeft().getNr();
         store.addMutationToNode(leftId, 3, (byte) 0, (byte) 1, 0.0); // blocks site 3 specifically b/c time is exactly 0
 
-        List<Integer> eligible = MutationMoveController.findRootFlipUpEligibleSites(store, tree);
+        List<Integer> eligible = MutationMoveController.findRootFlipUpEligibleSites(store, tree, likelihoodInput(data, tree, store));
         assertFalse(eligible.contains(3));
         assertTrue(eligible.contains(0)); // untouched sites remain eligible
     }
@@ -183,6 +184,26 @@ public class MutationMoveControllerRootFlipTest {
         store.addMutationToNode(t1, 0, (byte) 1, (byte) 0, 0.02);
 
         assertTrue(containsNodeIndex(MutationMoveController.findDetourSplitCandidates(store, tree), t1, 0));
+    }
+
+    /**
+     * The root flip finders ask the likelihood which branches are unknown at a site, so they take the same
+     * {@code Input<EmatLikelihood>} the operators hold. Built the way the operator is wired in an analysis, from a
+     * likelihood that is never evaluated here: no tip is unknown, so no branch is.
+     */
+    private Input<EmatLikelihood> likelihoodInput(Alignment data, TreeParser tree, MutationStore store) {
+        JukesCantor jc = new JukesCantor();
+        jc.initAndValidate();
+        SiteModel siteModel = new SiteModel();
+        siteModel.initByName("substModel", jc);
+        StrictClockModel clock = new StrictClockModel();
+        clock.initByName("clock.rate", new RealParameter("1.0"));
+        EmatLikelihood likelihood = new EmatLikelihood();
+        likelihood.initByName("data", data, "tree", tree, "siteModel", siteModel,
+                "branchRateModel", clock, "mutationStore", store, "substitutionModel", jc);
+        RootStateOperator operator = new RootStateOperator();
+        operator.initByName("tree", tree, "mutationStore", store, "weight", 1.0, "likelihood", likelihood);
+        return operator.likelihoodInput;
     }
 
     private double calculateLogP(Alignment data, TreeParser tree, MutationStore store) {
@@ -251,7 +272,7 @@ public class MutationMoveControllerRootFlipTest {
         double logPBefore = calculateLogP(data, tree, store);
         assertTrue("expected a finite logP before any down-move", Double.isFinite(logPBefore));
 
-        List<int[]> eligible = MutationMoveController.findRootFlipDownEligibleSites(store, tree);
+        List<int[]> eligible = MutationMoveController.findRootFlipDownEligibleSites(store, tree, likelihoodInput(data, tree, store));
         assertFalse("t1/t3 must not be eligible -- neither is root's current child, even though "
                         + "the pair matches on every other criterion",
                 containsPair(eligible, t1, 0, t3, 0));

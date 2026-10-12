@@ -50,6 +50,9 @@ public class MutationTriangleOperator extends Operator {
 
 	@Override
 	public double proposal() {
+		if (mutationStoreInput.get().dataInput.get().getSiteCount() == 0) {
+			return Double.NEGATIVE_INFINITY;
+		}
 		mutationStoreInput.get().clearTouchedSites();
 
 		// Two independent move families. The outer choice is symmetric and each family's
