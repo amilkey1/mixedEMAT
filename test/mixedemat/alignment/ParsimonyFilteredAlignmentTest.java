@@ -145,8 +145,9 @@ public class ParsimonyFilteredAlignmentTest {
         ParsimonyFilteredAlignment uninformative = new ParsimonyFilteredAlignment();
         uninformative.setID("uninformative");
         uninformative.initByName("alignment", data, "keepConstant", false, "keepInformative", false);
-        // no real site landed here -- only the empty-selection zero-weight placeholder
-        assertEquals(1, uninformative.getSiteCount());
+        // no real site landed here -- only the empty-selection zero-weight placeholder, which
+        // does not count as a site
+        assertEquals(0, uninformative.getSiteCount());
         assertEquals(0, uninformative.getPatternWeight(0));
     }
 
@@ -174,8 +175,9 @@ public class ParsimonyFilteredAlignmentTest {
         ParsimonyFilteredAlignment uninformative = new ParsimonyFilteredAlignment();
         uninformative.setID("uninformative");
         uninformative.initByName("alignment", data, "keepConstant", false, "keepInformative", false);
-        // nothing real landed here -- only the empty-selection zero-weight placeholder
-        assertEquals(1, uninformative.getSiteCount());
+        // nothing real landed here -- only the empty-selection zero-weight placeholder, which
+        // does not count as a site
+        assertEquals(0, uninformative.getSiteCount());
         assertEquals(0, uninformative.getPatternWeight(0));
     }
 
@@ -204,8 +206,10 @@ public class ParsimonyFilteredAlignmentTest {
     public void emptySelectionYieldsZeroWeightPlaceholder() {
         // All three sites are constant (the '-' and 'N' are ignored), so asking for
         // informative variable sites selects none. For an empty selection the class
-        // inserts a single placeholder site whose pattern weight is 0, so the filtered
-        // alignment contributes nothing to the likelihood.
+        // inserts a single placeholder pattern whose weight is 0, so the filtered
+        // alignment contributes nothing to the likelihood. The placeholder is not a site,
+        // so getSiteCount() is 0, which is also what stops MutationStore and the mutation
+        // operators from treating it as a real site.
         Sequence t1 = new Sequence("t1", "AAN");
         Sequence t2 = new Sequence("t2", "AAA");
         Sequence t3 = new Sequence("t3", "A-A");
@@ -228,8 +232,8 @@ public class ParsimonyFilteredAlignmentTest {
                 "keepConstant", false,
                 "keepInformative", true);
 
-        // No real site matched: only the single zero-weight placeholder remains.
-        assertEquals(1, filtered.getSiteCount());
+        // No real site matched: only the single zero-weight placeholder pattern remains.
+        assertEquals(0, filtered.getSiteCount());
         assertEquals(1, filtered.getPatternCount());
         assertEquals(0, filtered.getPatternWeight(0));
     }

@@ -21,15 +21,20 @@ import mixedemat.likelihood.EmatLikelihood;
 import mixedemat.operators.MutationTriangleOperator;
 
 /**
- * Targeted, deterministic repro for the pushMutationDown/pushMutationUp reversibility bug found
- * by code review while investigating the live "mutation count keeps growing" bug report on the
- * real MPOX empirical run: pushMutationDown only checked isUnknownBranch(parentNodeId, site), but
- * pushMutationUp checks isUnknownBranch(child1, site) || isUnknownBranch(child2, site). Since
- * isUnknown(parent) = isUnknown(child1) && isUnknown(child2), whenever exactly one child is
- * unknown and the other is known, the parent itself reads as KNOWN -- pushMutationDown's old guard
- * passed, letting it merge two child-branch mutations onto the parent, but that merge's exact
- * reverse (pushMutationUp splitting the parent mutation back onto the same two children) always
- * rejects (one child is unknown), making the merge a one-way, irreversible transition.
+ * Targeted, deterministic test of the pushMutationDown/pushMutationUp reversibility when exactly
+ * one child of a node is unknown at a site.
+ *
+ * History: isUnknown(parent) = isUnknown(child1) && isUnknown(child2), so when exactly one child
+ * is unknown the parent itself reads as KNOWN. pushMutationDown used to merge two child-branch
+ * mutations onto such a parent while the exact reverse (pushMutationUp splitting back onto both
+ * children) always rejected, making the merge a one-way transition that let the mutation count
+ * grow on the real MPOX run. The first fix made pushMutationDown reject that case.
+ *
+ * Current design: an unknown child carries no mutation, so the known child's mutation alone moves
+ * between the child and the parent. pushMutationDown ("single-child candidate") moves the known
+ * child's first mutation up onto the parent branch, and pushMutationUp puts the parent's last
+ * mutation back onto the known child alone, so the two moves are each other's reverse. The test
+ * checks that, and that the unknown child never ends up carrying a mutation.
  *
  * Tree: ((A,B),C) -- A is missing data at the site in question (unknown leaf), B has real data
  * (known leaf), so the "AB" internal node is KNOWN (isUnknown(AB) = isUnknown(A) && isUnknown(B)
@@ -39,7 +44,7 @@ import mixedemat.operators.MutationTriangleOperator;
 public class TriangleUnknownChildAsymmetryReproTest {
 
     @Test
-    public void pushMutationDownRejectsWhenOneChildUnknownEvenThoughParentIsKnown() throws Exception {
+    public void pushDownAndPushUpAreReversibleWhenOneChildUnknown() throws Exception {
         // site 0: A missing, B and C both state 0 (constant modulo the missing tip) -- lands in
         // the uninformative/EMAT-handled partition. A second, fully-constant site keeps the
         // alignment/likelihood machinery happy with more than one pattern.
@@ -87,37 +92,49 @@ public class TriangleUnknownChildAsymmetryReproTest {
                         + "condition the bug needs",
                 likelihood.isUnknownBranch(nodeAB.getNr(), site));
 
-        // seed matching mutations directly on branch-A and branch-B for this site so
-        // findEligibleDownMoveCandidates finds a real merge candidate
-        mutationStore.addMutationToNode(nodeA.getNr(), site, (byte) 0, (byte) 1, 0.5);
+        // an unknown tip carries no mutation: seed one on the known branch B only
         mutationStore.addMutationToNode(nodeB.getNr(), site, (byte) 0, (byte) 1, 0.5);
-        assertEquals(1, mutationStore.getMutationCount(nodeA.getNr()));
+        assertEquals(0, mutationStore.getMutationCount(nodeA.getNr()));
         assertEquals(1, mutationStore.getMutationCount(nodeB.getNr()));
+        assertEquals(0, mutationStore.getMutationCount(nodeAB.getNr()));
 
         MutationTriangleOperator triangleOp = new MutationTriangleOperator();
         triangleOp.initByName("tree", tree, "mutationStore", mutationStore, "likelihood", likelihood, "weight", 1.0);
 
         Method pushDown = MutationTriangleOperator.class.getDeclaredMethod("pushMutationDown", double.class);
         pushDown.setAccessible(true);
+        Method pushUp = MutationTriangleOperator.class.getDeclaredMethod("pushMutationUp", double.class);
+        pushUp.setAccessible(true);
 
-        double result = (double) pushDown.invoke(triangleOp, 0.5);
+        // each move picks a random site, and the other site has nothing eligible (-Infinity
+        // with nothing changed), so try until site 0 comes up. B alone is the only candidate there
+        double down = retryUntilFinite(pushDown, triangleOp);
+        assertTrue("pushMutationDown must merge B's mutation onto the known parent AB when its "
+                        + "sister A is unknown, got Hastings ratio " + down,
+                !Double.isInfinite(down) && !Double.isNaN(down));
+        assertEquals("the unknown child must never carry a mutation",
+                0, mutationStore.getMutationCount(nodeA.getNr()));
+        assertEquals("B's mutation must have left B", 0, mutationStore.getMutationCount(nodeB.getNr()));
+        assertEquals("the mutation must now sit on the parent AB", 1, mutationStore.getMutationCount(nodeAB.getNr()));
 
-        assertTrue("with the fix, pushMutationDown must reject (return -Infinity) merging A+B's "
-                        + "mutations onto the known parent AB, because A is unknown and the exact "
-                        + "reverse (pushMutationUp splitting back onto A+B) would always reject -- "
-                        + "got finite Hastings ratio " + result + " instead",
-                Double.isInfinite(result) && result < 0);
+        // the reverse move must be available: it puts the mutation back onto B alone
+        double up = retryUntilFinite(pushUp, triangleOp);
+        assertTrue("pushMutationUp must be able to undo the merge, got Hastings ratio " + up,
+                !Double.isInfinite(up) && !Double.isNaN(up));
+        assertEquals("the unknown child must never carry a mutation",
+                0, mutationStore.getMutationCount(nodeA.getNr()));
+        assertEquals("the mutation must be back on B", 1, mutationStore.getMutationCount(nodeB.getNr()));
+        assertEquals("the parent AB must be empty again", 0, mutationStore.getMutationCount(nodeAB.getNr()));
+    }
 
-        // the (rejected) proposal must not have mutated state -- mirrors what MCMC.propagateState
-        // guarantees by never calling calculateLogP()/accepting after a -Infinity proposal, but
-        // MutationStore itself doesn't auto-rollback just from the operator returning -Infinity,
-        // so confirm the merge didn't partially apply before the guard's return
-        assertEquals("mutation count on branch A must be untouched by the rejected merge",
-                1, mutationStore.getMutationCount(nodeA.getNr()));
-        assertEquals("mutation count on branch B must be untouched by the rejected merge",
-                1, mutationStore.getMutationCount(nodeB.getNr()));
-        assertEquals("parent branch AB must not have received a merged mutation",
-                0, mutationStore.getMutationCount(nodeAB.getNr()));
+    private double retryUntilFinite(Method move, MutationTriangleOperator op) throws Exception {
+        for (int attempt = 0; attempt < 200; attempt++) {
+            double result = (double) move.invoke(op, 0.5);
+            if (!Double.isInfinite(result)) {
+                return result;
+            }
+        }
+        throw new AssertionError("move " + move.getName() + " returned -Infinity 200 times in a row");
     }
 
     private Node findLeaf(TreeParser tree, String taxon) {

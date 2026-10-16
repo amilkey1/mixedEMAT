@@ -91,6 +91,27 @@ public class EmatLikelihood extends TreeLikelihood {
 	
 	// taxon index of every leaf node
 	private int[] leafTaxonIndex;
+	
+	// to speed up consistency checks
+	private byte[] endStateBuf;
+	private byte[] latestMutationState; // state most recent mutation leaves
+	private int[]stackBuf;
+
+	private int[] parentAccepted;          // parent id of every node in the last accepted state; root is -1
+	private boolean parentAcceptedReady = false;
+	private boolean[] siteAffected;        // sites a topology move could have made inconsistent
+	private int[] affectedList;            // the entries of siteAffected that are true, to clear them cheaply
+	private int affectedCount = 0;
+	private boolean topologyChangedThisProposal = false;
+	private boolean checkAllSites = true;  // full check until the first accepted evaluation (initial state, direct calls in tests)
+
+	// -Demat.shadowCheck=true audits the pruning: it also runs the full check on the sites it skips
+	private static final boolean SHADOW_CHECK = Boolean.getBoolean("emat.shadowCheck");
+	private static final boolean NO_PRUNE = Boolean.getBoolean("emat.noPrune");
+	private long shadowChecks, shadowViolations;
+	private final StringBuilder moveDesc = new StringBuilder(); // audit only: what the current topology proposal did
+	private boolean[] siteWasBad;                               // audit only: sites that were inconsistent in the last accepted state
+	private long unflaggedParentChanges;                        // audit only: parent changes that no node was flagged FILTHY for
 
 	//NFM additions
 
@@ -117,6 +138,13 @@ public class EmatLikelihood extends TreeLikelihood {
 
 	// total sites per state across all patterns, for the root frequency term
 	private int[] totalStateCount;
+	
+	// to speed up consistency check
+	private int[] oldChain;   // scratch: ancestor branches below moved node in last accepted tree
+	private int[] newChain;   // scratch: the same in the proposed tree; needed to only check some mutations
+	
+	private long topoMoves, affectedTotal, fullChecks;
+	private long calcCount = 0;
 
 	@Override
 	public void initAndValidate() {
@@ -149,6 +177,11 @@ public class EmatLikelihood extends TreeLikelihood {
 			branchRateModel = branchRateModelInput.get() != null ? branchRateModelInput.get() : new StrictClockModel();
 		}
 		buildLeafTaxonIndex(); // build this to reuse in the later consistency check
+		
+		if (SHADOW_CHECK) {
+		    Runtime.getRuntime().addShutdownHook(new Thread(() -> System.err.println(
+		        "SHADOW pruned tip-consistency audit: " + shadowChecks + " skipped sites checked, " + shadowViolations + " violations")));
+		}
 	}
 
 	protected void initCore() {
@@ -455,19 +488,17 @@ public class EmatLikelihood extends TreeLikelihood {
 		}
 		return taxonIndex;
 	}
-	
-	// did the tree's topology change
-	private boolean topologyChanged() {
-		for (Node node : treeInput.get().getNodesAsArray()) {
-			if (node.isDirty() == Tree.IS_FILTHY) {
-				return true;
-			}
-		}
-		return false;
-	}
 
 	@Override
 	public double calculateLogP() {
+		if (++calcCount % 100000 == 0) {
+		    System.err.println("calls " + calcCount + ", topology moves " + topoMoves
+		        + ", mean affected sites " + (double) affectedTotal / Math.max(1, topoMoves)
+		        + ", traversals " + fullChecks + " (" + (double) fullChecks / Math.max(1, topoMoves) + " per move)");
+		}
+		
+		
+		
 		SubstitutionModel substModel = substModelInput.get();
 		m_siteModel.setPropInvariantIsCategory(true); // make sure pinvar 0 category is true; even if no pinvar, this
 												// will still work
@@ -1378,6 +1409,11 @@ public class EmatLikelihood extends TreeLikelihood {
 	public boolean requiresRecalculation() {
 		// check if MutationStore changed
 		MutationStore mutationStore = mutationStoreInput.get();
+		
+		if (!parentAcceptedReady) {
+		    refreshParentAccepted();
+		    parentAcceptedReady = true;
+		}
 
 		// anything the base class reports is the tree, the clock or the model, all of
 		// which the constant baseline is built from
@@ -1400,8 +1436,134 @@ public class EmatLikelihood extends TreeLikelihood {
 				noUnknownTraversalNeeded = false;
 			}
 		}
+		
+		topologyChangedThisProposal = false;
+		clearAffected();                                   // marks belong to this proposal only
+		if (SHADOW_CHECK) {
+		    moveDesc.setLength(0);
+		}
 
+		for (Node nd : treeInput.get().getNodesAsArray()) {
+		    int parentNow = nd.isRoot() ? -1 : nd.getParent().getNr();
+		    if (parentNow == parentAccepted[nd.getNr()]) {
+		        continue;
+		    }
+		    topologyChangedThisProposal = true;
+
+		    int oldLen = 0, newLen = 0;
+		    int nodeCount = parentAccepted.length;
+		    for (int a = parentAccepted[nd.getNr()]; a >= 0 && parentAccepted[a] >= 0 && oldLen < nodeCount; a = parentAccepted[a]) {
+		        oldChain[oldLen++] = a;
+		    }
+		    for (Node a = nd.getParent(); a != null && !a.isRoot() && newLen < nodeCount; a = a.getParent()) {
+		        newChain[newLen++] = a.getNr();
+		    }
+
+		    int fullOldLen = oldLen, fullNewLen = newLen;       // audit only: lengths before peeling
+
+		    // the chains meet and share everything above that point; peel off the shared top
+		    while (oldLen > 0 && newLen > 0 && oldChain[oldLen - 1] == newChain[newLen - 1]) {
+		        oldLen--;
+		        newLen--;
+		    }
+
+		    if (SHADOW_CHECK) {
+		        moveDesc.append(" [f=").append(nd.getNr())
+		            .append(" oldParent=").append(parentAccepted[nd.getNr()])
+		            .append(" newParent=").append(nd.isRoot() ? -1 : nd.getParent().getNr())
+		            .append(" oldChain=").append(java.util.Arrays.toString(java.util.Arrays.copyOf(oldChain, fullOldLen)))
+		            .append(" newChain=").append(java.util.Arrays.toString(java.util.Arrays.copyOf(newChain, fullNewLen)))
+		            .append(" marked(old/new)=").append(oldLen).append("/").append(newLen).append("]");
+		    }
+		    for (int i = 0; i < oldLen; i++) markSitesOnBranch(oldChain[i]);
+		    for (int i = 0; i < newLen; i++) markSitesOnBranch(newChain[i]);
+		}
+		
+		if (topologyChangedThisProposal) {                 // once per proposal, not once per filthy node
+		    topoMoves++;
+		    affectedTotal += affectedCount;
+		}
+		
 		return otherDirty || mutationStore.somethingIsDirty();
+	}
+	
+	private void clearAffected() {
+	    for (int i = 0; i < affectedCount; i++) {
+	        siteAffected[affectedList[i]] = false;
+	    }
+	    affectedCount = 0;
+	}
+	
+	private void markSitesOnBranch(int nodeId) {
+		MutationStore mutationStore = mutationStoreInput.get();
+		for (int i = 0, c = mutationStore.getMutationCount(nodeId); i < c; i++) {
+			int site = mutationStore.getSiteIndex(nodeId, i);
+	        if (!siteAffected[site]) {
+	            siteAffected[site] = true;
+	            affectedList[affectedCount++] = site;
+	        }
+		}
+	}
+	
+	private void refreshParentAccepted() {
+	    for (Node n : treeInput.get().getNodesAsArray()) {
+	        parentAccepted[n.getNr()] = n.isRoot() ? -1 : n.getParent().getNr();
+	    }
+	}
+	
+	@Override
+	protected void accept() {
+	    if (SHADOW_CHECK && parentAcceptedReady) {
+	        // audit: parentAccepted is still the previous accepted tree here. every node whose parent differs
+	        // from it should have been flagged FILTHY by the operator; report the ones that were not
+	        for (Node n : treeInput.get().getNodesAsArray()) {
+	            int now = n.isRoot() ? -1 : n.getParent().getNr();
+	            if (now != parentAccepted[n.getNr()] && (n.isDirty() & Tree.IS_FILTHY) == 0) {
+	                unflaggedParentChanges++;
+	                if (unflaggedParentChanges <= 20) {
+	                    System.err.println("UNFLAGGED PARENT CHANGE: node " + n.getNr()
+	                        + " parentAccepted=" + parentAccepted[n.getNr()] + " parentNow=" + now
+	                        + " dirtyFlag=" + n.isDirty() + " topologyChangedThisProposal=" + topologyChangedThisProposal
+	                        + " move=" + moveDesc);
+	                }
+	            }
+	        }
+	    }
+	    if (!parentAcceptedReady || topologyChangedThisProposal) {
+	        refreshParentAccepted();
+	        parentAcceptedReady = true;
+	    }
+	    checkAllSites = false;     // after first iteration only affected sites need the check
+
+	    if (SHADOW_CHECK) {
+	        // audit: after every accepted proposal, run the full check on every site and report each site that
+	        // is newly inconsistent. moveDesc / topologyChangedThisProposal / store dirtiness then describe the
+	        // proposal that created the problem
+	        MutationStore auditStore = mutationStoreInput.get();
+	        int auditSites = dataInput.get().getSiteCount();
+	        for (int site = 0; site < auditSites; site++) {
+	            boolean bad = !fullSiteCheck(site);
+	            if (bad && !siteWasBad[site]) {
+	                System.err.println("ACCEPTED INCONSISTENT: site " + site
+	                    + " topologyChanged=" + topologyChangedThisProposal
+	                    + " storeDirty=" + auditStore.somethingIsDirty()
+	                    + " mutationCount=" + auditStore.getMutationCountAtSite(site)
+	                    + " rootState=" + auditStore.getRootState(site)
+	                    + " move=" + moveDesc);
+	            }
+	            siteWasBad[site] = bad;
+	        }
+	    }
+	    super.accept();
+	}
+	
+	private boolean topologyChanged() {
+		for (Node node : treeInput.get().getNodesAsArray()) {
+			if ((node.isDirty() & Tree.IS_FILTHY) != 0) {
+				return true;
+			}
+		}
+		return false;
 	}
 	
 	public boolean isUnknownBranch(int nodeId, int site) {
@@ -1472,69 +1634,129 @@ public class EmatLikelihood extends TreeLikelihood {
 	}
 
 	private boolean allTipsConsistent(int site) {
-		MutationStore mutationStore = mutationStoreInput.get();
-		int[] counts = mutationStore.getMutationCountsPerSiteReadOnly();
-		
-		// only check sites with internal mutations because no mutations 
-		// or tip mutations only can't have consistency broken from a topology move
-			if (counts[site] > 0 && siteHasInternalMutation(site)
-					&& !tipsConsistentForSite(site, mutationStore.getRootState(site))) {
-				return false;
-		}
-		return true;
+	    if (!NO_PRUNE && !checkAllSites && !siteAffected[site]) {
+	        if (SHADOW_CHECK) {                       // audit: the skipped site should still be consistent
+	            shadowChecks++;
+	            if (!fullSiteCheck(site)) {
+	                shadowViolations++;
+	                if (shadowViolations <= 20) {
+	                    MutationStore ms = mutationStoreInput.get();
+	                    int filthy = 0;
+	                    for (Node n : treeInput.get().getNodesAsArray()) {
+	                        if ((n.isDirty() & Tree.IS_FILTHY) != 0) filthy++;
+	                    }
+	                    StringBuilder sb = new StringBuilder();
+	                    int[] br = ms.getMutationBranchesAtSiteReadOnly(site);
+	                    for (int i = 0, c = ms.getMutationCountAtSite(site); i < c; i++) {
+	                        Node bn = treeInput.get().getNode(br[i]);
+		                        sb.append(br[i]).append("(parentNow=").append(bn.isRoot() ? -1 : bn.getParent().getNr())
+		                            .append(",parentAccepted=").append(parentAccepted[br[i]]).append(") ");
+	                    }
+	                    Node rootNow = treeInput.get().getRoot();
+		                    StringBuilder rootKids = new StringBuilder();         // root children in the last accepted tree
+		                    int rootAccepted = -1;
+		                    for (int i = 0; i < parentAccepted.length; i++) {
+		                        if (parentAccepted[i] < 0) rootAccepted = i;
+		                    }
+		                    for (int i = 0; i < parentAccepted.length; i++) {
+		                        if (parentAccepted[i] == rootAccepted) rootKids.append(i).append(' ');
+		                    }
+		                    System.err.println("SHADOW violation: site " + site
+		                        + " move=" + moveDesc
+		                        + " rootNow=" + rootNow.getNr() + " rootChildrenNow=[" + rootNow.getLeft().getNr() + "," + rootNow.getRight().getNr() + "]"
+		                        + " rootAccepted=" + rootAccepted + " rootChildrenAccepted=[" + rootKids + "]"
+	                        + " topologyChanged=" + topologyChangedThisProposal
+	                        + " filthyNodes=" + filthy
+	                        + " storeDirty=" + ms.somethingIsDirty()
+	                        + " rootNr=" + treeInput.get().getRoot().getNr()
+	                        + " mutationBranches=[" + sb + "]"
+	                        + " siteWasMarked=" + siteAffected[site]);
+	                }
+	            }
+	        }
+	        return true;
+	    }
+	    return fullSiteCheck(site);
+	}
+	
+	private boolean fullSiteCheck(int site) {
+	    MutationStore mutationStore = mutationStoreInput.get();
+	    int[] counts = mutationStore.getMutationCountsPerSiteReadOnly();
+	    fullChecks++;
+	    return !(counts[site] > 0 && siteHasInternalMutation(site)
+	            && !tipsConsistentForSite(site, mutationStore.getRootState(site)));
 	}
 	
 	private void buildLeafTaxonIndex() {
 		TreeInterface tree = treeInput.get();
 		Alignment data = dataInput.get();
+		int nodeCount = tree.getNodeCount();
+		
+		parentAccepted = new int[nodeCount];
+		siteAffected = new boolean[data.getSiteCount()];
+		affectedList = new int[data.getSiteCount()];
+		
 		leafTaxonIndex = new int[tree.getNodeCount()];
 		Arrays.fill(leafTaxonIndex, -1);
 		for (Node leaf : tree.getExternalNodes()) {
 			leafTaxonIndex[leaf.getNr()] = getTaxonIndex(leaf.getID(), data);
 		}
+		
+	    // scratch arrays for tipsConsistentForSite
+	    endStateBuf = new byte[nodeCount];
+	    latestMutationState = new byte[nodeCount];
+	    Arrays.fill(latestMutationState, (byte) -1);   // -1 = no mutation at this site on this branch
+	    stackBuf = new int[nodeCount];
+	    
+	    parentAccepted = new int[nodeCount];
+	    oldChain = new int[nodeCount];
+	    siteWasBad = new boolean[data.getSiteCount()];
+	    newChain = new int[nodeCount];
+	    siteAffected = new boolean[data.getSiteCount()];
+	    affectedList = new int[data.getSiteCount()];
 	}
 	
 	private boolean tipsConsistentForSite(int site, byte recordedRoot) {
-	    Alignment data = dataInput.get();
-	    TreeInterface tree = treeInput.get();
-	    int stateCount = data.getDataType().getStateCount();
-	    int patternIndex = data.getPatternIndex(site);
-
-	    byte[] endState = new byte[tree.getNodeCount()];
-	    ArrayDeque<Node> stack = new ArrayDeque<>();
-	    Node root = tree.getRoot();
-	    endState[root.getNr()] = recordedRoot;
-	    stack.push(root);
-	    while (!stack.isEmpty()) {
-	        Node parent = stack.pop();
-	        for (Node child : parent.getChildren()) {
-	            int id = child.getNr();
-	            endState[id] = lastToStateOnBranch(id, site, endState[parent.getNr()]);
-	            if (child.isLeaf()) {
-	                int code = data.getPattern(leafTaxonIndex[child.getNr()], patternIndex);
-	                if (code < stateCount && code != endState[id]) {
-	                    return false;
-	                }
-	            } else {
-	                stack.push(child);
-	            }
-	        }
-	    }
-	    return true;
-	}
+		MutationStore mutationStore = mutationStoreInput.get();
+		int[] branches = mutationStore.getMutationBranchesAtSiteReadOnly(site);
+		int nMutationsAtSite = mutationStore.getMutationCountAtSite(site);
+		
+		for (int i = 0; i < nMutationsAtSite; i++) {
+			latestMutationState[branches[i]] = lastToStateOnBranch(branches[i], site, (byte) 0);
+		}
+		try {
+			Alignment data = dataInput.get();
+		    TreeInterface tree = treeInput.get();
+		    int stateCount = data.getDataType().getStateCount();
+		    int patternIndex = data.getPatternIndex(site);
 	
-	// call only for sites with an internal branch mutation after topology change
-	// check if a taxon gets orphaned after a topology change
-	private boolean isDerivedTaxonConsistent(int site, byte recordedRoot) {
-		int leafId = derivedTaxonId[site];
-		if (leafId < 0) {
-			return true; // there is no derived taxon
+		    Node root = tree.getRoot();
+		    endStateBuf[root.getNr()] = recordedRoot;
+		    int top = 0;
+		    stackBuf[top++] = root.getNr();
+		    while (top > 0) {
+		    	Node parent = tree.getNode(stackBuf[--top]);
+		        for (Node child : parent.getChildren()) {
+		            int id = child.getNr();
+		            endStateBuf[id] = latestMutationState[id] >= 0 ? latestMutationState[id] : endStateBuf[parent.getNr()];
+		            if (child.isLeaf()) {
+		                int code = data.getPattern(leafTaxonIndex[child.getNr()], patternIndex);
+		                if (code < stateCount && code != endStateBuf[id]) {
+		                    return false;
+		                }
+		            } else {
+		                stackBuf[top++] = id;
+		            }
+		        }
+		    }
+		    return true;
 		}
-		byte state = recordedRoot;
-		for (Node n : getRootToLeafPath(leafId)) {
-			state = lastToStateOnBranch(n.getNr(), site, state);
+		finally {
+	        for (int i = 0; i < nMutationsAtSite; i++) {
+	            latestMutationState[branches[i]] = -1;        // reset
+	        }
 		}
-		return state == derivedTaxonValue[site];
+		
 	}
 
 	// resets per-node path cache
@@ -1668,7 +1890,7 @@ public class EmatLikelihood extends TreeLikelihood {
 		constantLogPValid = storedConstantLogPValid;
 		noUnknownTraversalNeeded = storedNoUnknownTraversalNeeded;
 		totalBranchLength = storedTotalBranchLength;
-
+		
 		// a rejected move leaves these holding what was computed for the proposal that
 		// was thrown away, and the model will not report itself dirty again, so the next
 		// evaluation would go on using them. cheaper to drop them than to store them
