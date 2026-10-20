@@ -66,10 +66,18 @@ public class MutationDetourOperator extends Operator {
 	@Override
 	public void accept() {
 		super.accept();
+//		CountDeltaTally.record("Detour", true, mutationStoreInput.get());
 		if (debug) {
 			if (lastMoveWasSplit) splitAccepts++; else mergeAccepts++;
 		}
 	}
+
+// count-change tally (debugging) disabled; uncomment this method and the CountDeltaTally calls to re-enable
+//	@Override
+//	public void reject(final int reason) {
+//		CountDeltaTally.record("Detour", false, mutationStoreInput.get());
+//		super.reject(reason);
+//	}
 	
 	// split class 1 singleton mutation ex. A --> T becomes A --> I, I --> T
 	// must be on the same branch
@@ -123,6 +131,8 @@ public class MutationDetourOperator extends Operator {
 			seen++;
 		}
 		
+//		if (CountDeltaTally.ENABLED) CountDeltaTally.notePath3(fromState, intermediateState, toState);
+
 		// gap bounded by other mutations at this site on this branch
 		double[] gap = MutationMoveController.findGapBoundsExcluding(mutationStore, nodeId, site,
 				anchorTime, index, -1);

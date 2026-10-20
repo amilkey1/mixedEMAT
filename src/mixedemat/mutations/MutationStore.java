@@ -94,6 +94,8 @@ public class MutationStore extends StateNode {
     public boolean wasTouchedSiteConstant() { return touchedSiteWasConstant; }
     public byte getTouchedSiteOldRootState() { return touchedSiteOldRootState; }
     
+    private boolean undoLogOpen = false;
+    
     // starts true so the very first store() call always takes a real snapshot
     private boolean changedSinceLastStore = true;
 
@@ -360,6 +362,16 @@ public class MutationStore extends StateNode {
 	    System.arraycopy(siteMutationNodeIds[site], 0, storedSiteMutationNodeIds[site], 0, count);
 	}
 	
+	// net change in total mutations since store(), from the branches the current proposal touched (diagnostics only)
+	public int pendingCountDelta() {
+		int delta = 0;
+		for (int k = 0; k < nSavedNodes; k++) {
+			int n = savedNodes[k];
+			delta += mutationCounts[n] - storedMutationCounts[n];
+		}
+		return delta;
+	}
+
 	// accessors
 	public int getMutationCount(int nodeId) {
 		return mutationCounts[nodeId];
@@ -461,6 +473,9 @@ public class MutationStore extends StateNode {
 	public void setEverythingDirty(boolean isDirty) {
 		// TODO Auto-generated method stub
 		super.setSomethingIsDirty(isDirty);
+		if (!isDirty) {
+			undoLogOpen = false; // BEAST calls state.setEverythingDirty(false) after every accept or reject
+		}
 	}
 
 	@Override
@@ -834,6 +849,11 @@ public class MutationStore extends StateNode {
 	
 	@Override
 	protected void store() {
+	    if (undoLogOpen && somethingIsDirty()) {
+	        return;              // second store() in the same proposal (BEAST's storeCalculationNodes) must not wipe the undo list
+	    }
+	    undoLogOpen = true;
+	    
 		for (int k = 0; k < nSavedNodes; k++) {
 			nodeSaved[savedNodes[k]] = false;
 		}
@@ -845,55 +865,11 @@ public class MutationStore extends StateNode {
 		}
 		
 		nSavedSites = 0;
-		
-//		if (!changedSinceLastStore) { // don't need to copy anything
-//			return;
-//		}
-//	    System.arraycopy(mutationCounts, 0, storedMutationCounts, 0, mutationCounts.length);
-//	    System.arraycopy(rootStates, 0, storedRootStates, 0, rootStates.length);
-//	    
-//	    for (int i = 0; i < mutationCounts.length; i++) {
-//	        if (siteIndices[i].length != storedSiteIndices[i].length) {
-//	            storedSiteIndices[i] = new int[siteIndices[i].length];
-//	            storedFromStates[i] = new byte[fromStates[i].length];
-//	            storedToStates[i] = new byte[toStates[i].length];
-//	            storedMutationTimes[i] = new double[mutationTimes[i].length];
-//	        }
-//	        if (pairPartner[i].length != storedPairPartner[i].length) {
-//	        	storedPairPartner[i] = new int[pairPartner[i].length];
-//	        }
-//	        if (rootFlipId[i].length != storedRootFlipId[i].length) {
-//	        	storedRootFlipId[i] = new long[rootFlipId[i].length];
-//	        }
-//	        
-//	        if (crossPairId[i].length != storedCrossPairId[i].length) {
-//	        	storedCrossPairId[i] = new long[crossPairId[i].length];
-//	        }
-//	        
-//	        // only need to copy through number of mutations
-//	        System.arraycopy(siteIndices[i], 0, storedSiteIndices[i], 0, mutationCounts[i]);
-//	        System.arraycopy(fromStates[i], 0, storedFromStates[i], 0, mutationCounts[i]);
-//	        System.arraycopy(toStates[i], 0, storedToStates[i], 0, mutationCounts[i]);
-//	        System.arraycopy(mutationTimes[i], 0, storedMutationTimes[i], 0, mutationCounts[i]);
-//	        System.arraycopy(pairPartner[i], 0, storedPairPartner[i], 0, mutationCounts[i]);
-//	        System.arraycopy(rootFlipId[i], 0, storedRootFlipId[i], 0, mutationCounts[i]);
-//	        System.arraycopy(crossPairId[i], 0, storedCrossPairId[i], 0, mutationCounts[i]);
-//	    }
-//	    System.arraycopy(siteCategory, 0, storedSiteCategory, 0, siteCategory.length);
-//	    System.arraycopy(mutationCountsPerSiteCache, 0, storedMutationCountsPerSiteCache, 0, mutationCountsPerSiteCache.length);
-//
-//	    for (int site = 0; site < mutationCountsPerSiteCache.length; site++) {
-//	    	if (siteMutationNodeIds[site].length != storedSiteMutationNodeIds[site].length) {
-//	    		storedSiteMutationNodeIds[site] = new int[siteMutationNodeIds[site].length];
-//	    	}
-//	    	System.arraycopy(siteMutationNodeIds[site], 0, storedSiteMutationNodeIds[site], 0, mutationCountsPerSiteCache[site]);
-//	    }
-//
-//	    changedSinceLastStore = false;
 	}
 
 	@Override
 	public void restore() {
+		undoLogOpen = false;
 	    for (int k = 0; k < nSavedNodes; k++) {
 	        int n = savedNodes[k];
 	        int count = storedMutationCounts[n];
@@ -918,53 +894,6 @@ public class MutationStore extends StateNode {
 	    nSavedSites = 0;
 	}
 	
-//	@Override
-//	public void restore() {
-//		if (!changedSinceLastStore) { // don't need to copy anything
-//			return;
-//		}
-//	    System.arraycopy(storedMutationCounts, 0, mutationCounts, 0, mutationCounts.length);
-//	    System.arraycopy(storedRootStates, 0, rootStates, 0, rootStates.length);
-//
-//	    for (int i = 0; i < mutationCounts.length; i++) {
-//	        if (siteIndices[i].length != storedSiteIndices[i].length) {
-//	            siteIndices[i] = new int[storedSiteIndices[i].length];
-//	            fromStates[i] = new byte[storedFromStates[i].length];
-//	            toStates[i] = new byte[storedToStates[i].length];
-//	            mutationTimes[i] = new double[storedMutationTimes[i].length];
-//	        }
-//	        if (pairPartner[i].length != storedPairPartner[i].length) {
-//	        	pairPartner[i] = new int[storedPairPartner[i].length];
-//	        }
-//	        if (rootFlipId[i].length != storedRootFlipId[i].length) {
-//	        	rootFlipId[i] = new long[storedRootFlipId[i].length];
-//	        }
-//	        
-//	        if (crossPairId[i].length != storedCrossPairId[i].length) {
-//	        	crossPairId[i] = new long[storedCrossPairId[i].length];
-//	        }
-//	        
-//	        // only need to copy through number of mutations
-//	        System.arraycopy(storedSiteIndices[i], 0, siteIndices[i], 0, storedMutationCounts[i]);
-//	        System.arraycopy(storedFromStates[i], 0, fromStates[i], 0, storedMutationCounts[i]);
-//	        System.arraycopy(storedToStates[i], 0, toStates[i], 0, storedMutationCounts[i]);
-//	        System.arraycopy(storedMutationTimes[i], 0, mutationTimes[i], 0, storedMutationCounts[i]);
-//	        System.arraycopy(storedPairPartner[i], 0, pairPartner[i], 0, storedMutationCounts[i]);
-//	        System.arraycopy(storedRootFlipId[i], 0, rootFlipId[i], 0, storedMutationCounts[i]);
-//	        System.arraycopy(storedCrossPairId[i], 0, crossPairId[i], 0, storedMutationCounts[i]);
-//	    }
-//        System.arraycopy(storedSiteCategory, 0, siteCategory, 0, storedSiteCategory.length);
-//	    System.arraycopy(storedMutationCountsPerSiteCache, 0, mutationCountsPerSiteCache, 0, mutationCountsPerSiteCache.length);
-//
-//	    for (int site = 0; site < mutationCountsPerSiteCache.length; site++) {
-//	    	if (siteMutationNodeIds[site].length != storedSiteMutationNodeIds[site].length) {
-//	    		siteMutationNodeIds[site] = new int[storedSiteMutationNodeIds[site].length];
-//	    	}
-//	    	System.arraycopy(storedSiteMutationNodeIds[site], 0, siteMutationNodeIds[site], 0, storedMutationCountsPerSiteCache[site]);
-//	    }
-//
-//	    changedSinceLastStore = false;
-//	}
 
 	@Override
 	public void accept() {

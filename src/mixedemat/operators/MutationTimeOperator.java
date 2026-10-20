@@ -120,10 +120,18 @@ public class MutationTimeOperator extends Operator {
 	@Override
 	public void accept() {
 		super.accept();
+//		CountDeltaTally.record("Time", true, mutationStoreInput.get());
 		if (debug) {
 			accepts++;
 		}
 	}
+
+// count-change tally (debugging) disabled; uncomment this method and the CountDeltaTally calls to re-enable
+//	@Override
+//	public void reject(final int reason) {
+//		CountDeltaTally.record("Time", false, mutationStoreInput.get());
+//		super.reject(reason);
+//	}
 
 	@Override
 	public List<StateNode> listStateNodes() {

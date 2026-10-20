@@ -32,8 +32,12 @@ public class ParsimonyFilteredAlignment extends Alignment {
     		+ "If true, adds constant sites into the parsimony uninformative set of sites",
     		false);
     		
+    public final Input<String> fullyConstantSitesInput = new Input<>(
+    		"fullyConstantSites",
+    		"send fully constant sites (no unknowns) to emat or felsenstein side",
+    		"emat");
     
-    public record BooleanPair(boolean first, boolean second) {}
+    public record SiteClass(boolean informative, boolean constant, boolean hasUnknown) {}
     
     private boolean isPlaceholder = false; // keep track of whether a constant placeholder site was added in case there are no uninformative sites
 
@@ -45,6 +49,12 @@ public class ParsimonyFilteredAlignment extends Alignment {
         // Check if source alignment exists and contains sites
         if (rawAlignment == null || rawAlignment.getSiteCount() == 0) {
             throw new IllegalArgumentException("Source alignment is null or empty!");
+        }
+        
+        String fullyConstantSites = fullyConstantSitesInput.get();
+        // check fullyConstantSitesInput is emat or felsenstein
+        if (!fullyConstantSites.equals("emat") && !fullyConstantSites.equals("felsenstein")) {
+            throw new IllegalArgumentException("fullyConstantSites must be 'emat' or 'felsenstein', got: " + fullyConstantSites);
         }
         
         // Clear stateCounts inherited from standard Alignment
@@ -80,20 +90,23 @@ public class ParsimonyFilteredAlignment extends Alignment {
         }
 
         for (int site = 0; site < siteCount; site++) {
-        	BooleanPair siteInformation = isSiteInformative(rawAlignment, site, taxonCount, dataType);
-        	// TODO: add non constant sites with unknowns to isSiteInformative
-        	boolean isInformative = siteInformation.first();
-        	boolean isConstant = siteInformation.second();
+        	SiteClass siteInformation = isSiteInformative(rawAlignment, site, taxonCount, dataType);
+        	boolean isInformative = siteInformation.informative();
+        	boolean isConstant = siteInformation.constant();
         	
         	boolean selected;
+        	boolean toFelsenstein = fullyConstantSites.equals("felsenstein");
+        	boolean fullyConstant = isConstant && !siteInformation.hasUnknown();
+        	
         	// if keepConstant and site is constant, add the site
         	// check if sites are informative or uninformative
         	if (keepConstant) {
         		selected = isConstant;
-        	} else {
-        		boolean matchesUninformativeVariable = (keepInformative == isInformative) &&
-        				!isConstant;
-        		selected = matchesUninformativeVariable || (includeConstantSites && isConstant);
+        	} else if (keepInformative) { // felsenstein
+        		selected = isInformative || (fullyConstant && toFelsenstein);
+        	} else { // felsenstein
+        		selected = (!isInformative && !isConstant) ||
+        				(includeConstantSites &&  isConstant && (!fullyConstant || !toFelsenstein));
         	}
         	if (selected) {
         		selectedSiteIndices.add(site);
@@ -135,7 +148,7 @@ public class ParsimonyFilteredAlignment extends Alignment {
         return (patternWeight == null || patternWeight.length == 0) ? 0 : super.getPatternCount();
     }
 
-    private BooleanPair isSiteInformative(Alignment alignment, int siteIndex, int taxonCount, DataType dataType) {
+    private SiteClass isSiteInformative(Alignment alignment, int siteIndex, int taxonCount, DataType dataType) {
         // Count frequencies of observed states at this site, ignoring ambiguous/gap codes
         int maxStateCode = dataType.getStateCount();
         int[] stateCounts = new int[maxStateCode];
@@ -179,7 +192,7 @@ public class ParsimonyFilteredAlignment extends Alignment {
         // tracks unknown subtrees only for constant patterns
         boolean isInformative = !isConstant && (derivedCount > 1 || hasUnknown);
 
-        return new BooleanPair(isInformative, isConstant);
+        return new SiteClass(isInformative, isConstant, hasUnknown);
     }
 
     private void filterSites(Alignment source, List<Integer> siteIndices) {
@@ -192,9 +205,7 @@ public class ParsimonyFilteredAlignment extends Alignment {
 
         for (int siteIdx : siteIndices) {
             int patternIdx = source.getPatternIndex(siteIdx);
-            
-            int[] patternStates = source.getPattern(patternIdx);
-            
+                        
             for (int taxon = 0; taxon < numTaxa; taxon++) {
                 counts.get(taxon).add(source.getPattern(taxon, patternIdx));
             }

@@ -178,9 +178,17 @@ public class RootUniformOperator extends Operator {
 		return logHastingsRatio;
 	}
 
+// count-change tally (debugging) disabled; uncomment this method and the CountDeltaTally calls to re-enable
+//	@Override
+//	public void reject(final int reason) {
+//		CountDeltaTally.record("RootUniform", false, mutationStoreInput.get());
+//		super.reject(reason);
+//	}
+
 	@Override
 	public void accept() {
 		super.accept();
+//		CountDeltaTally.record("RootUniform", true, mutationStoreInput.get());
 		if (debug) {
 			if (lastMoveWasLeftFlip) {
 				leftFlipAccepts++;

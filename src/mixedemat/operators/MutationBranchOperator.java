@@ -97,10 +97,18 @@ public class MutationBranchOperator extends Operator {
 	@Override
 	public void accept() {
 	    super.accept();
+//	    CountDeltaTally.record("Branch", true, mutationStoreInput.get());
 	    if (debug) {
 	    	if (lastMoveWasAdd) addAccepts++; else deleteAccepts++;
 	    }
 	}
+
+// count-change tally (debugging) disabled; uncomment this method and the CountDeltaTally calls to re-enable
+//	@Override
+//	public void reject(final int reason) {
+//	    CountDeltaTally.record("Branch", false, mutationStoreInput.get());
+//	    super.reject(reason);
+//	}
 
 	// add new pair of mutations to random branch and return log-Hastings ratio (prob move / prob reverse move)
 	// must stay within the 2+ class, so can only add if there are at least 2 mutations in existence
@@ -160,7 +168,13 @@ public class MutationBranchOperator extends Operator {
 		// pick an intermediate state that is different from baseState
 		int draw = Randomizer.nextInt(stateCount - 1);
 		byte intermediateState = (byte) (draw < baseState ? draw : draw + 1);
+
+//		kappa-aware intermediate state (uses the rate matrix):
+//		double[] probs = MutationMoveController.stateProposalProbs(likelihoodInput.get(), baseState);
+//		byte intermediateState = MutationMoveController.drawState(probs);
 		
+//		if (CountDeltaTally.ENABLED) CountDeltaTally.notePath3(baseState, intermediateState, baseState);
+
 		// insert the new pair and keep track of the pair added
 		// baseState --> intermediateState --> baseState
 		mutationStore.addMutationPair(nodeId, site, baseState, intermediateState, t1, t2);
@@ -195,18 +209,15 @@ public class MutationBranchOperator extends Operator {
 		// choose a branch to delete (weighted by total tree length) = branch len / tree len
 		// choose that pair (1 / n eligible pairs)
 
-//		double logQAdd = Math.log(pAdd) - Math.log(totalTreeLength) - Math.log(nHigh) // TODO: check through this - what about gap length?
-//				+ Math.log(2.0) - Math.log(gapLength * branchLength) - Math.log(gapLength * branchLength) - Math.log(stateCount - 1);
-//		double logQDelete = Math.log(1 - pAdd) - Math.log(treeLengthWithPairs) - Math.log(totalLocalPairsAfter)
-//				+ Math.log(branchLength);
-		
-//		double logQAdd = Math.log(pAdd) - Math.log(totalTreeLength) - Math.log(nHigh) // TODO: check through this - what about gap length?
-//				+ Math.log(2.0) - Math.log(gapLength) - Math.log(gapLength) - Math.log(stateCount - 1);
-//		double logQDelete = Math.log(1 - pAdd) - Math.log(treeLengthWithPairs) - Math.log(totalLocalPairsAfter)
-//				+ Math.log(branchLength);
+//		double logQAdd = Math.log(pAdd) - Math.log(totalTreeLength) - Math.log(nHigh) + Math.log(branchLength)
+//        + Math.log(2.0) - Math.log(gapLength) - Math.log(stateCount - 1);
+//		double logQDelete = Math.log(1 - pAdd) - Math.log(MutationMoveController.totalPairWeight(eligiblePairsAfter, tree)) + Math.log(branchLength);
 
 		double logQAdd = Math.log(pAdd) - Math.log(totalTreeLength) - Math.log(nHigh) + Math.log(branchLength)
         + Math.log(2.0) - Math.log(gapLength) - Math.log(stateCount - 1);
+//		kappa-aware version of logQAdd:
+//		double logQAdd = Math.log(pAdd) - Math.log(totalTreeLength) - Math.log(nHigh) + Math.log(branchLength)
+//        + Math.log(2.0) - Math.log(gapLength) + Math.log(probs[intermediateState]);
 		double logQDelete = Math.log(1 - pAdd) - Math.log(MutationMoveController.totalPairWeight(eligiblePairsAfter, tree)) + Math.log(branchLength);
 
         return logQDelete - logQAdd;
@@ -244,6 +255,10 @@ public class MutationBranchOperator extends Operator {
 				mutationStore, nodeId, site, gapTime, firstIndex, secondIndex);
 		double gapLengthAfterRemoval = gapAfterRemoval[1] - gapAfterRemoval[0];
 		
+//		kappa-aware only: base and intermediate state of the removed pair
+//		byte baseState = mutationStore.getTrueFromState(nodeId, firstIndex);
+//		byte intermediateState = mutationStore.getToState(nodeId, firstIndex);
+
 		mutationStore.removeMutationPair(nodeId, firstIndex, secondIndex);
 		
 		// log Hastings ratio: log(q(reverse proposal)) - log(q(forward proposal))
@@ -262,23 +277,19 @@ public class MutationBranchOperator extends Operator {
 		// choose a branch to delete (weighted by total tree length) = branch len / tree len
 		// choose that pair (1 / n eligible pairs)
 
+//		double logQDelete = Math.log(1 - pAdd) - Math.log(MutationMoveController.totalPairWeight(eligiblePairs, tree))
+//				+ Math.log(branchLength);
+//		double logQAdd = Math.log(pAdd) - Math.log(totalTreeLength) - Math.log(nHigh)
+//				+ Math.log(2.0) - Math.log(gapLengthAfterRemoval) - Math.log(stateCount - 1) + Math.log(branchLength);
 
-//		double logQDelete = Math.log(1 - pAdd) - Math.log(treeLengthWithPairs) - Math.log(eligiblePairs.size())
-//				+ Math.log(branchLength);
-//		double logQAdd = Math.log(pAdd) - Math.log(totalTreeLength) - Math.log(nHigh)
-//				+ Math.log(2.0) - Math.log(gapLengthAfterRemoval * branchLength) - Math.log(gapLengthAfterRemoval * branchLength) - Math.log(stateCount - 1);
-	
-//		double logQDelete = Math.log(1 - pAdd) - Math.log(treeLengthWithPairs) - Math.log(eligiblePairs.size())
-//				+ Math.log(branchLength);
-//		double logQAdd = Math.log(pAdd) - Math.log(totalTreeLength) - Math.log(nHigh)
-//				+ Math.log(2.0) - Math.log(gapLengthAfterRemoval) - Math.log(gapLengthAfterRemoval) - Math.log(stateCount - 1);
+//		double[] probs = MutationMoveController.stateProposalProbs(likelihoodInput.get(), baseState);
 
 		double logQDelete = Math.log(1 - pAdd) - Math.log(MutationMoveController.totalPairWeight(eligiblePairs, tree))
 				+ Math.log(branchLength);
 		double logQAdd = Math.log(pAdd) - Math.log(totalTreeLength) - Math.log(nHigh)
 				+ Math.log(2.0) - Math.log(gapLengthAfterRemoval) - Math.log(stateCount - 1) + Math.log(branchLength);
-
-		
+//		kappa-aware version of the last term:
+//				+ Math.log(2.0) - Math.log(gapLengthAfterRemoval) + Math.log(probs[intermediateState]) + Math.log(branchLength);
 		
 		return logQAdd - logQDelete;
 	}

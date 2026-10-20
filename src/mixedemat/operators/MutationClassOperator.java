@@ -30,7 +30,7 @@ public class MutationClassOperator extends Operator {
 			"tree", "tree containing mutations for the operator", Validate.REQUIRED);
 	
 	public final Input<MutationStore> mutationStoreInput = new Input<>(
-			"mutationStore", "store contianing the mutation events", Validate.REQUIRED);
+			"mutationStore", "store c the mutation events", Validate.REQUIRED);
 	
 	public final Input<EmatLikelihood> likelihoodInput = new Input<>("likelihood", "emat likelihood for unknown branch tracking", Validate.REQUIRED);
 
@@ -72,10 +72,18 @@ public class MutationClassOperator extends Operator {
 	@Override
 	public void accept() {
 		super.accept();
+//		CountDeltaTally.record("Class", true, mutationStoreInput.get());
 		if (debug) {
 			if (lastMoveWasUp) upAccepts++; else downAccepts++;
 		}
 	}
+
+// count-change tally (debugging) disabled; uncomment this method and the CountDeltaTally calls to re-enable
+//	@Override
+//	public void reject(final int reason) {
+//		CountDeltaTally.record("Class", false, mutationStoreInput.get());
+//		super.reject(reason);
+//	}
 	
 	// move a site from class 0 or 1 into 2+ by adding a forward / backward (round trip) pair
 	private double proposeClassUp(double pUp) {
@@ -131,9 +139,16 @@ public class MutationClassOperator extends Operator {
 		double t2 = Math.max(a, b);
 		
 		byte baseState = mutationStore.getStateAtTime(nodeId, site, gapStart);
+		
 		int draw = Randomizer.nextInt(stateCount - 1);
 		byte intermediateState = (byte) (draw < baseState ? draw : draw + 1);
+
+//		kappa-aware intermediate state (uses the rate matrix):
+//		double[] probs = MutationMoveController.stateProposalProbs(likelihoodInput.get(), baseState);
+//		byte intermediateState = MutationMoveController.drawState(probs);
 		
+//		if (CountDeltaTally.ENABLED) CountDeltaTally.notePath3(baseState, intermediateState, baseState);
+
 		// check if proposal is on an unknown branch
 		if (likelihoodInput.get().isUnknownBranch(nodeId, site)) {
 			return Double.NEGATIVE_INFINITY;
@@ -146,28 +161,21 @@ public class MutationClassOperator extends Operator {
 		// site moves into the 2+ class
 		// reverse move (down) must choose this particular pair from the pool of pairs - account for in the hastings ratio
 		List<int[]> addedPairsAfter = MutationMoveController.findRemovablePairs(mutationStore, tree);
-//		int[] pairCountsAfter = mutationStore.getPairCountsPerSite();
-
-//		List<int[]> boundaryPairsAfter = MutationMoveController.filterPairsBySiteCountRange(addedPairsAfter, mutationStore, pairCountsAfter, 1, 1);
 		
 		int[] mutationCountsAfter = mutationStore.getMutationCountsPerSiteReadOnly();
-//		List<int[]> addedPairsAfter = mutationStore.getAddedMutationPairs();
-//		addedPairsAfter.addAll(MutationMoveController.findAlternateRemovablePairs(mutationStore, tree));
 		List<int[]> boundaryPairsAfter = MutationMoveController.filterPairsBySiteCountRange(addedPairsAfter, mutationStore, mutationCountsAfter, 2, 3);
 
-//		double logQUp = Math.log(pUp) - Math.log(totalTreeLength) - Math.log(nLow)
-//				+ Math.log(2.0) - Math.log(gapLength * branchLength) - Math.log(gapLength * branchLength) - Math.log(stateCount - 1);
-//		double logQDown = Math.log(1 - pUp) - Math.log(treeLengthWithBoundaryAfter) - Math.log(nLocalBoundaryAfter)
-//				+ Math.log(branchLength);
-		
-//		double logQUp = Math.log(pUp) - Math.log(totalTreeLength) - Math.log(nLow)
-//				+ Math.log(2.0) - Math.log(gapLength) - Math.log(gapLength) - Math.log(stateCount - 1);
-//		double logQDown = Math.log(1 - pUp) - Math.log(treeLengthWithBoundaryAfter) - Math.log(nLocalBoundaryAfter)
-//				+ Math.log(branchLength);
-		
 		double logQUp = Math.log(pUp) - Math.log(totalTreeLength) - Math.log(nLow)
 				+ Math.log(branchLength) - Math.log(gapLength) - Math.log(stateCount - 1) + Math.log(2.0);
+//		kappa-aware version of logQUp:
+//		double logQUp = Math.log(pUp) - Math.log(totalTreeLength) - Math.log(nLow)
+//				+ Math.log(branchLength) - Math.log(gapLength) + Math.log(probs[intermediateState]) + Math.log(2.0);
 		double logQDown = Math.log(1 - pUp) - Math.log(MutationMoveController.totalPairWeight(boundaryPairsAfter, tree)) + Math.log(branchLength);
+
+		
+//		double logQUp = Math.log(pUp) - Math.log(totalTreeLength) - Math.log(nLow)
+//				+ Math.log(branchLength) - Math.log(gapLength) - Math.log(stateCount - 1) + Math.log(2.0);
+//		double logQDown = Math.log(1 - pUp) - Math.log(MutationMoveController.totalPairWeight(boundaryPairsAfter, tree)) + Math.log(branchLength);
 
 
 		return logQDown - logQUp;
@@ -181,7 +189,6 @@ public class MutationClassOperator extends Operator {
 		int[] mutationCounts = mutationStore.getMutationCountsPerSiteReadOnly();
 		
 		List<int[]> addedPairs = MutationMoveController.findRemovablePairs(mutationStore, tree);
-//		List<int[]> boundaryPairs = MutationMoveController.filterPairsBySiteCountRange(addedPairs, mutationStore, pairCounts, 1, 1);
 		List<int[]> boundaryPairs = MutationMoveController.filterPairsBySiteCountRange(addedPairs, mutationStore, mutationCounts, 2, 3);
 		
 		if (boundaryPairs.isEmpty()) {
@@ -204,6 +211,10 @@ public class MutationClassOperator extends Operator {
 				nodeId, site, gapAnchor, firstIndex, secondIndex);
 		double gapLengthAfterRemoval = gapAfterRemoval[1] - gapAfterRemoval[0];
 		
+//		kappa-aware only: base and intermediate state of the removed pair
+//		byte baseState = mutationStore.getTrueFromState(nodeId, firstIndex);
+//		byte intermediateState = mutationStore.getToState(nodeId, firstIndex);
+		
 		mutationStore.removeMutationPair(nodeId, firstIndex, secondIndex);
 		
 		// site's pair count goes back down to 0 (low site)
@@ -213,21 +224,21 @@ public class MutationClassOperator extends Operator {
 			if (c == 0 || c == 1) nLowAfter++;
 		}
 		
+//		double[] probs = MutationMoveController.stateProposalProbs(likelihoodInput.get(), baseState);
+		
 		double totalTreeLength = MutationMoveController.totalTreeLength(tree);
-
-//		double logQDown = Math.log(1 - pUp) - Math.log(treeLengthWithBoundaryBefore) - Math.log(localBoundaryBeforeCount)
-//				+ Math.log(branchLength);
-//		double logQUp = Math.log(pUp) - Math.log(totalTreeLength) - Math.log(nLowAfter)
-//				+ Math.log(2.0) - Math.log(gapLengthAfterRemoval * branchLength) - Math.log(gapLengthAfterRemoval * branchLength) - Math.log(stateCount - 1);
-
-//		double logQDown = Math.log(1 - pUp) - Math.log(treeLengthWithBoundaryBefore) - Math.log(localBoundaryBeforeCount)
-//				+ Math.log(branchLength);
-//		double logQUp = Math.log(pUp) - Math.log(totalTreeLength) - Math.log(nLowAfter)
-//				+ Math.log(2.0) - Math.log(gapLengthAfterRemoval) - Math.log(gapLengthAfterRemoval) - Math.log(stateCount - 1);
 
 		double logQDown = Math.log(1 - pUp) - Math.log(MutationMoveController.totalPairWeight(boundaryPairs, tree)) + Math.log(branchLength);
 		double logQUp   = Math.log(pUp) - Math.log(totalTreeLength) - Math.log(nLowAfter) + Math.log(branchLength)
 		                + Math.log(2.0) - Math.log(gapLengthAfterRemoval) - Math.log(stateCount - 1);
+//		kappa-aware version of logQUp:
+//		double logQUp   = Math.log(pUp) - Math.log(totalTreeLength) - Math.log(nLowAfter) + Math.log(branchLength)
+//		                + Math.log(2.0) - Math.log(gapLengthAfterRemoval) + Math.log(probs[intermediateState]);
+
+		
+//		double logQDown = Math.log(1 - pUp) - Math.log(MutationMoveController.totalPairWeight(boundaryPairs, tree)) + Math.log(branchLength);
+//		double logQUp   = Math.log(pUp) - Math.log(totalTreeLength) - Math.log(nLowAfter) + Math.log(branchLength)
+//		                + Math.log(2.0) - Math.log(gapLengthAfterRemoval) - Math.log(stateCount - 1);
 		
 		return logQUp - logQDown;
 	}

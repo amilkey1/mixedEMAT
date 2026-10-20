@@ -37,6 +37,7 @@ public class EmatLikelihood extends TreeLikelihood {
 	private double constantLogP;
 	private double storedConstantLogP;
 
+
 	// the constant baseline depends on the tree, the clock and the model, but not on the
 	// mutations, so a move that touched nothing but the mutation store can reuse it
 	private boolean constantLogPValid;
@@ -491,11 +492,12 @@ public class EmatLikelihood extends TreeLikelihood {
 
 	@Override
 	public double calculateLogP() {
-		if (++calcCount % 100000 == 0) {
-		    System.err.println("calls " + calcCount + ", topology moves " + topoMoves
-		        + ", mean affected sites " + (double) affectedTotal / Math.max(1, topoMoves)
-		        + ", traversals " + fullChecks + " (" + (double) fullChecks / Math.max(1, topoMoves) + " per move)");
-		}
+		// progress print (calls, topology moves, affected sites, traversals) disabled; uncomment to re-enable
+//		if (++calcCount % 100000 == 0) {
+//		    System.err.println("calls " + calcCount + ", topology moves " + topoMoves
+//		        + ", mean affected sites " + (double) affectedTotal / Math.max(1, topoMoves)
+//		        + ", traversals " + fullChecks + " (" + (double) fullChecks / Math.max(1, topoMoves) + " per move)");
+//		}
 		
 		
 		
@@ -524,9 +526,6 @@ public class EmatLikelihood extends TreeLikelihood {
 		// figure out Q here
 		boolean substModelChangedThisCall = !substModelCacheValid
 				|| ((CalculationNode) substModel).isDirtyCalculation();
-		boolean branchRateChangedThisCall = (branchRateModel instanceof CalculationNode)
-				&& ((CalculationNode) branchRateModel).isDirtyCalculation();
-		boolean ratesChangedThisCall = substModelChangedThisCall || branchRateChangedThisCall;
 
 		if (substModelChangedThisCall) {
 			// eigenvalues and eigenvectors take base frequencies into account already
@@ -1815,36 +1814,35 @@ public class EmatLikelihood extends TreeLikelihood {
 	    return state;
 	}
 	
-	// when site has a root flip:
-	// root's children must have a mutation in their subtree
-	// or the subtree must end in the single derived taxon
-	private boolean rootChildrenCovered(int site, byte recordedRoot, byte referenceState) {
-	      if (recordedRoot == referenceState) {
-	          return true; // no active flip, nothing to check
-	      }
-	      MutationStore mutationStore = mutationStoreInput.get();
-	      TreeInterface tree = treeInput.get();
-	      Node root = tree.getRoot();
-	      int leftId = root.getLeft().getNr();
-	      int rightId = root.getRight().getNr();
-	      boolean leftCovered = false, rightCovered = false;
+	public double[][] getLogQ() {
+		SubstitutionModel substModel = substModelInput.get();
+		EigenDecomposition eigen = substModel.getEigenDecomposition(null);
+		
+		// calculate Q_ij = sum_k (V_ik & E_k * Vinv_kj)
+		double[][] Q = new double[4][4];
+		double[][] logQ = new double[4][4];
+		
+		double[] E = eigen.getEigenValues(); // real parts of eigenvalues
+		double[] V = eigen.getEigenVectors(); // right eigenvectors
+		double[] Vinv = eigen.getInverseEigenVectors(); // left eigenvectors
 
-	      int[] branches = mutationStore.getMutationBranchesAtSiteReadOnly(site);
-	      int count = mutationStore.getMutationCountAtSite(site);
-	      for (int i = 0; i < count && !(leftCovered && rightCovered); i++) {
-	          for (Node n = tree.getNode(branches[i]); !n.isRoot(); n = n.getParent()) {
-	              if (n.getNr() == leftId) { leftCovered = true; break; }
-	              if (n.getNr() == rightId) { rightCovered = true; break; }
-	          }
-	      }
-	      if (!leftCovered && !isSoleDerivedTaxon(root.getLeft(), site)) return false;
-	      if (!rightCovered && !isSoleDerivedTaxon(root.getRight(), site)) return false;
-	      return true;
-	  }
-	  
-	// check if node is a derived tip
-	private boolean isSoleDerivedTaxon(Node child, int site) {
-		return child.isLeaf() && child.getNr() == derivedTaxonId[site];
+		for (int i = 0; i < 4; i++) {
+			for (int j = 0; j < 4; j++) {
+				double sum = 0.0;
+				for (int k = 0; k < 4; k++) {
+					sum += V[i * 4 + k] * E[k] * Vinv[k * 4 + j];
+				}
+				Q[i][j] = sum;
+			}
+		}
+
+		for (int i = 0; i < 4; i++) {
+			for (int j = 0; j < 4; j++) {
+				logQ[i][j] = Math.log(Q[i][j]);
+			}
+		}
+		
+		return logQ;
 	}
 	
 	// get single branch's state after applying the mutations at the site

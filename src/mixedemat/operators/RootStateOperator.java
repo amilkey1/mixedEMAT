@@ -16,7 +16,7 @@ import beast.base.evolution.tree.Node;
 import mixedemat.mutations.MutationStore;
 import mixedemat.likelihood.EmatLikelihood;
 
-// proposes a new ancestral root state for a site
+// proposes a new ancestral I root state for a site
 // to keep sampled tips consistent with mutation history,
 // adds compensating mutations on root's child branches,
 // timing of new compensatory mutations is uniform
@@ -76,9 +76,17 @@ public class RootStateOperator extends Operator {
 		return up ? proposeUp(pUp) : proposeDown(pUp);
 	}
 	
+// count-change tally (debugging) disabled; uncomment this method and the CountDeltaTally calls to re-enable
+//	@Override
+//	public void reject(final int reason) {
+//		CountDeltaTally.record("RootState", false, mutationStoreInput.get());
+//		super.reject(reason);
+//	}
+
 	@Override
 	public void accept() {
 		super.accept();
+//		CountDeltaTally.record("RootState", true, mutationStoreInput.get());
 		if (debug) {
 			if (lastMoveWasUp) {
 				upAccepts++;
@@ -121,8 +129,14 @@ public class RootStateOperator extends Operator {
 		mutationStore.markTouchedSite(site);
 
 		byte oldRoot = mutationStore.getRootState(site);
+		
+//		kappa-aware new root state (uses the rate matrix):
+//		double[] probs = MutationMoveController.stateProposalProbs(likelihoodInput.get(), oldRoot);
+//		byte newRoot = MutationMoveController.drawState(probs);
+
 		int draw = Randomizer.nextInt(stateCount - 1);
 		byte newRoot = (byte) (draw < oldRoot ? draw : draw + 1); // draw a new state uniformly among 3 other states
+//		if (CountDeltaTally.ENABLED) CountDeltaTally.notePath3(oldRoot, newRoot, oldRoot);
 
 		Node root = tree.getRoot();
 		Node leftChild = root.getLeft();
@@ -169,15 +183,18 @@ public class RootStateOperator extends Operator {
 		// prob choosing that site (1 / n eligible)
 		// everything else is known once the site is chosen because there is only ever 1 possible root flip down
 		
-
-//		double logQUp = Math.log(pUp) - Math.log(nEligible) - Math.log(stateCount - 1)
-//				- Math.log(gapEndLeft * leftChild.getLength()) - Math.log(gapEndRight * rightChild.getLength());
+//		double logQUp = Math.log(pUp) - Math.log(nEligibleSites) - Math.log(stateCount - 1)
+//				- Math.log(gapEndLeft) - Math.log(gapEndRight);
 //		double logQDown = Math.log(1 - pUp) - Math.log(nEligibleDownAfter);
-		
+
 		double logQUp = Math.log(pUp) - Math.log(nEligibleSites) - Math.log(stateCount - 1)
 				- Math.log(gapEndLeft) - Math.log(gapEndRight);
+//		kappa-aware version of logQUp:
+//		double logQUp = Math.log(pUp) - Math.log(nEligibleSites) + Math.log(probs[newRoot])
+//				- Math.log(gapEndLeft) - Math.log(gapEndRight);
 		double logQDown = Math.log(1 - pUp) - Math.log(nEligibleDownAfter);
 
+		
 		return logQDown - logQUp;
 	}
 
@@ -205,6 +222,8 @@ public class RootStateOperator extends Operator {
         mutationStore.markTouchedSite(site);
 
         byte restoredRoot = mutationStore.getToState(nodeIdA, indexA); // shared toState of both compensating mutations
+//        kappa-aware only: root state before the collapse
+//        byte flippedRoot = mutationStore.getRootState(site);
 
         if (debug) {
             System.err.println("DIAG proposeDown nEligible=" + nEligible);
@@ -221,7 +240,7 @@ public class RootStateOperator extends Operator {
         	gapBAfter = MutationMoveController.gapBeforeEarliestMutation(
                 mutationStore, nodeIdB, site, indexB);
         }
-
+		
         mutationStore.removeMutation(nodeIdA, indexA);
         
         if (nodeIdB >= 0) {
@@ -232,6 +251,8 @@ public class RootStateOperator extends Operator {
         // TODO: why use this and not just reuse root flip non eligible?
         int nEligibleUpAfter = MutationMoveController.findRootFlipUpEligibleSites(mutationStore, tree, likelihoodInput).size();
 
+//		double[] probs = MutationMoveController.stateProposalProbs(likelihoodInput.get(), restoredRoot);
+		
 		// Qup = 
 		// prob choosing to move up (pUp)
 		// prob choosing that site (1 / n Eligible)
@@ -246,12 +267,14 @@ public class RootStateOperator extends Operator {
         
 //        double logQDown = Math.log(1 - pUp) - Math.log(nEligible);
 //        double logQUp = Math.log(pUp) - Math.log(nEligibleUpAfter) - Math.log(stateCount - 1)
-//                - Math.log(gapAAfter * tree.getNode(nodeIdA).getLength()) - Math.log(gapBAfter * tree.getNode(nodeIdB).getLength());
-        
+//                - Math.log(gapAAfter) - Math.log(gapBAfter);
+
         double logQDown = Math.log(1 - pUp) - Math.log(nEligible);
         double logQUp = Math.log(pUp) - Math.log(nEligibleUpAfter) - Math.log(stateCount - 1)
                 - Math.log(gapAAfter) - Math.log(gapBAfter);
-
+//        kappa-aware version of logQUp:
+//        double logQUp = Math.log(pUp) - Math.log(nEligibleUpAfter) + Math.log(probs[flippedRoot])
+//                - Math.log(gapAAfter) - Math.log(gapBAfter);
 
         return logQUp - logQDown;
 	}

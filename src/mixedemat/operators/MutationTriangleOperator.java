@@ -315,10 +315,18 @@ public class MutationTriangleOperator extends Operator {
 	@Override
 	public void accept() {
 		super.accept();
+//		CountDeltaTally.record("Triangle", true, mutationStoreInput.get());
 		if (debug) {
 			if (lastMoveWasUp) upAccepts++; else downAccepts++;
 		}
 	}
+
+// count-change tally (debugging) disabled; uncomment this method and the CountDeltaTally calls to re-enable
+//	@Override
+//	public void reject(final int reason) {
+//		CountDeltaTally.record("Triangle", false, mutationStoreInput.get());
+//		super.reject(reason);
+//	}
 
 	private double pushMutationDown(double pUp) {
 		// find two sibling branches, tip or internal, that share same first mutation (closest to parent)

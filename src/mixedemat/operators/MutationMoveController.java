@@ -261,25 +261,6 @@ public class MutationMoveController {
     	return earliest;
     }
     
-    // maps site --> index of site's earliest mutation on branch nodeId
-    private static Map<Integer, Integer> earliestMutationIndexBySite(MutationStore mutationStore, int nodeId) {
-    	Map<Integer, Integer> bestIndex = new HashMap<>();
-    	Map<Integer, Double> bestTime = new HashMap<>();
-    	int count = mutationStore.getMutationCount(nodeId);
-    	
-    	for (int i = 0; i < count; i++) {
-    		int site = mutationStore.getSiteIndex(nodeId, i);
-    		double t = mutationStore.getMutationTimes(nodeId, i);
-    		Double current = bestTime.get(site);
-    		
-    		if (current == null || t < current) {
-    			bestTime.put(site,  t);
-    			bestIndex.put(site, i);
-    		}
-    	}
-    	return bestIndex;
-    }
-    
     // sites eligible for root state operator's flip up move
     // both of root's child branches must have room (gap > 0) to insert new compensating mutation
     // before whatever is already there
@@ -324,17 +305,15 @@ public class MutationMoveController {
     	int leftId = tree.getRoot().getLeft().getNr();
     	int rightId = tree.getRoot().getRight().getNr();
     	
-    	for (int i = 0; i < mutationStore.getMutationCount(leftId); i++) {
-    		for (int m = 0; m < mutationStore.getMutationCount(leftId); m++) {
-    			if (mutationStore.getMutationTimes(leftId, m) <= 0.0) {
-    				inEligibleSites.add(mutationStore.getSiteIndex(leftId, m));
-    			}
+    	for (int m = 0; m < mutationStore.getMutationCount(leftId); m++) {
+    		if (mutationStore.getMutationTimes(leftId, m) <= 0.0) {
+    			inEligibleSites.add(mutationStore.getSiteIndex(leftId, m));
     		}
+    	}
     		
-    		for (int m = 0; m < mutationStore.getMutationCount(rightId); m++) {
-    			if (mutationStore.getMutationTimes(rightId, m) <= 0.0) {
-    				inEligibleSites.add(mutationStore.getSiteIndex(rightId, m));
-    			}
+    	for (int m = 0; m < mutationStore.getMutationCount(rightId); m++) {
+    		if (mutationStore.getMutationTimes(rightId, m) <= 0.0) {
+    			inEligibleSites.add(mutationStore.getSiteIndex(rightId, m));
     		}
     	}
     	
@@ -412,15 +391,6 @@ public class MutationMoveController {
     
     }
 
-    // check if removing mutation index i would change what this branch tells children
-    // ex. it's the last mutation on this site / branch and something else comes before it
-    private static boolean isLatestButNotOnlyMutation(MutationStore mutationStore, int nodeId, int site, int i) {
-    	if (i != latestMutationIndex(mutationStore, nodeId, site)) {
-    		return false; // not the latest at all -- always safe to remove
-    	}
-    	return i != earliestMutationIndex(mutationStore, nodeId, site); // false only if it's also the sole mutation
-    }
-
     static int latestMutationIndex(MutationStore mutationStore, int nodeId, int site) {
     	int bestIndex = -1;
     	double bestTime = Double.NEGATIVE_INFINITY;
@@ -492,6 +462,30 @@ public class MutationMoveController {
 		}
 		return pairs;
 	}
+	
+	// check for back and forth pair
+	// each pair counts in an overlapping chain
+	static List<int[]> findRemovablePairsOnBranch(MutationStore mutationStore, TreeInterface tree, int nodeId) {
+		List<int[]> pairs = new ArrayList<>();
+			int count = mutationStore.getMutationCount(nodeId);
+
+			java.util.Map<Integer, List<Integer>> bySite = new java.util.TreeMap<>();
+			for (int i = 0; i < count; i++) {
+				bySite.computeIfAbsent(mutationStore.getSiteIndex(nodeId, i), k -> new ArrayList<>()).add(i);
+			}
+			final int currentNodeId = nodeId;
+			for (List<Integer> indices : bySite.values()) {
+				if (indices.size() < 2) continue;
+				indices.sort(java.util.Comparator.comparingDouble(idx -> mutationStore.getMutationTimes(currentNodeId, idx)));
+				for (int k = 0; k + 1 < indices.size(); k++) {
+					int a = indices.get(k), b = indices.get(k + 1);
+					if (formsRoundTrip(mutationStore, nodeId, a, b)) {
+						pairs.add(new int[] {nodeId, a, b});
+					}
+				}
+			}
+		return pairs;
+	}
 
 	// sum of branch lengths over every pair in the pool, one term per pair (matches pickPairWeightedByBranchLength's weighting)
 	static double totalPairWeight(List<int[]> pairs, TreeInterface tree) {
@@ -506,6 +500,44 @@ public class MutationMoveController {
 	private static boolean formsRoundTrip(MutationStore store, int nodeId, int p, int q) {
 		return store.getTrueFromState(nodeId, q) == store.getToState(nodeId, p)
 					&& store.getToState(nodeId, q) == store.getTrueFromState(nodeId, p);
+	}
+	
+	static double[] stateProposalProbs(EmatLikelihood likelihood, byte baseState) {
+		double[][] logQ = likelihood.getLogQ();
+		
+		// normalize rates
+		double[] probs = new double[4];
+		double sum = 0.0;
+		for (int b = 0; b < 4; b++) {
+			if (b == baseState) {
+				continue; // don't read the diagonal
+			}
+			probs[b] = Math.exp(logQ[baseState][b] + logQ[b][baseState]);
+			sum += probs[b];
+		}
+		
+		for (int b = 0; b < 4; b++) {
+			probs[b] /= sum;
+		}
+		
+		return probs;
+	}
+	
+	static byte drawState(double[] p) {
+		double u = Randomizer.nextDouble();
+		double cumulative = 0.0;
+		byte last = -1;
+		
+		for (byte b = 0; b < 4; b++) {
+			if (p[b] > 0.0) {
+				last = b;
+				cumulative += p[b];
+				if (u < cumulative) {
+					return b;
+				}
+			}
+		}
+		return last; // guards against rounding when u very very close to 1
 	}
 
 }

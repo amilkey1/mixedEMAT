@@ -23,6 +23,7 @@
         <provider classname="mixedemat.operators.MutationDetourOperator"/>
         <provider classname="mixedemat.operators.RootStateOperator"/>
         <provider classname="mixedemat.operators.RootUniformOperator"/>
+        <provider classname="mixedemat.operators.MutationStemOperator"/>
         
         <provider classname="mixedemat.mutations.MutationStore"/>
         
