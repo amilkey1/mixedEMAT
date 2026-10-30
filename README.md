@@ -1,7 +1,13 @@
-So far, this package splits alignment into two groups, parsimony informative and parsimony uninformative. Parsimony uninformative sites go into EMAT likelihood class for likelihood calculation. 
+#### mixedEMAT package for [BEAST2](https://beast2.org/)
 
-Mutation store class holds information about mutations and initializes mutations by placing them on tip branches. Mutations are placed at time 0 initially (right at parent node).
+mixedEMAT is a [BEAST2](https://beast2.org/) package that calculates likelihoods through the Felsenstein pruning algorithm for parsimony-informative sites and through explicit mutation annotated trees (EMATs) for parsimony-uninformative sites.
 
-Three mutation operators are implemented: resample mutation time along its existing branch, add a pair of mutations to a branch consistent with tip history, and delete a pair of mutations on a branch so tip history is consistent.
+Analyses are set up by editing an XML file directly.
 
-No calculations have been tested.
+#### Installation
+You can use mixedEMAT through the following steps:
+- git clone https://github.com/amilkey1/mixedEMAT/ in the package folder of your BEAST2 installation (for Mac, this is often /Users/<username>/Library/Application Support/BEAST/2.7/)
+- Run ant build from the mixedEMAT directory
+
+#### Using mixedEMAT
+You can use the xml file in the `examples` folder as a reference. Key steps are splitting the alignment into parsimony informative and uninformative sites and adding mutation operators.
