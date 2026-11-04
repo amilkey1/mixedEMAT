@@ -32,13 +32,9 @@ public class RootStateOperator extends Operator {
     
 	public final Input<EmatLikelihood> likelihoodInput = new Input<>("likelihood", "emat likelihood for unknown branch tracking", Validate.REQUIRED);
     
-	private boolean lastMoveWasUp;
 	private boolean debug = false;
-	private int upAttempts = 0, upAccepts = 0, downAttempts = 0, downAccepts = 0;
 
-	// lets diagnostic tests (e.g. RootFlipStrandingCheckTest, RootFlipImbalanceByOperatorGroupTest)
-	// turn on the rootFlipUp/rootFlipDown accept-tally logging without needing an XML Input for
-	// what is otherwise a pure debugging aid
+	// kept so tests that call setDebug still compile
 	public void setDebug(boolean debug) {
 		this.debug = debug;
 	}
@@ -63,38 +59,7 @@ public class RootStateOperator extends Operator {
 		
 		mutationStoreInput.get().clearTouchedSites();
 
-		if (debug) {
-			lastMoveWasUp = up;
-			if (up) upAttempts++; else downAttempts++;
-
-			if ((upAttempts + downAttempts) % 100 == 0) {
-				System.err.println("rootFlipUp=" + upAccepts + "/" + upAttempts
-						+ " rootFlipDown=" + downAccepts + "/" + downAttempts);
-			}
-		}
-
 		return up ? proposeUp(pUp) : proposeDown(pUp);
-	}
-	
-// count-change tally (debugging) disabled; uncomment this method and the CountDeltaTally calls to re-enable
-//	@Override
-//	public void reject(final int reason) {
-//		CountDeltaTally.record("RootState", false, mutationStoreInput.get());
-//		super.reject(reason);
-//	}
-
-	@Override
-	public void accept() {
-		super.accept();
-//		CountDeltaTally.record("RootState", true, mutationStoreInput.get());
-		if (debug) {
-			if (lastMoveWasUp) {
-				upAccepts++;
-			}
-			else {
-				downAccepts++;
-			}
-		}
 	}
 	
 	// resample ancestral state for a site and add compensating mutations on root's two children
@@ -136,7 +101,6 @@ public class RootStateOperator extends Operator {
 
 		int draw = Randomizer.nextInt(stateCount - 1);
 		byte newRoot = (byte) (draw < oldRoot ? draw : draw + 1); // draw a new state uniformly among 3 other states
-//		if (CountDeltaTally.ENABLED) CountDeltaTally.notePath3(oldRoot, newRoot, oldRoot);
 
 		Node root = tree.getRoot();
 		Node leftChild = root.getLeft();
@@ -169,7 +133,6 @@ public class RootStateOperator extends Operator {
 		}
 
 		int nEligibleDownAfter = MutationMoveController.findRootFlipDownEligibleSites(mutationStore, tree, likelihoodInput).size();
-		if (debug) System.err.println("DIAG nEligibleDownAfter=" + nEligibleDownAfter);
 		
 		// Qup = 
 		// prob choosing to move up (pUp)
@@ -224,10 +187,6 @@ public class RootStateOperator extends Operator {
         byte restoredRoot = mutationStore.getToState(nodeIdA, indexA); // shared toState of both compensating mutations
 //        kappa-aware only: root state before the collapse
 //        byte flippedRoot = mutationStore.getRootState(site);
-
-        if (debug) {
-            System.err.println("DIAG proposeDown nEligible=" + nEligible);
-        }
 
         // gap bounds as they'll be AFTER removal - needed for the reverse move's Hastings term
         double gapBAfter = 1.0;

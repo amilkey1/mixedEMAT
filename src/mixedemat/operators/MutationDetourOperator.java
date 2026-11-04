@@ -24,11 +24,9 @@ public class MutationDetourOperator extends Operator {
 	public final Input<MutationStore> mutationStoreInput = new Input<>(
 			"mutationStore", "store containing the mutation events", Validate.REQUIRED);
 	
-	private boolean lastMoveWasSplit = true;
 	private boolean debug = false;
-	private int splitAttempts = 0, splitAccepts = 0, mergeAttempts = 0, mergeAccepts = 0;
-	private int genuineSplitCount = 0, resampleShortcutCount = 0;
 
+	// kept so tests that call setDebug still compile
 	public void setDebug(boolean debug) {
 		this.debug = debug;
 	}
@@ -49,36 +47,10 @@ public class MutationDetourOperator extends Operator {
 		boolean split = Randomizer.nextDouble() < pSplit;
 
 		mutationStoreInput.get().clearTouchedSites();
-		
-		if (debug) {
-			lastMoveWasSplit = split;
-			if (split) splitAttempts++; else mergeAttempts++;
-
-			if ((splitAttempts + mergeAttempts) % 100 == 0) {
-				System.err.println("split=" + splitAccepts + "/" + splitAttempts
-						+ " merge=" + mergeAccepts + "/" + mergeAttempts);
-			}
-		}
 
 		return split ? proposeSplit(pSplit) : proposeMerge(pSplit);
 	}
 
-	@Override
-	public void accept() {
-		super.accept();
-//		CountDeltaTally.record("Detour", true, mutationStoreInput.get());
-		if (debug) {
-			if (lastMoveWasSplit) splitAccepts++; else mergeAccepts++;
-		}
-	}
-
-// count-change tally (debugging) disabled; uncomment this method and the CountDeltaTally calls to re-enable
-//	@Override
-//	public void reject(final int reason) {
-//		CountDeltaTally.record("Detour", false, mutationStoreInput.get());
-//		super.reject(reason);
-//	}
-	
 	// split class 1 singleton mutation ex. A --> T becomes A --> I, I --> T
 	// must be on the same branch
 	// resample new intermediate state to keep tip history consistent with mutation history
@@ -97,14 +69,6 @@ public class MutationDetourOperator extends Operator {
 		int[] chosen =  splitCandidates.get(Randomizer.nextInt(nSplitCandidates));
 		int nodeId = chosen[0];
 		int index = chosen[1];
-
-		if (debug) {
-			genuineSplitCount++;
-			if ((genuineSplitCount + resampleShortcutCount) % 100 == 0) {
-				System.err.println("genuineSplit=" + genuineSplitCount
-						+ " resampleShortcut=" + resampleShortcutCount);
-			}
-		}
 
 		int site = mutationStore.getSiteIndex(nodeId, index);
 		
@@ -131,7 +95,6 @@ public class MutationDetourOperator extends Operator {
 			seen++;
 		}
 		
-//		if (CountDeltaTally.ENABLED) CountDeltaTally.notePath3(fromState, intermediateState, toState);
 
 		// gap bounded by other mutations at this site on this branch
 		double[] gap = MutationMoveController.findGapBoundsExcluding(mutationStore, nodeId, site,

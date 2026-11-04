@@ -22,9 +22,6 @@ public class MutationTimeOperator extends Operator {
 	public final Input<MutationStore> mutationStoreInput = new Input<> (
 			"mutationStore", "store containing mutation events", Validate.REQUIRED);
 	
-	private boolean debug = false;
-	private int attempts = 0, accepts = 0;
-
 	@Override
 	public void initAndValidate() {
 	}
@@ -33,13 +30,6 @@ public class MutationTimeOperator extends Operator {
 	public double proposal() {
 		if (mutationStoreInput.get().dataInput.get().getSiteCount() == 0) {
 			return Double.NEGATIVE_INFINITY;
-		}
-		
-		if (debug) {
-			attempts++;
-			if (attempts % 100 == 0) {
-				System.err.println("mutationTime=" + accepts + "/" + attempts);
-			}
 		}
 		
 		mutationStoreInput.get().clearTouchedSites();
@@ -117,22 +107,6 @@ public class MutationTimeOperator extends Operator {
 		return logHastingsRatio;
 	}
 	
-	@Override
-	public void accept() {
-		super.accept();
-//		CountDeltaTally.record("Time", true, mutationStoreInput.get());
-		if (debug) {
-			accepts++;
-		}
-	}
-
-// count-change tally (debugging) disabled; uncomment this method and the CountDeltaTally calls to re-enable
-//	@Override
-//	public void reject(final int reason) {
-//		CountDeltaTally.record("Time", false, mutationStoreInput.get());
-//		super.reject(reason);
-//	}
-
 	@Override
 	public List<StateNode> listStateNodes() {
 		// populate state nodes

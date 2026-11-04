@@ -30,11 +30,6 @@ public class MutationBranchOperator extends Operator {
 	
 	public final Input<EmatLikelihood> likelihoodInput = new Input<>("likelihood", "emat likelihood for unknown branch tracking", Validate.REQUIRED);
 	
-    private boolean lastMoveWasAdd;
-    private boolean debug = false;
-    
-	private int addAttempts = 0, addAccepts = 0, deleteAttempts = 0, deleteAccepts = 0;
-	
 	@Override
 	public void initAndValidate() {
 	}
@@ -57,58 +52,11 @@ public class MutationBranchOperator extends Operator {
 			if (!node.isRoot()) totalTreeLength += node.getLength();
 		}
 		boolean add = Randomizer.nextDouble() < pAdd;
-		
-		if (debug) {
-			lastMoveWasAdd = add;
-			if (add) {
-				addAttempts++;
-			} else {
-				deleteAttempts++;
-			}
-			
-			if ((addAttempts + deleteAttempts) % 100 == 0) {
-			    System.err.println("add=" + addAccepts + "/" + addAttempts
-			            + " delete=" + deleteAccepts + "/" + deleteAttempts);
-			}
-		}
-		
+
 		List<int[]> mutationPairs = MutationMoveController.findRemovablePairs(mutationStore, tree);
-		
-		if (debug) {
-			int totalPairs = mutationPairs.size();
-			int nodeCount = tree.getNodeCount();
-			int totalMutations = 0;
-			
-			for (int i = 0; i < nodeCount; i++) {
-				Node node = tree.getNode(i);
-				if (!node.isRoot()) {
-					totalMutations += mutationStore.getMutationCount(i);
-				}
-			}
-			
-			if (Randomizer.nextDouble() < 0.1) { // sample ~10% of proposals to keep output manageable
-				System.err.println("STATE totalMutations=" + totalMutations + " totalPairs=" + totalPairs);
-			}
-		}
-		
+
 		return add ? proposeAddMutation(totalTreeLength, pAdd) : proposeRemoveMutation(totalTreeLength, pAdd, mutationPairs);
 	}
-	
-	@Override
-	public void accept() {
-	    super.accept();
-//	    CountDeltaTally.record("Branch", true, mutationStoreInput.get());
-	    if (debug) {
-	    	if (lastMoveWasAdd) addAccepts++; else deleteAccepts++;
-	    }
-	}
-
-// count-change tally (debugging) disabled; uncomment this method and the CountDeltaTally calls to re-enable
-//	@Override
-//	public void reject(final int reason) {
-//	    CountDeltaTally.record("Branch", false, mutationStoreInput.get());
-//	    super.reject(reason);
-//	}
 
 	// add new pair of mutations to random branch and return log-Hastings ratio (prob move / prob reverse move)
 	// must stay within the 2+ class, so can only add if there are at least 2 mutations in existence
@@ -173,7 +121,6 @@ public class MutationBranchOperator extends Operator {
 //		double[] probs = MutationMoveController.stateProposalProbs(likelihoodInput.get(), baseState);
 //		byte intermediateState = MutationMoveController.drawState(probs);
 		
-//		if (CountDeltaTally.ENABLED) CountDeltaTally.notePath3(baseState, intermediateState, baseState);
 
 		// insert the new pair and keep track of the pair added
 		// baseState --> intermediateState --> baseState

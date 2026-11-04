@@ -13,7 +13,6 @@ import beast.base.evolution.tree.TreeInterface;
 import beast.base.evolution.tree.Node;
 import mixedemat.likelihood.EmatLikelihood;
 
-// this class will hold an operator that moves between class 1 mutation and 2+ mutations
 // triangle operator
 // ex:
 
@@ -35,10 +34,9 @@ public class MutationTriangleOperator extends Operator {
 			+ "consuming a compensating revert on the sibling. Off restores the operator to "
 			+ "its push up / push down moves alone", true);
 
-	private boolean lastMoveWasUp;
 	private boolean debug = false;
-	private int upAttempts = 0, upAccepts = 0, downAttempts = 0, downAccepts = 0;
 
+	// kept so tests that call setDebug still compile
 	public void setDebug(boolean debug) {
 		this.debug = debug;
 	}
@@ -64,11 +62,6 @@ public class MutationTriangleOperator extends Operator {
 		double pUp = 0.5; // TODO: hard coding for now
 		// pUp is prob of proposing push mutation up move
 		boolean up = Randomizer.nextDouble() < pUp;
-
-		if (debug) {
-			lastMoveWasUp = up;
-			if (up) upAttempts++; else downAttempts++;
-		}
 
 		return up ? pushMutationUp(pUp) : pushMutationDown(pUp);
 	}
@@ -311,22 +304,6 @@ public class MutationTriangleOperator extends Operator {
 		}
 		return candidates;
 	}
-
-	@Override
-	public void accept() {
-		super.accept();
-//		CountDeltaTally.record("Triangle", true, mutationStoreInput.get());
-		if (debug) {
-			if (lastMoveWasUp) upAccepts++; else downAccepts++;
-		}
-	}
-
-// count-change tally (debugging) disabled; uncomment this method and the CountDeltaTally calls to re-enable
-//	@Override
-//	public void reject(final int reason) {
-//		CountDeltaTally.record("Triangle", false, mutationStoreInput.get());
-//		super.reject(reason);
-//	}
 
 	private double pushMutationDown(double pUp) {
 		// find two sibling branches, tip or internal, that share same first mutation (closest to parent)

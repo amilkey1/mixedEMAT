@@ -27,12 +27,9 @@ public class RootUniformOperator extends Operator {
 	
 	public final Input<EmatLikelihood> likelihoodInput = new Input<>("likelihood", "emat likelihood for unknown branch tracking", Validate.REQUIRED);
 
-	private boolean lastMoveWasLeftFlip;
 	private boolean debug = false;
-	private int leftFlipAttempts = 0, leftFlipAccepts = 0, rightFlipAttempts = 0, rightFlipAccepts = 0;
 
-	// lets diagnostic tests turn on accept-tally logging without needing an XML Input
-	// for what is otherwise a pure debugging aid
+	// kept so tests that call setDebug still compile
 	public void setDebug(boolean debug) {
 		this.debug = debug;
 	}
@@ -112,16 +109,6 @@ public class RootUniformOperator extends Operator {
 		int site = eligibleSites.get(rand);
 		mutationStore.markTouchedSite(site);
 
-		if (debug) {
-			lastMoveWasLeftFlip = (candidateId == leftId);
-			if (lastMoveWasLeftFlip) leftFlipAttempts++; else rightFlipAttempts++;
-
-			if ((leftFlipAttempts + rightFlipAttempts) % 100 == 0) {
-				System.err.println("leftFlip=" + leftFlipAccepts + "/" + leftFlipAttempts
-						+ " rightFlip=" + rightFlipAccepts + "/" + rightFlipAttempts);
-			}
-		}
-		
 		// before making the move, record how many mutations are eligible on each site
 		boolean chosenSiteLeftEligibleBefore = MutationMoveController.isEligibleForUniformRoot(mutationStore, leftId, rightId, site);
 		boolean chosenSiteRightEligibleBefore = MutationMoveController.isEligibleForUniformRoot(mutationStore, rightId, leftId, site);
@@ -178,27 +165,6 @@ public class RootUniformOperator extends Operator {
 		return logHastingsRatio;
 	}
 
-// count-change tally (debugging) disabled; uncomment this method and the CountDeltaTally calls to re-enable
-//	@Override
-//	public void reject(final int reason) {
-//		CountDeltaTally.record("RootUniform", false, mutationStoreInput.get());
-//		super.reject(reason);
-//	}
-
-	@Override
-	public void accept() {
-		super.accept();
-//		CountDeltaTally.record("RootUniform", true, mutationStoreInput.get());
-		if (debug) {
-			if (lastMoveWasLeftFlip) {
-				leftFlipAccepts++;
-			}
-			else {
-				rightFlipAccepts++;
-			}
-		}
-	}
-		
 	@Override
 	public List<StateNode> listStateNodes() {
 		List<StateNode> stateNodes = new ArrayList<>();

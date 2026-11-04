@@ -34,10 +34,6 @@ public class MutationClassOperator extends Operator {
 	
 	public final Input<EmatLikelihood> likelihoodInput = new Input<>("likelihood", "emat likelihood for unknown branch tracking", Validate.REQUIRED);
 
-	private boolean lastMoveWasUp;
-	private boolean debug = false;
-	private int upAttempts = 0, upAccepts = 0, downAttempts = 0, downAccepts = 0;
-
 	@Override
 	public void initAndValidate() {
 
@@ -56,35 +52,9 @@ public class MutationClassOperator extends Operator {
 		// pUp is prob of moving up a class
 		boolean up = Randomizer.nextDouble() < pUp;
 
-		if (debug) {
-			lastMoveWasUp = up;
-			if (up) upAttempts++; else downAttempts++;
-
-			if ((upAttempts + downAttempts) % 100 == 0) {
-				System.err.println("classUp=" + upAccepts + "/" + upAttempts
-						+ " classDown=" + downAccepts + "/" + downAttempts);
-			}
-		}
-
 		return up ? proposeClassUp(pUp) : proposeClassDown(pUp);
 	}
 
-	@Override
-	public void accept() {
-		super.accept();
-//		CountDeltaTally.record("Class", true, mutationStoreInput.get());
-		if (debug) {
-			if (lastMoveWasUp) upAccepts++; else downAccepts++;
-		}
-	}
-
-// count-change tally (debugging) disabled; uncomment this method and the CountDeltaTally calls to re-enable
-//	@Override
-//	public void reject(final int reason) {
-//		CountDeltaTally.record("Class", false, mutationStoreInput.get());
-//		super.reject(reason);
-//	}
-	
 	// move a site from class 0 or 1 into 2+ by adding a forward / backward (round trip) pair
 	private double proposeClassUp(double pUp) {
 		int stateCount = 4; // TODO: hard coding for now
@@ -147,7 +117,6 @@ public class MutationClassOperator extends Operator {
 //		double[] probs = MutationMoveController.stateProposalProbs(likelihoodInput.get(), baseState);
 //		byte intermediateState = MutationMoveController.drawState(probs);
 		
-//		if (CountDeltaTally.ENABLED) CountDeltaTally.notePath3(baseState, intermediateState, baseState);
 
 		// check if proposal is on an unknown branch
 		if (likelihoodInput.get().isUnknownBranch(nodeId, site)) {
