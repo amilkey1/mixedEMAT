@@ -1,6 +1,6 @@
-#### mixedEMAT package for [BEAST2](https://beast2.org/)
+#### mixedEMAT package for [BEAST2](https://www.beast2.org/)
 
-mixedEMAT is a [BEAST2](https://beast2.org/) package that calculates likelihoods through the Felsenstein pruning algorithm for parsimony-informative sites and through explicit mutation annotated trees (EMATs) for parsimony-uninformative sites.
+mixedEMAT is a [BEAST2](https://www.beast2.org/) package that calculates likelihoods through the Felsenstein pruning algorithm for parsimony-informative sites and through explicit mutation annotated trees (EMATs) for parsimony-uninformative sites.
 
 Analyses are set up by editing an XML file directly.
 
