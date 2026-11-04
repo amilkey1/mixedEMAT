@@ -11,3 +11,6 @@ You can use mixedEMAT through the following steps:
 
 #### Using mixedEMAT
 You can use the xml file in the `examples` folder as a reference. Key steps are splitting the alignment into parsimony informative and uninformative sites and adding mutation operators.
+
+### Caveats
+The reported log likelihood includes a Jacobian term branch length for each mutation. The reported likelihood should not be used for model comparisons such as marginal likelihood estimation.
