@@ -85,22 +85,22 @@ public class MutationOperatorStationarityTest {
     private static final String[] CONSTANT = {"G", "G", "G", "G"};
     private static final String[] DERIVED = {"G", "G", "G", "A"};
 
-    @Test public void classOperator_constantSite() { check("class", CONSTANT); }
-    @Test public void classOperator_derivedSite() { check("class", DERIVED); }
-    @Test public void branchOperator_constantSite() { check("branch", CONSTANT); }
-    @Test public void branchOperator_derivedSite() { check("branch", DERIVED); }
-    @Test public void detourOperator_constantSite() { check("detour", CONSTANT); }
-    @Test public void detourOperator_derivedSite() { check("detour", DERIVED); }
-    @Test public void triangleOperator_constantSite() { check("triangle", CONSTANT); }
-    @Test public void triangleOperator_derivedSite() { check("triangle", DERIVED); }
-    @Test public void rootStateOperator_constantSite() { check("rootState", CONSTANT); }
-    @Test public void rootStateOperator_derivedSite() { check("rootState", DERIVED); }
-    @Test public void rootUniformOperator_constantSite() { check("rootUniform", CONSTANT); }
-    @Test public void rootUniformOperator_derivedSite() { check("rootUniform", DERIVED); }
-    @Test public void timeOperator_constantSite() { check("time", CONSTANT); }
-    @Test public void timeOperator_derivedSite() { check("time", DERIVED); }
+    @Test public void classOperator_constantSite() throws Exception { check("class", CONSTANT); }
+    @Test public void classOperator_derivedSite() throws Exception { check("class", DERIVED); }
+    @Test public void branchOperator_constantSite() throws Exception { check("branch", CONSTANT); }
+    @Test public void branchOperator_derivedSite() throws Exception { check("branch", DERIVED); }
+    @Test public void detourOperator_constantSite() throws Exception { check("detour", CONSTANT); }
+    @Test public void detourOperator_derivedSite() throws Exception { check("detour", DERIVED); }
+    @Test public void triangleOperator_constantSite() throws Exception { check("triangle", CONSTANT); }
+    @Test public void triangleOperator_derivedSite() throws Exception { check("triangle", DERIVED); }
+    @Test public void rootStateOperator_constantSite() throws Exception { check("rootState", CONSTANT); }
+    @Test public void rootStateOperator_derivedSite() throws Exception { check("rootState", DERIVED); }
+    @Test public void rootUniformOperator_constantSite() throws Exception { check("rootUniform", CONSTANT); }
+    @Test public void rootUniformOperator_derivedSite() throws Exception { check("rootUniform", DERIVED); }
+    @Test public void timeOperator_constantSite() throws Exception { check("time", CONSTANT); }
+    @Test public void timeOperator_derivedSite() throws Exception { check("time", DERIVED); }
 
-    private void check(String which, String[] tipStates) {
+    private void check(String which, String[] tipStates) throws Exception {
         Result result = run(which, tipStates, HASTINGS_OFFSET);
         assertTrue("after undoing a proposal the likelihood differed from the starting state's "
                 + result.restoreMismatches + " times (stale cache or incomplete store/restore)",
@@ -119,7 +119,7 @@ public class MutationOperatorStationarityTest {
      * wrong by 0.5 (a factor of about 1.6 in the acceptance probability) must be flagged.
      */
     @Test
-    public void deliberatelyWrongHastingsRatioIsDetected() {
+    public void deliberatelyWrongHastingsRatioIsDetected() throws Exception {
         Result result = run("class", CONSTANT, 0.5);
         assertTrue("an offset of 0.5 on the Class operator's log Hastings ratio went unnoticed (worst z="
                         + result.worstZ + " for '" + result.worstName + "')",
@@ -140,7 +140,7 @@ public class MutationOperatorStationarityTest {
         }
     }
 
-    private Result run(String which, String[] tipStates, double hastingsOffset) {
+    private Result run(String which, String[] tipStates, double hastingsOffset) throws Exception {
         HKY hky = new HKY();
         hky.initByName("kappa", new RealParameter(Double.toString(KAPPA)),
                 "frequencies", frequencies(FREQUENCIES));
@@ -195,7 +195,12 @@ public class MutationOperatorStationarityTest {
                 }
                 tagAdjacentReversals(store, nonRootNodeIds);
 
+                // the handshake BEAST does for a new state: everything dirty, calculate, accept, clean
+                store.setEverythingDirty(true);
+                TreeOperatorJointInvarianceTest.callOnCalculationNode(likelihood, "checkDirtiness");
                 double logDensity = likelihood.calculateLogP();
+                TreeOperatorJointInvarianceTest.callOnCalculationNode(likelihood, "accept");
+                store.setEverythingDirty(false);
                 if (Double.isInfinite(logDensity)
                         || !manuallyConsistent(tree, draws, enteringStates, realLeafState)) {
                     continue;
@@ -210,10 +215,12 @@ public class MutationOperatorStationarityTest {
                 double[] meanDiff = new double[nStats];
                 for (int step = 0; step < STEPS_PER_SAMPLE; step++) {
                     store.store();
+                    likelihood.store();
                     boolean acceptedStep = false;
                     double logHastings = op.proposal();
                     proposed++;
                     if (!Double.isInfinite(logHastings)) {
+                        TreeOperatorJointInvarianceTest.callOnCalculationNode(likelihood, "checkDirtiness");
                         double proposedLogP = likelihood.calculateLogP();
                         double logAlpha = (proposedLogP - logDensity) + logHastings;
                         acceptedStep = Math.log(Randomizer.nextDouble()) < logAlpha;
@@ -230,6 +237,8 @@ public class MutationOperatorStationarityTest {
                     }
                     // back to x for the next step (a rejected or impossible proposal is undone too)
                     store.restore();
+                    likelihood.restore();
+                    store.setEverythingDirty(false);   // BEAST does this after every accept or reject
 
                     // the undo must reproduce x exactly, likelihood included; this also refreshes
                     // the likelihood's caches so the next step starts from a consistent state

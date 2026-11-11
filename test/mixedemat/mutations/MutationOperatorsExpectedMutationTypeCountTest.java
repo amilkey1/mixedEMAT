@@ -80,7 +80,7 @@ public class MutationOperatorsExpectedMutationTypeCountTest {
     private static final double CLOCK_RATE = 1.0;
 
     @Test
-    public void operatorsSampleTrueExpectedMutationTypeCounts_DerivedSite() {
+    public void operatorsSampleTrueExpectedMutationTypeCounts_DerivedSite() throws Exception {
         HKY hky = new HKY();
         hky.initByName("kappa", new RealParameter(Double.toString(KAPPA)),
                 "frequencies", frequencies(FREQUENCIES));
@@ -222,23 +222,34 @@ public class MutationOperatorsExpectedMutationTypeCountTest {
         double[][] sumTypeCount = new double[NUM_STATES][NUM_STATES];
         long postBurnInSamples = 0;
 
+        // the handshake BEAST does for the initial state: everything dirty, calculate, accept, clean
+        mcmcStore.setEverythingDirty(true);
+        TreeOperatorJointInvarianceTest.callOnCalculationNode(mcmcLikelihood, "checkDirtiness");
         double currentLogP = mcmcLikelihood.calculateLogP();
+        TreeOperatorJointInvarianceTest.callOnCalculationNode(mcmcLikelihood, "accept");
+        mcmcStore.setEverythingDirty(false);
         for (int iter = 1; iter <= MCMC_ITERATIONS; iter++) {
             mcmcStore.store();
+            mcmcLikelihood.store();
             int opIndex = Randomizer.nextInt(operators.length);
             double logHastings = operators[opIndex].proposal();
 
             if (!Double.isInfinite(logHastings)) {
+                TreeOperatorJointInvarianceTest.callOnCalculationNode(mcmcLikelihood, "checkDirtiness");
                 double proposedLogP = mcmcLikelihood.calculateLogP();
                 double logAlpha = (proposedLogP - currentLogP) + logHastings;
                 if (Math.log(Randomizer.nextDouble()) < logAlpha) {
                     currentLogP = proposedLogP; // accept
+                    TreeOperatorJointInvarianceTest.callOnCalculationNode(mcmcLikelihood, "accept");
                 } else {
                     mcmcStore.restore();
+                    mcmcLikelihood.restore();
                 }
             } else {
                 mcmcStore.restore();
+                mcmcLikelihood.restore();
             }
+            mcmcStore.setEverythingDirty(false);   // BEAST does this after every accept or reject
 
             if (iter > BURN_IN) {
                 addTypeCounts(mcmcStore, nonRootNodeIds, sumTypeCount, site);

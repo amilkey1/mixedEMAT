@@ -156,6 +156,17 @@ public class MutationOperatorDetailedBalanceTest {
             rootRight = right.getNr();
 
             stateBuilder.accept(this);
+            // the state builder has just edited the store: take the handshake BEAST does for a new state (dirty, calculate,
+            // accept, clean) so the likelihood's caches describe THIS state before the operator reads them
+            store.setEverythingDirty(true);
+            try {
+                TreeOperatorJointInvarianceTest.callOnCalculationNode(likelihood, "checkDirtiness");
+                likelihood.calculateLogP();
+                TreeOperatorJointInvarianceTest.callOnCalculationNode(likelihood, "accept");
+            } catch (Exception ex) {
+                throw new RuntimeException(ex);
+            }
+            store.setEverythingDirty(false);
             op = withOffset(makeOperator(operator, this), hastingsOffset);
         }
 
@@ -541,6 +552,17 @@ public class MutationOperatorDetailedBalanceTest {
                     + " instead of " + c.sumH / c.count + " (proposal is not reproducible from the seed)");
             return;
         }
+        // the replayed proposal is now the current state, as if it had been accepted: close the store's undo log and let the
+        // likelihood's caches describe x' (otherwise the first reverse store() is skipped and restore() goes back to x, not x')
+        back.store.setEverythingDirty(true);
+        try {
+            TreeOperatorJointInvarianceTest.callOnCalculationNode(back.likelihood, "checkDirtiness");
+            back.likelihood.calculateLogP();
+            TreeOperatorJointInvarianceTest.callOnCalculationNode(back.likelihood, "accept");
+        } catch (Exception ex) {
+            throw new RuntimeException(ex);
+        }
+        back.store.setEverythingDirty(false);
         List<Mut> xp = mutations(back);
 
         Randomizer.setSeed(SEED_BASE + 7);

@@ -130,6 +130,9 @@ public class MutationTriangleOperatorHastingsBalanceTest {
         triangleOp.initByName("tree", tree, "mutationStore", store, "weight", 1.0, "relocate", false,
                 "likelihood", unknownBranchLikelihood(data, tree, store));
 
+        // the initial state is complete: as BEAST does before the first proposal, close the store's undo log (the seeding above
+        // left it open and dirty, so the first store() would be skipped and the first restore() would roll back to the empty store)
+        store.setEverythingDirty(false);
         Randomizer.setSeed(11);
 
         List<Integer> checkpoints = new ArrayList<>();
@@ -141,6 +144,7 @@ public class MutationTriangleOperatorHastingsBalanceTest {
             double logHastings = triangleOp.proposal();
 
             if (Double.isInfinite(logHastings)) {
+                store.restore();            // an impossible proposal is a rejection: BEAST restores the state
                 autoRejected++;
             } else if (Math.log(Randomizer.nextDouble()) < logHastings) {
                 accepted++;
@@ -148,6 +152,7 @@ public class MutationTriangleOperatorHastingsBalanceTest {
                 store.restore();
                 rejected++;
             }
+            store.setEverythingDirty(false); // BEAST does this after every accept or reject; it closes the store's undo log
 
             if (iter % CHECKPOINT_EVERY == 0) {
                 int count = totalMutations(store, tree);

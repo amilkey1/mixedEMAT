@@ -89,7 +89,7 @@ public class EmatLikelihoodTreeMoveConstantSiteSkipConsistencyTest {
 
     @Test
     public void cachedAndUncachedAgreeAcrossTreeAndRateMovesToo() throws Exception {
-        String[][] taxaAndSequences = parseAlignmentFromXml("my-tests/simulation/test.xml");
+        String[][] taxaAndSequences = parseAlignmentFromXml("test/resources/test.xml");
 
         RealParameter rateAC = new RealParameter("1.0");
         RealParameter rateAG = new RealParameter("4.0");

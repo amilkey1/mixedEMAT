@@ -79,7 +79,7 @@ public class EmatLikelihoodConstantSiteCacheBenchmark {
             + "27:0.0047936896381756584)28:0.0044856757481992506)29:0.009503174583036757)30:0.0";
 
     public static void main(String[] args) throws Exception {
-        String[][] taxaAndSequences = parseAlignmentFromXml("my-tests/simulation/test.xml");
+        String[][] taxaAndSequences = parseAlignmentFromXml("test/resources/test.xml");
         System.out.println("Loaded " + taxaAndSequences.length + " taxa, "
                 + taxaAndSequences[0][1].length() + " sites from test.xml");
 
