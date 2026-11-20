@@ -7,6 +7,7 @@ import beast.base.core.Description;
 import beast.base.core.Input;
 import beast.base.evolution.alignment.Alignment;
 import beast.base.evolution.datatype.DataType;
+import mixedemat.alignment.ParsimonyFilteredAlignment.SiteClass;
 
 /**
  * The same filtering as ParsimonyFilteredAlignment, but as a SubtreePatternAlignment so that
@@ -45,6 +46,13 @@ public class SubtreePatternParsimonyFilteredAlignment extends SubtreePatternAlig
             "only valid when keepInformative=false and keepConstant = false."
             + "If true, adds constant sites into the parsimony uninformative set of sites",
             false);
+    
+    public final Input<String> fullyConstantSitesInput = new Input<>(
+    		"fullyConstantSites",
+    		"send fully constant sites (no unknowns) to emat or felsenstein side",
+    		"emat");
+    
+    public record SiteClass(boolean informative, boolean constant, boolean hasUnknown) {}
 
     @Override
     public void initAndValidate() {
@@ -63,6 +71,12 @@ public class SubtreePatternParsimonyFilteredAlignment extends SubtreePatternAlig
         boolean keepInformative = keepInformativeInput.get();
         boolean keepConstant = keepConstantInput.get();
         boolean includeConstantSites = includeConstantInput.get();
+        
+        String fullyConstantSites = fullyConstantSitesInput.get();
+        // check fullyConstantSitesInput is emat or felsenstein
+        if (!fullyConstantSites.equals("emat") && !fullyConstantSites.equals("felsenstein")) {
+            throw new IllegalArgumentException("fullyConstantSites must be 'emat' or 'felsenstein', got: " + fullyConstantSites);
+        }
 
         this.taxaNames = rawAlignment.getTaxaNames();
         this.m_dataType = rawAlignment.getDataType();
@@ -83,21 +97,27 @@ public class SubtreePatternParsimonyFilteredAlignment extends SubtreePatternAlig
 
         List<Integer> selectedSiteIndices = new ArrayList<>();
         for (int site = 0; site < siteCount; site++) {
-            boolean[] siteInformation = classifySite(rawAlignment, site, taxonCount, dataType);
-            boolean isInformative = siteInformation[0];
-            boolean isConstant = siteInformation[1];
+            SiteClass siteInformation = classifySite(rawAlignment, site, taxonCount, dataType);
+        	boolean isInformative = siteInformation.informative();
+        	boolean isConstant = siteInformation.constant();
 
-            boolean selected;
-            if (keepConstant) {
-                selected = isConstant;
-            } else {
-                boolean matchesUninformativeVariable = (keepInformative == isInformative) && !isConstant;
-                selected = matchesUninformativeVariable || (includeConstantSites && isConstant);
-            }
-            if (selected) {
-                selectedSiteIndices.add(site);
-            }
-        }
+        	boolean selected;
+        	boolean toFelsenstein = fullyConstantSites.equals("felsenstein");
+        	boolean fullyConstant = isConstant && !siteInformation.hasUnknown();
+        	
+        	// if keepConstant and site is constant, add the site
+        	// check if sites are informative or uninformative
+        	if (keepConstant) {
+        		selected = isConstant;
+        	} else if (keepInformative) { // felsenstein
+        		selected = isInformative || (fullyConstant && toFelsenstein);
+        	} else { // felsenstein
+        		selected = (!isInformative && !isConstant) ||
+        				(includeConstantSites &&  isConstant && (!fullyConstant || !toFelsenstein));
+        	}
+        	if (selected) {
+        		selectedSiteIndices.add(site);
+        	}        }
 
         if (selectedSiteIndices.isEmpty()) {
             System.out.println(String.format("alignment %s is empty", getID()));
@@ -134,7 +154,7 @@ public class SubtreePatternParsimonyFilteredAlignment extends SubtreePatternAlig
      * is unknown, because that is what leaves it with one mutation on the EMAT side.
      * Returns {informative, constant}.
      */
-    private boolean[] classifySite(Alignment alignment, int siteIndex, int taxonCount, DataType dataType) {
+    private SiteClass classifySite(Alignment alignment, int siteIndex, int taxonCount, DataType dataType) {
         int maxStateCode = dataType.getStateCount();
         int[] stateCounts = new int[maxStateCode];
         boolean hasUnknown = false;
@@ -166,7 +186,7 @@ public class SubtreePatternParsimonyFilteredAlignment extends SubtreePatternAlig
         int derivedCount = knownCount - majorityCount;
         boolean isInformative = !isConstant && (derivedCount > 1 || hasUnknown);
 
-        return new boolean[] { isInformative, isConstant };
+        return new SiteClass(isInformative, isConstant, hasUnknown);
     }
 
     private void filterSites(Alignment source, List<Integer> siteIndices) {

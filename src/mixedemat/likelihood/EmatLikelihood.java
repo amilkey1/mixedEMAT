@@ -508,10 +508,12 @@ public class EmatLikelihood extends TreeLikelihood {
 		buildRootToLeafPaths();
 		
 		// If alignment has 0 sites, return 0.0
+		// a site pattern can have weight 0 but non-0 alignment when fullyConstantSites=felsenstein
+		// so also check the total
 		if (dataInput.get() == null || dataInput.get().getPatternCount() == 0
-				|| dataInput.get().getPatternWeight(0) == 0) {
-			logP = 0.0;
-			return logP;
+		        || (totalStateCount[0] + totalStateCount[1] + totalStateCount[2] + totalStateCount[3]) == 0) {
+		    logP = 0.0;
+		    return logP;
 		}
 		
 

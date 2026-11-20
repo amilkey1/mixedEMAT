@@ -180,12 +180,7 @@ public class ParsimonyFilteredAlignment extends Alignment {
 
         boolean isConstant = uniqueStatesObserved <= 1; // if a site has only one state, it's constant
 
-        // taxa that differ from the most common state. MutationStore seeds one mutation
-        // per such taxon, and a variable site only stays on the EMAT side if it ends up
-        // with a single mutation, so anything with two or more of them belongs on the
-        // Felsenstein side. that covers the parsimony informative sites, where two states
-        // each appear at least twice, but also a site like 998 G, 1 A, 1 T, which is
-        // uninformative by the classic rule yet still seeds two mutations
+        // single derived tip enters emat
         int derivedCount = knownCount - majorityCount;
 
         // a variable site with unknowns goes to Felsenstein as well, since the EMAT side
