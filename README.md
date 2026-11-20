@@ -24,5 +24,3 @@ To move them to the Felsenstein likelihood, add fullyConstantSites="felsenstein"
 
 ### Caveats
 The reported log likelihood includes a Jacobian term branch length for each mutation. The reported likelihood should not be used for model comparisons such as marginal likelihood estimation.
-
-The -resume flag is not currently supported for mixedEMAT analyses.
