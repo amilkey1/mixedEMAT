@@ -478,34 +478,239 @@ public class MutationStore extends StateNode {
 		}
 	}
 
+	// ---------------------------------------------------------------------------------------------
+	// state file support, so that beast -resume can restore the mutation history.
+	// mutations saved by clade, not node number
+	// clade is saved as 64-bit hash of tip set
+	//
+	// Layout of the text of the state node (whitespace separated):
+	//   sites <nSites>  roots <nSites ints>  cats <nSites ints>  branches <k>
+	//   then k times:  b <cladeHash> <count>  followed by count times  <site> <from> <to> <time>
+	// Doubles are written with Double.toString, which restores them exactly.
+	// ---------------------------------------------------------------------------------------------
+
+	private static final class Branch {
+		int[] sites; byte[] from; byte[] to; double[] times;
+	}
+
+	// the contents of a state file entry, parsed but not yet placed on a tree
+	private static final class Snapshot {
+		byte[] roots; byte[] cats;
+		Map<Long, Branch> branches = new HashMap<>();
+	}
+
+	private Snapshot pendingSnapshot = null; // set by fromXML on the copy; consumed by assignFromFragile
+
+	// splitmix64 finaliser: spreads tip numbers over 64 bits so that sums of them identify a set of tips
+	private static long mixTip(int tip) {
+		long z = (tip + 1) * 0x9E3779B97F4A7C15L;
+		z = (z ^ (z >>> 30)) * 0xBF58476D1CE4E5B9L;
+		z = (z ^ (z >>> 27)) * 0x94D049BB133111EBL;
+		return z ^ (z >>> 31);
+	}
+
+	// clade key of every node of the tree, indexed by node number
+	private static long[] cladeKeys(Tree tree) {
+		long[] keys = new long[tree.getNodeCount()];
+		fillCladeKeys(tree.getRoot(), keys);
+		return keys;
+	}
+
+	private static long fillCladeKeys(Node node, long[] keys) {
+		long key;
+		if (node.isLeaf()) {
+			key = mixTip(node.getNr());
+		} else {
+			key = 0;
+			for (Node child : node.getChildren()) {
+				key += fillCladeKeys(child, keys);
+			}
+		}
+		keys[node.getNr()] = key;
+		return key;
+	}
+
+	@Override
+	public String toXML() {
+		StringBuilder sb = new StringBuilder();
+		int nSites = rootStates.length;
+		long[] keys = cladeKeys(treeInput.get());
+		int branches = 0;
+		for (int nodeId = 0; nodeId < mutationCounts.length; nodeId++) {
+			if (mutationCounts[nodeId] > 0) branches++;
+		}
+		sb.append("sites ").append(nSites).append(" roots");
+		for (int site = 0; site < nSites; site++) sb.append(' ').append(rootStates[site]);
+		sb.append(" cats");
+		for (int site = 0; site < nSites; site++) sb.append(' ').append(siteCategory[site]);
+		sb.append(" branches ").append(branches);
+		for (int nodeId = 0; nodeId < mutationCounts.length; nodeId++) {
+			int count = mutationCounts[nodeId];
+			if (count == 0) continue;
+			long key = keys[nodeId];
+			sb.append(" b ").append(key).append(' ').append(count);
+			for (int i = 0; i < count; i++) {
+				sb.append(' ').append(siteIndices[nodeId][i])
+				  .append(' ').append(fromStates[nodeId][i])
+				  .append(' ').append(toStates[nodeId][i])
+				  .append(' ').append(mutationTimes[nodeId][i]);
+			}
+		}
+		return "<statenode id='" + getID() + "'>" + sb + "</statenode>\n";
+	}
+
+	// parses the text written by toXML. The tree is not needed here: placing the mutations on it is
+	// assignFromFragile's job (the copy that fromXML is called on has no tree of its own).
+	@Override
+	public void fromXML(org.w3c.dom.Node node) {
+		java.util.StringTokenizer tok = new java.util.StringTokenizer(node.getTextContent());
+		Snapshot snap = new Snapshot();
+		expectToken(tok, "sites");
+		int nSites = Integer.parseInt(tok.nextToken());
+		expectToken(tok, "roots");
+		snap.roots = new byte[nSites];
+		for (int site = 0; site < nSites; site++) snap.roots[site] = Byte.parseByte(tok.nextToken());
+		expectToken(tok, "cats");
+		snap.cats = new byte[nSites];
+		for (int site = 0; site < nSites; site++) snap.cats[site] = Byte.parseByte(tok.nextToken());
+		expectToken(tok, "branches");
+		int branches = Integer.parseInt(tok.nextToken());
+		for (int b = 0; b < branches; b++) {
+			expectToken(tok, "b");
+			long key = Long.parseLong(tok.nextToken());
+			int count = Integer.parseInt(tok.nextToken());
+			Branch br = new Branch();
+			br.sites = new int[count];
+			br.from = new byte[count];
+			br.to = new byte[count];
+			br.times = new double[count];
+			for (int i = 0; i < count; i++) {
+				br.sites[i] = Integer.parseInt(tok.nextToken());
+				br.from[i] = Byte.parseByte(tok.nextToken());
+				br.to[i] = Byte.parseByte(tok.nextToken());
+				br.times[i] = Double.parseDouble(tok.nextToken());
+			}
+			if (snap.branches.put(key, br) != null) {
+				throw new IllegalArgumentException("state file lists clade " + key + " twice");
+			}
+		}
+		pendingSnapshot = snap;
+	}
+
+	private static void expectToken(java.util.StringTokenizer tok, String expected) {
+		String got = tok.hasMoreTokens() ? tok.nextToken() : "<end of text>";
+		if (!got.equals(expected)) {
+			throw new IllegalArgumentException("MutationStore state: expected '" + expected + "' but found '" + got + "'");
+		}
+	}
+
+	// a store on the same tree and data, holding the same history
 	@Override
 	public StateNode copy() {
-		// TODO Auto-generated method stub
-		return null;
+		MutationStore copy = new MutationStore();
+		copy.setID(getID());
+		copy.treeInput.setValue(treeInput.get(), copy);
+		copy.dataInput.setValue(dataInput.get(), copy);
+		copy.initializeArrays(mutationCounts.length);
+		copy.assignFrom(this);
+		return copy;
 	}
 
 	@Override
 	public void assignTo(StateNode other) {
-		// TODO Auto-generated method stub
-		
+		((MutationStore) other).assignFrom(this);
 	}
 
 	@Override
 	public void assignFrom(StateNode other) {
-		// TODO Auto-generated method stub
-		
+		copyFrom((MutationStore) other);
 	}
 
+	// used by State.restoreFromFile with the copy that fromXML was called on
 	@Override
 	public void assignFromFragile(StateNode other) {
-		// TODO Auto-generated method stub
-		
+		copyFrom((MutationStore) other);
 	}
 
-	@Override
-	public void fromXML(org.w3c.dom.Node node) {
-		// TODO Auto-generated method stub
-		
+	// takes the whole history of other. If other holds a parsed state file entry it is placed on this
+	// store's tree through the clade keys; otherwise the two stores share a tree and node numbers
+	private void copyFrom(MutationStore other) {
+		Snapshot snap = other.pendingSnapshot;
+		for (int nodeId = 0; nodeId < mutationCounts.length; nodeId++) mutationCounts[nodeId] = 0;
+		if (snap != null) {
+			if (snap.roots.length != rootStates.length) {
+				throw new IllegalArgumentException("state file has " + snap.roots.length + " sites but the alignment has " + rootStates.length);
+			}
+			long[] keys = cladeKeys(treeInput.get());
+			Map<Long, Integer> nodeOfClade = new HashMap<>();
+			for (int nodeId = 0; nodeId < keys.length; nodeId++) nodeOfClade.put(keys[nodeId], nodeId);
+			for (Map.Entry<Long, Branch> e : snap.branches.entrySet()) {
+				Integer nodeId = nodeOfClade.get(e.getKey());
+				if (nodeId == null) {
+					throw new IllegalStateException("mutation history in the state file is on a clade that is not in the restored tree: "
+							+ "the tree must be listed before the mutation store in <state> so that it is restored first");
+				}
+				Branch b = e.getValue();
+				setBranch(nodeId, b.sites, b.from, b.to, b.times);
+			}
+			System.arraycopy(snap.roots, 0, rootStates, 0, rootStates.length);
+			System.arraycopy(snap.cats, 0, siteCategory, 0, siteCategory.length);
+		} else {
+			for (int nodeId = 0; nodeId < mutationCounts.length; nodeId++) {
+				int count = other.mutationCounts[nodeId];
+				setBranch(nodeId, Arrays.copyOf(other.siteIndices[nodeId], count), Arrays.copyOf(other.fromStates[nodeId], count),
+						Arrays.copyOf(other.toStates[nodeId], count), Arrays.copyOf(other.mutationTimes[nodeId], count));
+			}
+			System.arraycopy(other.rootStates, 0, rootStates, 0, rootStates.length);
+			System.arraycopy(other.siteCategory, 0, siteCategory, 0, siteCategory.length);
+		}
+		rebuildDerivedData();
+		// nothing saved for undo any more, and the next store() must take a real snapshot
+		for (int k = 0; k < nSavedNodes; k++) nodeSaved[savedNodes[k]] = false;
+		for (int k = 0; k < nSavedSites; k++) siteSaved[savedSites[k]] = false;
+		nSavedNodes = 0;
+		nSavedSites = 0;
+		undoLogOpen = false;
+		changedSinceLastStore = true;
+		setEverythingDirty(true);
+	}
+
+	// sets the mutations of one branch, growing its arrays if needed
+	private void setBranch(int nodeId, int[] sites, byte[] from, byte[] to, double[] times) {
+		int count = sites.length;
+		int capacity = Math.max(initialCapacityPerBranch, siteIndices[nodeId].length);
+		while (capacity < count) capacity *= 2;
+		if (capacity != siteIndices[nodeId].length) {
+			siteIndices[nodeId] = new int[capacity];
+			fromStates[nodeId] = new byte[capacity];
+			toStates[nodeId] = new byte[capacity];
+			mutationTimes[nodeId] = new double[capacity];
+		}
+		System.arraycopy(sites, 0, siteIndices[nodeId], 0, count);
+		System.arraycopy(from, 0, fromStates[nodeId], 0, count);
+		System.arraycopy(to, 0, toStates[nodeId], 0, count);
+		System.arraycopy(times, 0, mutationTimes[nodeId], 0, count);
+		mutationCounts[nodeId] = count;
+	}
+
+	// recomputes everything derived from the per-branch arrays: the per-site counts, the branches
+	// of each site, and the active and multi-mutation site sets
+	private void rebuildDerivedData() {
+		Arrays.fill(mutationCountsPerSiteCache, 0);
+		Arrays.fill(multiMutationSlot, -1);
+		multiMutationCount = 0;
+		Arrays.fill(activeSlot, -1);
+		activeCount = 0;
+		for (int nodeId = 0; nodeId < mutationCounts.length; nodeId++) {
+			for (int i = 0; i < mutationCounts[nodeId]; i++) {
+				int site = siteIndices[nodeId][i];
+				mutationCountsPerSiteCache[site]++;
+				addSiteMutationNodeId(site, nodeId); // expects the count to be incremented already
+			}
+		}
+		for (int site = 0; site < mutationCountsPerSiteCache.length; site++) {
+			refreshMultiMutationMembership(site);
+		}
 	}
 
 	@Override
