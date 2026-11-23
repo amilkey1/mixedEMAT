@@ -16,6 +16,7 @@ You can use the xml file in the `examples` folder as a reference. Key steps are 
 Constant sites (without unknowns) can be routed to the Felsenstein likelihood or the EMAT likelihood. If a dataset has many mutations at constant sites, it may be more efficient to route these sites to the Felsenstein likelihood.
 
 To move them to the Felsenstein likelihood, add fullyConstantSites="felsenstein" to the parsimony informative and uninformative alignments. Ex:
+
  <data id="PIonly" fullyConstantSites="felsenstein" spec="mixedemat.alignment.SubtreePatternParsimonyFilteredAlignment" alignment="@SimDataset"
        	keepInformative="true"  keepConstant="false"/>
   <data id="nonPI" fullyConstantSites="felsenstein"  spec="mixedemat.alignment.ParsimonyFilteredAlignment" alignment="@SimDataset"
