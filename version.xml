@@ -14,6 +14,9 @@
         
         <provider classname="mixedemat.likelihood.EmatLikelihood"/>
         <provider classname="mixedemat.likelihood.SubtreePatternTreeLikelihood"/>
+        <!-- same likelihood, but the edge-weight queries walk the tree carrying a consensus
+             difference instead of comparing a full consensus vector per candidate -->
+        <provider classname="mixedemat.likelihood.DeltaTargetTreeLikelihood"/>
 
         <provider classname="mixedemat.operators.MutationTimeOperator"/>
         <provider classname="mixedemat.operators.MutationBranchOperator"/>
@@ -24,7 +27,14 @@
         <provider classname="mixedemat.operators.RootStateOperator"/>
         <provider classname="mixedemat.operators.RootUniformOperator"/>
         <provider classname="mixedemat.operators.MutationStemOperator"/>
+        <!-- tree coordinate for the AVMN: setting it interval-scales the tree -->
+        <provider classname="mixedemat.operators.ScalableTreeLength"/>
+        <provider classname="mixedemat.operators.ScalableTreeLength$IntervalLogTransform"/>
         
+        <!-- coalescent intervals updated from the previous state instead of re-sorted
+             and re-walked every evaluation -->
+        <provider classname="mixedemat.coalescent.IncrementalTreeIntervals"/>
+
         <provider classname="mixedemat.mutations.MutationStore"/>
         
         <provider classname="mixedemat.logger.MutationCountLogger"/>

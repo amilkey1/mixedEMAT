@@ -27,6 +27,14 @@ public class SubtreePatternTreeLikelihood extends SubtreePatternGenericTreeLikel
 			+ "--add-modules jdk.incubator.vector; without it this falls back to the scalar "
 			+ "merge, which gives identical results", true);
 
+	final public Input<Double> maxWeightInput = new Input<>("maxWeight",
+			"maximum weight for an edge", 10.0);
+
+	final public Input<Double> minWeightInput = new Input<>("minWeight",
+			"offset added to every edge weight, so a perfectly placed subtree still has a "
+			+ "non-zero reverse proposal probability; also the offset added to every target weight",
+			0.1);
+
 	final public Input<Boolean> m_useAmbiguities = new Input<>("useAmbiguities",
 			"flag to indicate that sites containing ambiguous states should be handled instead of ignored (the default)",
 			false);
@@ -136,7 +144,8 @@ public class SubtreePatternTreeLikelihood extends SubtreePatternGenericTreeLikel
 	// one, and the merge below clamps every internal value to 0, 1/2 or 1. Stored in quarters
 	// as a byte -- 0, 1, 2, 4 -- which is exact, and 8x smaller than the double array it
 	// replaces (1.24 GB -> 0.16 GB on a 3200 taxon alignment). Decode with / CONSENSUS_SCALE.
-	private static final int CONSENSUS_SCALE = 4;
+	// package visible so the vector consensus distance can size its accumulation blocks
+	static final int CONSENSUS_SCALE = 4;
 	private byte[][][] consensus;
 
 	// scalar unless the incubating vector module is present, see initConsensusMerge()
@@ -144,6 +153,30 @@ public class SubtreePatternTreeLikelihood extends SubtreePatternGenericTreeLikel
 
 	// scalar unless the incubating vector module is present, see initPatternScan()
 	private PatternScan patternScan = new PatternScan();
+
+	// scalar unless the incubating vector module is present, see initConsensusDistance()
+	private ConsensusDistance consensusDistance = new ConsensusDistance();
+
+	// Incremental target distances (getTargetWeightsInteger). Every write to a consensus buffer
+	// stamps it with a fresh value of consClock. diffPat[c] lists the patterns where node c's
+	// consensus differs from that of diffParent[c], and is valid only while both buffers still
+	// carry the stamps it was built from (diffVerP, diffVerC); otherwise it is rebuilt from the bytes.
+	private long consClock = 0;
+	private long[][] consVersion;
+	private int[][] diffPat;
+	private int[] diffLen;
+	private int[] diffParent;
+	private long[] diffVerP;
+	private long[] diffVerC;
+	private long[] targetDist;
+	private int[] needStamp;
+	private int needGen = 0;
+	private int[] targetStack;
+
+	// the edge weight is clamped to maxWeight and offset by minWeight, and minWeight is also
+	// the offset on every target weight, so no edge and no candidate ever has weight zero
+	protected double maxWeight;
+	protected double minWeight;
 
 	private boolean[] changed;
 	private boolean[] changedChildren;
@@ -279,8 +312,12 @@ public class SubtreePatternTreeLikelihood extends SubtreePatternGenericTreeLikel
 		slot = new int[2][treeInput.get().getNodeCount()][patterns];
 		liveCount = new int[2][treeInput.get().getNodeCount()];
 		consensus = new byte[2][treeInput.get().getNodeCount()][patterns * stateCount];
+		consVersion = new long[2][treeInput.get().getNodeCount()];
+		maxWeight = maxWeightInput.get();
+		minWeight = minWeightInput.get();
 		initConsensusMerge();
 		initPatternScan();
+		initConsensusDistance();
 //        storeMap = new int[treeInput.get().getNodeCount()][patterns];
 
 		activeIndex = new int[treeInput.get().getNodeCount()];
@@ -1099,6 +1136,7 @@ public class SubtreePatternTreeLikelihood extends SubtreePatternGenericTreeLikel
 			consensusMerge.merge(consensus[activeIndLeft][leftNr],
 					consensus[activeIndRight][rightNr],
 					consensus[activeInd][nr], consensus[0][0].length, CONSENSUS_SCALE);
+			consVersion[activeInd][nr] = ++consClock;
 
 			// a pattern resolved the same way in both children keeps the child's answer,
 			// so both the decision array and the slot array start as copies of the left
@@ -1147,6 +1185,7 @@ public class SubtreePatternTreeLikelihood extends SubtreePatternGenericTreeLikel
 					System.arraycopy(consensus[activeIndLeft][n.getLeft().getNr()], 0, consensus[activeInd][n.getNr()],
 							0, consensus[0][0].length);
 				}
+				consVersion[activeInd][n.getNr()] = ++consClock;
 			}
 			getConsensusWithoutNode(n.getLeft(), ignore);
 			getConsensusWithoutNode(n.getRight(), ignore);
@@ -1165,8 +1204,8 @@ public class SubtreePatternTreeLikelihood extends SubtreePatternGenericTreeLikel
 			int[] map, int[] slot, int nodeLeft, int nodeRight, int node) {
 
 		// get the number of leaves below left and right
-		double sumleft = 0.01;
-		double sumright = 0.01;
+		double sumleft = 0;
+		double sumright = 0;
 		// accumulated in quarters so the inner loop stays integer
 		long diffLeft = 0;
 		long diffRight = 0;
@@ -1273,6 +1312,35 @@ public class SubtreePatternTreeLikelihood extends SubtreePatternGenericTreeLikel
 	public void reset() {
 		// undoes any previous calculation
 		System.arraycopy(storedActiveIndex, 0, activeIndex, 0, activeIndex.length);
+		System.arraycopy(storedActiveMutationsIndex, 0, activeMutationsIndex, 0, activeMutationsIndex.length);
+	}
+
+	/**
+	 * Scratch copies for {@link #beginScratch()}/{@link #endScratch()}, kept separate from the
+	 * store()/restore() snapshot so a pruned weight pass cannot clobber it. Without these the
+	 * defaults in EdgeWeights fall back to prestore()/reset(), which share storedActiveIndex: an
+	 * operator that runs two pruned passes (TargetedWilsonBalding does) then snapshots its own
+	 * scratch state, and activeIndex is left pointing at a buffer whose liveCount, slot and map
+	 * were never refreshed while mutations[] is current. The next likelihood evaluation reads a
+	 * child slot past the end of that child's edge buffer.
+	 */
+	private int[] scratchActiveIndex;
+	private int[] scratchActiveMutationsIndex;
+
+	@Override
+	public void beginScratch() {
+		if (scratchActiveIndex == null || scratchActiveIndex.length != activeIndex.length) {
+			scratchActiveIndex = new int[activeIndex.length];
+			scratchActiveMutationsIndex = new int[activeMutationsIndex.length];
+		}
+		System.arraycopy(activeIndex, 0, scratchActiveIndex, 0, activeIndex.length);
+		System.arraycopy(activeMutationsIndex, 0, scratchActiveMutationsIndex, 0, activeMutationsIndex.length);
+	}
+
+	@Override
+	public void endScratch() {
+		System.arraycopy(scratchActiveIndex, 0, activeIndex, 0, activeIndex.length);
+		System.arraycopy(scratchActiveMutationsIndex, 0, activeMutationsIndex, 0, activeMutationsIndex.length);
 	}
 
 	public void unstore() {
@@ -1354,6 +1422,22 @@ public class SubtreePatternTreeLikelihood extends SubtreePatternGenericTreeLikel
 	}
 
 	/** The vectorised pattern scan, or the scalar one if the vector module is absent. */
+	/** The vectorised consensus distance, or the scalar one if the vector module is absent. */
+	private void initConsensusDistance() {
+		if (!useSIMDInput.get() || !ModuleLayer.boot().findModule("jdk.incubator.vector").isPresent()) {
+			return;
+		}
+		try {
+			consensusDistance = (ConsensusDistance) Class
+					.forName("mixedemat.likelihood.ConsensusDistanceVec", true,
+							SubtreePatternTreeLikelihood.class.getClassLoader())
+					.getDeclaredConstructor().newInstance();
+		} catch (ReflectiveOperationException | LinkageError e) {
+			Log.warning("could not load the vector consensus distance (" + e + "), using the scalar one");
+		}
+		Log.warning("consensus distance: " + consensusDistance.describe());
+	}
+
 	private void initPatternScan() {
 		if (!useSIMDInput.get() || !ModuleLayer.boot().findModule("jdk.incubator.vector").isPresent()) {
 			return;
@@ -1504,7 +1588,7 @@ public class SubtreePatternTreeLikelihood extends SubtreePatternGenericTreeLikel
 		double totalLength = 0;
 
 		for (int i = 0; i < edgeMutations[0].length; i++) {
-			totalMut += edgeMutations[activeMutationsIndex[i]][i] - 0.01;
+			totalMut += edgeMutations[activeMutationsIndex[i]][i];
 			totalLength += treeInput.get().getNode(i).getLength();
 		}
 		avg_muts = totalMut / totalLength;
@@ -1528,7 +1612,7 @@ public class SubtreePatternTreeLikelihood extends SubtreePatternGenericTreeLikel
 
 	@Override
 	public double getEdgeWeights(int nodeNr) {
-		return Math.min(5, edgeMutations[activeMutationsIndex[nodeNr]][nodeNr]);
+		return minWeight + Math.min(maxWeight, edgeMutations[activeMutationsIndex[nodeNr]][nodeNr]);
 	}
 
 	@Override
@@ -1544,27 +1628,125 @@ public class SubtreePatternTreeLikelihood extends SubtreePatternGenericTreeLikel
 			for (int l = 0; l < consensus.length; l++) {
 				diff += Math.abs(currConsensus[l] - consensus[l]);
 			}
-			distances[k] = 1 / (0.1 + diff / (double) CONSENSUS_SCALE);
+			distances[k] = 1 / (minWeight + diff / (double) CONSENSUS_SCALE);
 		}		
 		return distances;
 	}
 	
 	@Override
 	public double[] getTargetWeightsInteger(int fromNodeNr, List<Integer> toNodeNrs) {
-		double[] distances = new double[toNodeNrs.size()];
-		byte[] currConsensus = getConsensus(fromNodeNr);
-		
-		for (int k = 0; k < toNodeNrs.size(); k++) {
-			int nodeNo = toNodeNrs.get(k);
-			byte[] consensus = getConsensus(nodeNo);
-			// calculate the distance between the two consensus, summed in quarters
-			long diff = 0;
-			for (int l = 0; l < consensus.length; l++) {
-				diff += Math.abs(currConsensus[l] - consensus[l]);
+		final int n = toNodeNrs.size();
+		final double[] distances = new double[n];
+		if (n == 0) {
+			return distances;
+		}
+		final TreeInterface tree = treeInput.get();
+		final Node[] nodes = tree.getNodesAsArray();
+		final int nodeCount = nodes.length;
+		if (targetDist == null || targetDist.length != nodeCount) {
+			targetDist = new long[nodeCount];
+			needStamp = new int[nodeCount];
+			targetStack = new int[nodeCount];
+			diffPat = new int[nodeCount][];
+			diffLen = new int[nodeCount];
+			diffParent = new int[nodeCount];
+			Arrays.fill(diffParent, -1);
+			diffVerP = new long[nodeCount];
+			diffVerC = new long[nodeCount];
+			needGen = 0;
+		}
+		final byte[] x = getConsensus(fromNodeNr);
+
+		// mark the requested nodes and everything on their paths to the root
+		if (++needGen == Integer.MAX_VALUE) {
+			Arrays.fill(needStamp, 0);
+			needGen = 1;
+		}
+		final int gen = needGen;
+		for (int k = 0; k < n; k++) {
+			Node v = nodes[toNodeNrs.get(k)];
+			while (v != null && needStamp[v.getNr()] != gen) {
+				needStamp[v.getNr()] = gen;
+				v = v.getParent();
 			}
-			distances[k] = 1 / (0.1 + diff / (double) CONSENSUS_SCALE);
-		}		
+		}
+
+		// d(x, child) = d(x, parent) + change over the patterns where child and parent differ.
+		// The sum telescopes along the path, so the result equals the full L1 distance exactly.
+		final int rootNr = tree.getRoot().getNr();
+		targetDist[rootNr] = consensusDistance.distance(x, getConsensus(rootNr), x.length);
+		int sp = 0;
+		targetStack[sp++] = rootNr;
+		while (sp > 0) {
+			final int v = targetStack[--sp];
+			final Node node = nodes[v];
+			if (node.isLeaf()) {
+				continue;
+			}
+			final byte[] pc = getConsensus(v);
+			final long pver = consVersion[activeIndex[v]][v];
+			final int left = node.getLeft().getNr();
+			final int right = node.getRight().getNr();
+			if (needStamp[left] == gen) {
+				targetDist[left] = targetDist[v] + edgeDelta(x, pc, pver, v, left);
+				targetStack[sp++] = left;
+			}
+			if (needStamp[right] == gen) {
+				targetDist[right] = targetDist[v] + edgeDelta(x, pc, pver, v, right);
+				targetStack[sp++] = right;
+			}
+		}
+
+		for (int k = 0; k < n; k++) {
+			distances[k] = 1 / (minWeight + targetDist[toNodeNrs.get(k)] / (double) CONSENSUS_SCALE);
+		}
 		return distances;
+	}
+
+	/**
+	 * Change in the L1 distance to x when moving from parent p (consensus pc, stamp pver) to its
+	 * child c, in quarters. Uses the cached list of patterns where the two consensus vectors
+	 * differ, rebuilding it from the bytes when either buffer has been rewritten since.
+	 */
+	private long edgeDelta(final byte[] x, final byte[] pc, final long pver, final int p, final int c) {
+		final byte[] cc = getConsensus(c);
+		final long cver = consVersion[activeIndex[c]][c];
+		final int states = stateCount;
+		int[] list = diffPat[c];
+		if (diffParent[c] != p || diffVerP[c] != pver || diffVerC[c] != cver) {
+			if (list == null) {
+				list = new int[16];
+			}
+			final int len = pc.length;
+			int m = 0;
+			int from = 0;
+			while (from < len) {
+				final int mis = Arrays.mismatch(pc, from, len, cc, from, len);
+				if (mis < 0) {
+					break;
+				}
+				final int pattern = (from + mis) / states;
+				if (m == list.length) {
+					list = Arrays.copyOf(list, 2 * m);
+				}
+				list[m++] = pattern;
+				from = (pattern + 1) * states;
+			}
+			diffPat[c] = list;
+			diffLen[c] = m;
+			diffParent[c] = p;
+			diffVerP[c] = pver;
+			diffVerC[c] = cver;
+		}
+		final int m = diffLen[c];
+		long d = 0;
+		for (int t = 0; t < m; t++) {
+			final int b = list[t] * states;
+			for (int j = b; j < b + states; j++) {
+				d += Math.abs(x[j] - cc[j]) - Math.abs(x[j] - pc[j]);
+			}
+		}
+		return d;
 	}
 
 
@@ -1582,7 +1764,7 @@ public class SubtreePatternTreeLikelihood extends SubtreePatternGenericTreeLikel
 
 	@Override
 	public double minEdgeWeight() {		
-		return 0.01;
+		return minWeight;
 	}
 
 
