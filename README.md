@@ -19,8 +19,12 @@ To move them to the Felsenstein likelihood, add fullyConstantSites="felsenstein"
 
 ` <data id="PIonly" fullyConstantSites="felsenstein" spec="mixedemat.alignment.SubtreePatternParsimonyFilteredAlignment" alignment="@SimDataset"
        	keepInformative="true"  keepConstant="false"/>
+              
   <data id="nonPI" fullyConstantSites="felsenstein"  spec="mixedemat.alignment.ParsimonyFilteredAlignment" alignment="@SimDataset"
        	keepInformative="false" keepConstant="false" includeConstantSites="true"/> `
+
+### Interval scaling
+To use faster coalescent interval calculations, replace `beast.base.evolution.tree.TreeIntervals` with `mixedemat.coalescent.IncrementalTreeIntervals`
 
 
 ### Caveats
