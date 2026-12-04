@@ -29,3 +29,5 @@ To use faster coalescent interval calculations, replace `beast.base.evolution.tr
 
 ### Caveats
 The reported log likelihood includes a Jacobian term branch length for each mutation. The reported likelihood should not be used for model comparisons such as marginal likelihood estimation.
+
+Likelihood scaling cannot be used with subtree pattern likelihoods. Subtree pattern likelihoods may not start with a random starting tree; UPGMA starting trees should be used.
