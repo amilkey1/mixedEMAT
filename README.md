@@ -17,11 +17,13 @@ Constant sites (without unknowns) can be routed to the Felsenstein likelihood or
 
 To move them to the Felsenstein likelihood, add fullyConstantSites="felsenstein" to the parsimony informative and uninformative alignments. Ex:
 
-` <data id="PIonly" fullyConstantSites="felsenstein" spec="mixedemat.alignment.SubtreePatternParsimonyFilteredAlignment" alignment="@SimDataset"
+```
+<data id="PIonly" fullyConstantSites="felsenstein" spec="mixedemat.alignment.SubtreePatternParsimonyFilteredAlignment" alignment="@SimDataset"
        	keepInformative="true"  keepConstant="false"/>
               
-  <data id="nonPI" fullyConstantSites="felsenstein"  spec="mixedemat.alignment.ParsimonyFilteredAlignment" alignment="@SimDataset"
-       	keepInformative="false" keepConstant="false" includeConstantSites="true"/> `
+<data id="nonPI" fullyConstantSites="felsenstein"  spec="mixedemat.alignment.ParsimonyFilteredAlignment" alignment="@SimDataset"
+       	keepInformative="false" keepConstant="false" includeConstantSites="true"/>
+```
 
 ### Interval scaling
 To use faster coalescent interval calculations, replace `beast.base.evolution.tree.TreeIntervals` with `mixedemat.coalescent.IncrementalTreeIntervals`
