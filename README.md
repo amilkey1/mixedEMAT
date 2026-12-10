@@ -25,6 +25,22 @@ To move them to the Felsenstein likelihood, add fullyConstantSites="felsenstein"
        	keepInformative="false" keepConstant="false" includeConstantSites="true"/>
 ```
 
+### Subtree pattern likelihoods
+To use faster subtree pattern likelihoods, use 
+
+```
+<data id="PIonly" spec="mixedemat.alignment.SubtreePatternParsimonyFilteredAlignment"....
+```
+
+and
+```
+<distribution id="treeLikelihood" spec="mixedemat.likelihood.SubtreePatternTreeLikelihood"
+                data="@PIonly" tree="@Tree.t:myTree" useSIMD="true">
+      <siteModel idref="SiteModel"/>
+      <branchRateModel idref="clock"/>
+  </distribution>
+```
+
 ### Interval scaling
 To use faster coalescent interval calculations, replace `beast.base.evolution.tree.TreeIntervals` with `mixedemat.coalescent.IncrementalTreeIntervals`
 
