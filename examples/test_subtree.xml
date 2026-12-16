@@ -1,0 +1,192 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+
+<beast version="2.7"
+       namespace="beast.pkgmaker
+                 :beast.base.inference
+                 :beast.base.evolution.alignment
+                 :beast.base.evolution.tree
+                 :beast.base.evolution.tree.coalescent
+                 :beast.base.evolution.sitemodel
+                 :beast.base.evolution.substitutionmodel
+                 :beast.base.evolution.likelihood
+                 :beast.base.evolution.operator
+                 :beast.base.inference.parameter
+                 :mixedemat.operatorschedule
+                 :mixedemat.alignment">
+
+    <!-- Alignment -->
+    <data id="alignment" dataType="nucleotide">
+        <sequence id="seq_Taxon1" taxon="Taxon1" totalcount="4">AATA</sequence>
+        <sequence id="seq_Taxon2" taxon="Taxon2" totalcount="4">AACG</sequence>
+        <sequence id="seq_Taxon3" taxon="Taxon3" totalcount="4">TTCG</sequence>
+        <sequence id="seq_Taxon4" taxon="Taxon4" totalcount="4">TTCG</sequence>
+
+    </data>
+    
+    <!-- substitution model -->
+    <substModel id="substModel" spec="HKY">
+    	<kappa id="kappa" spec="parameter.RealParameter" value="2.0"/>
+    	<frequencies id="freqs" spec="Frequencies">
+    		<frequencies id="freqParameter" spec="parameter.RealParameter"
+    		value="0.25 0.25 0.25 0.25" dimension="4" lower="0.0" upper="1.0" estimate="true"/>
+    	</frequencies>
+    </substModel>
+    
+	<!-- Site Model -->
+    <siteModel id="siteModel" spec="SiteModel" substModel="@substModel"/>
+    
+    <!-- Parsimony Informative Alignment -->
+	<distribution id="informativeLikelihood" spec="mixedemat.likelihood.SubtreePatternTreeLikelihood" tree="@tree" siteModel="@siteModel" scaling="none">
+		<data id="informativeSites" 
+			spec="mixedemat.alignment.SubtreePatternParsimonyFilteredAlignment" 
+			alignment="@alignment" 
+			keepInformative="true"
+			keepConstant="false"/>
+	</distribution>
+
+    <!-- Parsimony Uninformative Alignment -->
+	<distribution id="uninformativeLikelihood" spec="mixedemat.likelihood.EmatLikelihood" tree="@tree" siteModel="@siteModel" substitutionModel="@substModel" mutationStore="@mutationStore">
+		<data id="uninformativeSites" 
+			spec="mixedemat.alignment.ParsimonyFilteredAlignment" 
+			alignment="@alignment" 
+			keepInformative="false"
+			keepConstant="false"
+			includeConstantSites="true"/>
+	</distribution>
+
+    <!-- Random Starting Tree -->
+    <tree id="tree" spec="RandomTree">
+        <taxonset id="taxa" spec="TaxonSet" alignment="@alignment"/>
+        <populationModel id="popModel" spec="ConstantPopulation">
+            <parameter id="initPopSize" spec="RealParameter" name="popSize" value="1.0"/>
+        </populationModel>
+    </tree>
+
+    <!-- MCMC settings -->
+    <run id="mcmc" spec="MCMC" chainLength="10000">
+    
+    	<state id="state" storeEvery="100">
+    		<stateNode idref="tree"/>
+    		<stateNode idref="kappa"/>
+    		<stateNode idref="freqParameter"/>
+    		<stateNode id="popSize" spec="parameter.RealParameter" value="1.0" lower="0.0"/>
+            
+            <!-- call MutationStore -->
+            <stateNode id="mutationStore"
+            	spec="mixedemat.mutations.MutationStore" 
+            	tree="@tree"
+            	data="@uninformativeSites"/>
+        </state>
+        
+		<!-- Posterior -->
+        <distribution id="posterior" spec="CompoundDistribution">
+        	<!-- Prior -->
+				<distribution id="prior" spec="CompoundDistribution">
+					<!-- LogNormal prior for kappa -->
+    				<distribution id="KappaPrior" spec="beast.base.inference.distribution.Prior" x="@kappa">
+        				<distr spec="beast.base.inference.distribution.LogNormalDistributionModel" M="1.0" S="1.25"/>
+    				</distribution>
+    
+				<!-- constant-size coalescent; the intervals are updated from the previous state instead of re-sorted -->
+				<distribution id="coalescent" spec="Coalescent">
+					<treeIntervals id="TreeIntervals" spec="mixedemat.coalescent.IncrementalTreeIntervals" tree="@tree"/>
+					<populationModel id="ConstantPopulation" spec="ConstantPopulation" popSize="@popSize"/>
+				</distribution>
+
+				<distribution id="PopSizePrior" spec="beast.base.inference.distribution.Prior" x="@popSize">
+					<distr spec="beast.base.inference.distribution.OneOnX"/>
+				</distribution>
+        	</distribution>
+        	
+        	<!-- Likelihood -->
+        	<distribution id="likelihood" spec="CompoundDistribution">
+				<distribution idref="informativeLikelihood"/>
+            	<distribution idref="uninformativeLikelihood"/>
+        	</distribution>
+        	
+        </distribution>
+        
+        <!-- custom operators -->
+        <operator id="MutationTriangleOperator" 
+              spec="mixedemat.operators.MutationTriangleOperator" 
+              tree="@tree"
+              mutationStore="@mutationStore"
+              likelihood="@uninformativeLikelihood"
+              weight="1.0"/>
+              
+		<operator id="MutationTimeOperator" 
+              spec="mixedemat.operators.MutationTimeOperator" 
+              tree="@tree"
+              mutationStore="@mutationStore"
+              weight="1.0"/>
+              
+		<operator id="MutationBranchOperator" 
+              spec="mixedemat.operators.MutationBranchOperator" 
+              tree="@tree"
+              mutationStore="@mutationStore"
+              likelihood="@uninformativeLikelihood"
+              weight="1.0"/>
+              
+		<operator id="MutationClassOperator"
+      		spec="mixedemat.operators.MutationClassOperator"
+      		tree="@tree"
+      		mutationStore="@mutationStore"
+      		likelihood="@uninformativeLikelihood"
+      		weight="1.0"/>
+      		
+      <operator id="MutationDetourOperator"
+      		spec="mixedemat.operators.MutationDetourOperator"
+      		tree="@tree"
+      		mutationStore="@mutationStore"
+      		weight="1.0"/>
+      		
+		<operator id="RootStateOperator"
+      		spec="mixedemat.operators.RootStateOperator"
+      		tree="@tree"
+      		mutationStore="@mutationStore"
+      		likelihood="@uninformativeLikelihood"
+      		weight="1.0"/>
+      		
+		<operator id="RootUniformOperator"
+      		spec="mixedemat.operators.RootUniformOperator"
+      		tree="@tree"
+      		mutationStore="@mutationStore"
+      		likelihood="@uninformativeLikelihood"
+      		weight="1.0"/>
+              
+       <!-- Standard Tree Operators -->
+        <operator id="WilsonBalding" spec="WilsonBalding" tree="@tree" weight="0.0"/>
+        <operator id="SubtreeSlide" spec="SubtreeSlide" tree="@tree" weight="0.0"/>
+        
+        <!-- scale kappa operator -->
+        <operator id="KappaScaler" spec="ScaleOperator" parameter="@kappa" scaleFactor="0.75" weight="0.0"/>
+
+      <!-- Screen Output -->
+        <logger id="screenlog" logEvery="1000">
+        	<log idref="posterior"/>
+            <log idref="informativeLikelihood"/>
+            <log idref="uninformativeLikelihood"/>
+            <log idref="likelihood"/>
+    		<log idref="freqParameter"/>
+    		<log id="treeStats" spec="beast.base.evolution.tree.TreeStatLogger" tree="@tree"/>
+    		<log spec="mixedemat.logger.MutationCountLogger" mutationStore="@mutationStore" tree="@tree" mode="total"/>
+        </logger>
+
+		<!-- Tree file output-->
+		<logger id="treelog" spec="Logger" fileName="sample.trees" logEvery="1000" mode="tree">
+			<log idref="tree"/>
+		</logger>
+		
+		<!-- Log file output-->
+		<logger id="logger" spec="Logger" fileName="sim.log" logEvery="1000">
+			<log idref="posterior"/>
+            <log idref="informativeLikelihood"/>
+            <log idref="uninformativeLikelihood"/>
+            <!-- <log idref="constantLikelihood"/> -->
+            <log idref="likelihood"/>
+    		<log idref="freqParameter"/>
+    		<!-- <log id="treeStats" spec="beast.base.evolution.tree.TreeStatLogger" tree="@tree"/> -->
+    		<log spec="mixedemat.logger.MutationCountLogger" mutationStore="@mutationStore" tree="@tree" mode="total"/>
+		</logger>
+    </run>
+</beast>
