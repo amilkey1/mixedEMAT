@@ -1,5 +1,14 @@
 package mixedemat.likelihood;
 
+import static mixedemat.kernels.ConsensusDistance.CONSENSUS_SCALE;
+
+import mixedemat.kernels.PatternScan;
+import mixedemat.kernels.PatternScanVec;
+import mixedemat.kernels.ConsensusDistance;
+import mixedemat.kernels.ConsensusDistanceVec;
+import mixedemat.kernels.ConsensusMerge;
+import mixedemat.kernels.ConsensusMergeVec;
+
 import java.util.*;
 
 import beast.base.core.Description;
@@ -145,7 +154,6 @@ public class SubtreePatternTreeLikelihood extends SubtreePatternGenericTreeLikel
 	// as a byte -- 0, 1, 2, 4 -- which is exact, and 8x smaller than the double array it
 	// replaces (1.24 GB -> 0.16 GB on a 3200 taxon alignment). Decode with / CONSENSUS_SCALE.
 	// package visible so the vector consensus distance can size its accumulation blocks
-	static final int CONSENSUS_SCALE = 4;
 	private byte[][][] consensus;
 
 	// scalar unless the incubating vector module is present, see initConsensusMerge()
@@ -1289,11 +1297,6 @@ public class SubtreePatternTreeLikelihood extends SubtreePatternGenericTreeLikel
 				likelihoodCore.store();
 			}
 			System.arraycopy(m_branchLengths, 0, storedBranchLengths, 0, m_branchLengths.length);
-
-			if (operatorUpdated) {
-				operatorUpdated = false;
-				return;
-			}
 			System.arraycopy(activeIndex, 0, storedActiveIndex, 0, activeIndex.length);
 			System.arraycopy(activeMutationsIndex, 0, storedActiveMutationsIndex, 0, activeMutationsIndex.length);
 		}
@@ -1313,6 +1316,13 @@ public class SubtreePatternTreeLikelihood extends SubtreePatternGenericTreeLikel
 		// undoes any previous calculation
 		System.arraycopy(storedActiveIndex, 0, activeIndex, 0, activeIndex.length);
 		System.arraycopy(storedActiveMutationsIndex, 0, activeMutationsIndex, 0, activeMutationsIndex.length);
+		// ...and the pending update with it. reset() is called when a proposal bails out with
+		// -infinity, which MCMC answers with state.restore() but NOT restoreCalculationNodes()
+		// (gated on !requiresStateInitialisation(), which defaults to true), so calculateLogP()
+		// never runs and never clears this. Left true it makes the NEXT proposal skip both its
+		// store() snapshot and its refreshTopology()/markAndGetMutationsFlat(), evaluating a new
+		// tree against the layout built for the previous one.
+		operatorUpdated = false;
 	}
 
 	/**
@@ -1429,7 +1439,7 @@ public class SubtreePatternTreeLikelihood extends SubtreePatternGenericTreeLikel
 		}
 		try {
 			consensusDistance = (ConsensusDistance) Class
-					.forName("mixedemat.likelihood.ConsensusDistanceVec", true,
+					.forName("mixedemat.kernels.ConsensusDistanceVec", true,
 							SubtreePatternTreeLikelihood.class.getClassLoader())
 					.getDeclaredConstructor().newInstance();
 		} catch (ReflectiveOperationException | LinkageError e) {
@@ -1444,7 +1454,7 @@ public class SubtreePatternTreeLikelihood extends SubtreePatternGenericTreeLikel
 		}
 		try {
 			patternScan = (PatternScan) Class
-					.forName("mixedemat.likelihood.PatternScanVec", true,
+					.forName("mixedemat.kernels.PatternScanVec", true,
 							SubtreePatternTreeLikelihood.class.getClassLoader())
 					.getDeclaredConstructor().newInstance();
 		} catch (ReflectiveOperationException | LinkageError e) {
@@ -1464,7 +1474,7 @@ public class SubtreePatternTreeLikelihood extends SubtreePatternGenericTreeLikel
 		}
 		try {
 			consensusMerge = (ConsensusMerge) Class
-					.forName("mixedemat.likelihood.ConsensusMergeVec", true,
+					.forName("mixedemat.kernels.ConsensusMergeVec", true,
 							SubtreePatternTreeLikelihood.class.getClassLoader())
 					.getDeclaredConstructor().newInstance();
 		} catch (ReflectiveOperationException | LinkageError e) {

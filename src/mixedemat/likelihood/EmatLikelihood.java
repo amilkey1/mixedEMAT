@@ -1,5 +1,8 @@
 package mixedemat.likelihood;
 
+import mixedemat.kernels.ConstantLikelihoodCore;
+import mixedemat.kernels.GammaConstantLikelihoodCore;
+
 //BEAST2 base class import
 import beast.base.core.Description;
 import beast.base.core.Input;
@@ -56,6 +59,15 @@ public class EmatLikelihood extends TreeLikelihood {
 
 	private double[] cachedCategoryRates;
 	private double[] cachedCategoryProportions;
+	/**
+	 * The logs of the two arrays above. categoryCorrection runs once per mutation site and
+	 * took the log of every category rate and proportion each time, which with four gamma
+	 * categories is eight logs per site for values that only change when the site model
+	 * does. They are cached here, alongside the rates themselves and under the same
+	 * invalidation, leaving only the log-sum-exp that genuinely varies.
+	 */
+	private double[] cachedLogCategoryRates;
+	private double[] cachedLogCategoryProportions;
 	private boolean categoryCacheValid = false;
 
 	// reusable scratch buffers for categoryCorrection, avoiding a pair of fresh
@@ -575,6 +587,12 @@ public class EmatLikelihood extends TreeLikelihood {
 		if (siteModelChangedThisCall) {
 			cachedCategoryRates = m_siteModel.getCategoryRates(null);
 			cachedCategoryProportions = m_siteModel.getCategoryProportions(null);
+			cachedLogCategoryRates = new double[cachedCategoryRates.length];
+			cachedLogCategoryProportions = new double[cachedCategoryProportions.length];
+			for (int c = 0; c < cachedCategoryRates.length; c++) {
+				cachedLogCategoryRates[c] = Math.log(cachedCategoryRates[c]);
+				cachedLogCategoryProportions[c] = Math.log(cachedCategoryProportions[c]);
+			}
 			categoryCacheValid = true;
 		}
 
@@ -714,7 +732,8 @@ public class EmatLikelihood extends TreeLikelihood {
 		}
 
 		double[] categRates = cachedCategoryRates;
-		double[] categProportions = cachedCategoryProportions;
+		double[] logCategRates = cachedLogCategoryRates;
+		double[] logCategProportions = cachedLogCategoryProportions;
 
 		if (categoryCorrectionWith == null || categoryCorrectionWith.length != numCat) {
 			categoryCorrectionWith = new double[numCat];
@@ -727,8 +746,8 @@ public class EmatLikelihood extends TreeLikelihood {
 		double maxWithout = Double.NEGATIVE_INFINITY;
 
 		for (int c = 0; c < numCat; c++) {
-			without[c] = Math.log(categProportions[c]) + charged * categRates[c];
-			with[c] = without[c] + event + nMutations * Math.log(categRates[c])
+			without[c] = logCategProportions[c] + charged * categRates[c];
+			with[c] = without[c] + event + nMutations * logCategRates[c]
 					+ difference * categRates[c];
 
 			if (with[c] > maxWith) {
@@ -822,6 +841,15 @@ public class EmatLikelihood extends TreeLikelihood {
 			}
 			int nodeId = node.getNr();
 			int count = mutationStore.getMutationCount(nodeId);
+			if (count == 0) {
+				continue;
+			}
+
+			// the branch is the same for every mutation on it, so its time, that time's log
+			// and whether the node is a tip are read once here rather than per mutation
+			final boolean isLeaf = node.isLeaf();
+			final double branchTime = node.getLength() * branchRateModel.getRateForBranch(node);
+			final double logBranchTime = Math.log(branchTime);
 
 			for (int index = 0; index < count; index++) {
 				int site = mutationStore.getSiteIndex(nodeId, index);
@@ -829,7 +857,7 @@ public class EmatLikelihood extends TreeLikelihood {
 					continue;
 				}
 				
-				if (!node.isLeaf()) {
+				if (!isLeaf) {
 					// mutations may be on internal nodes (can happen if root state is not the most common tip state)
 					TwoMutationPieces pieces = notClosedFormPieces(site, logQ, exitRate, logFreq);
 					if (pieces == null) {
@@ -844,10 +872,9 @@ public class EmatLikelihood extends TreeLikelihood {
 				byte from = recordedRoot; // from always equals root for 1 mutation on a tip
 				byte to = mutationStore.getToState(nodeId, index);
 
-				double branchTime = node.getLength() * branchRateModel.getRateForBranch(node);
 				double branchLength = (1.0 - mutationStore.getMutationTimes(nodeId, index)) * branchTime;
 
-				double event = logQ[from][to] + Math.log(branchTime);
+				double event = logQ[from][to] + logBranchTime;
 				double difference = (exitRate[from] - exitRate[to]) * branchLength;
 
 				logPcorrection += categoryCorrection(-exitRate[from] * knownLength(site), event,

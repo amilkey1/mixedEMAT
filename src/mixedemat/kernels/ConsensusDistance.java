@@ -1,4 +1,4 @@
-package mixedemat.likelihood;
+package mixedemat.kernels;
 
 /**
  * Summed absolute difference between two consensus vectors, in quarters.
@@ -12,6 +12,9 @@ package mixedemat.likelihood;
  * {@code --add-modules jdk.incubator.vector} on the scalar one. Both return the same sum.
  */
 public class ConsensusDistance {
+
+	/** Consensus entries are stored in quarters; divide by this for the value. */
+	public static final int CONSENSUS_SCALE = 4;
 
 	public long distance(byte[] a, byte[] b, int length) {
 		long diff = 0;

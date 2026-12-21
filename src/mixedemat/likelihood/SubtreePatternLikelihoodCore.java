@@ -194,6 +194,7 @@ public class SubtreePatternLikelihoodCore extends LikelihoodCore {
 
 				sum += frequencies[i] * partials[v];
 				v++;
+					
 			}
 			outLogLikelihoods[k] = Math.log(sum) + getLogScalingFactor(k);
 		}

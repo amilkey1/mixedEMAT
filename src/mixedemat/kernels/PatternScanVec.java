@@ -1,4 +1,4 @@
-package mixedemat.likelihood;
+package mixedemat.kernels;
 
 import jdk.incubator.vector.IntVector;
 import jdk.incubator.vector.VectorMask;

@@ -1,4 +1,4 @@
-package mixedemat.likelihood;
+package mixedemat.kernels;
 
 import java.util.Arrays;
 

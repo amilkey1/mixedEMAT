@@ -1,4 +1,4 @@
-package mixedemat.likelihood;
+package mixedemat.kernels;
 
 import jdk.incubator.vector.ByteVector;
 import jdk.incubator.vector.VectorOperators;

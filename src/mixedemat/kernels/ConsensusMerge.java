@@ -1,4 +1,4 @@
-package mixedemat.likelihood;
+package mixedemat.kernels;
 
 /**
  * The consensus merge from {@link SubtreePatternTreeLikelihood}: for every element of two children's

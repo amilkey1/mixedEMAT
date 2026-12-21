@@ -17,6 +17,14 @@
         <!-- same likelihood, but the edge-weight queries walk the tree carrying a consensus
              difference instead of comparing a full consensus vector per candidate -->
         <provider classname="mixedemat.likelihood.DeltaTargetTreeLikelihood"/>
+        <!-- same likelihood again, but the edge weights are exact Fitch parsimony counts and the
+             target distances come from parsimony state sets, instead of consensus vectors -->
+        <provider classname="mixedemat.likelihood.ParsimonyTargetTreeLikelihood"/>
+        <!-- same again, but the target distances come from one tree traversal carrying a running
+             disjoint-pattern count instead of a full state-set comparison per candidate -->
+        <provider classname="mixedemat.likelihood.DeltaParsimonyTargetTreeLikelihood"/>
+        <!-- debugging only: cross-checks the incremental layout against a full rebuild -->
+        <provider classname="mixedemat.likelihood.AuditTreeLikelihood"/>
 
         <provider classname="mixedemat.operators.MutationTimeOperator"/>
         <provider classname="mixedemat.operators.MutationBranchOperator"/>
