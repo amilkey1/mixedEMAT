@@ -36,6 +36,19 @@ import beast.pkgmgmt.PackageManager;
 @Description("Alignment whose first four patterns are the constant columns, one per state, followed by the real data. Those four reserve the slots a subtree pattern core redirects every monomorphic subtree to.")
 public class SubtreePatternAlignment extends Alignment {
 
+	/**
+	 * After calcPatterns the patterns are grouped:
+	 * [0, constantPatternCount) constant -- the appended columns, always first;
+	 * [constantPatternCount, informativePatternEnd) parsimony-informative;
+	 * [informativePatternEnd, getPatternCount()) variable but uninformative (singletons).
+	 * The likelihood is order-independent; the parsimony machinery reads only the middle block.
+	 */
+	protected int constantPatternCount = 0;
+	protected int informativePatternEnd = 0;
+
+	public int getConstantPatternCount() { return constantPatternCount; }
+	public int getInformativePatternEnd() { return informativePatternEnd; }
+
 	public SubtreePatternAlignment() {
     	if (types.size() == 0) {
     		findDataTypes();    		
@@ -310,6 +323,9 @@ public class SubtreePatternAlignment extends Alignment {
             patternIndex[i] = Arrays.binarySearch(sitePatterns, sites, comparator);
         }
 
+        // patternIndex is resolved; sitePatterns no longer needs to stay sorted
+        groupPatterns(taxonCount);
+
         if (siteWeights != null) {
             Arrays.fill(patternWeight, 0);
             for (int i = 0; i < siteCount; i++) {
@@ -357,4 +373,77 @@ public class SubtreePatternAlignment extends Alignment {
         }
     } // calcPatterns
 
-} // class Data
+	/**
+	 * Permutes the patterns into [constant | parsimony-informative | variable uninformative]
+	 * and remaps patternIndex so every site still resolves to its pattern. The sort in
+	 * calcPatterns already puts the appended constant columns at 0..stateCount-1, which the
+	 * weight correction there relies on; this keeps them there and only regroups the rest.
+	 * Informative = at least two states each observed in at least two taxa; anything else
+	 * costs the same number of changes on every topology.
+	 */
+	private void groupPatterns(final int taxonCount) {
+		final int n = sitePatterns.length;
+		final int stateCount = stateCounts.get(0);
+
+		final int[] rank = new int[n];
+		for (int p = 0; p < n; p++) {
+			final int[] c = new int[stateCount];
+			for (int t = 0; t < taxonCount; t++) {
+				final int st = sitePatterns[p][t];
+				if (st >= 0 && st < stateCount) {
+					c[st]++;
+				}
+			}
+			int distinct = 0, repeated = 0;
+			for (int st = 0; st < stateCount; st++) {
+				if (c[st] > 0) {
+					distinct++;
+				}
+				if (c[st] > 1) {
+					repeated++;
+				}
+			}
+			rank[p] = distinct <= 1 ? 0 : (repeated >= 2 ? 1 : 2);
+		}
+
+		for (int i = 0; i < Math.min(stateCount, n); i++) {
+			if (rank[i] != 0) {
+				throw new IllegalStateException(getID() + ": expected the " + stateCount
+						+ " appended constant patterns first, but pattern " + i + " is variable");
+			}
+		}
+
+		final Integer[] order = new Integer[n];
+		for (int p = 0; p < n; p++) {
+			order[p] = p;
+		}
+		Arrays.sort(order, (x, y) -> rank[x] != rank[y] ? rank[x] - rank[y] : x - y);
+
+		final int[][] newPatterns = new int[n][];
+		final int[] newWeight = new int[n];
+		final int[] moved = new int[n];
+		for (int k = 0; k < n; k++) {
+			final int p = order[k];
+			newPatterns[k] = sitePatterns[p];
+			newWeight[k] = patternWeight[p];
+			moved[p] = k;
+		}
+		sitePatterns = newPatterns;
+		patternWeight = newWeight;
+		for (int i = 0; i < patternIndex.length; i++) {
+			patternIndex[i] = moved[patternIndex[i]];
+		}
+
+		constantPatternCount = 0;
+		while (constantPatternCount < n && rank[order[constantPatternCount]] == 0) {
+			constantPatternCount++;
+		}
+		informativePatternEnd = constantPatternCount;
+		while (informativePatternEnd < n && rank[order[informativePatternEnd]] == 1) {
+			informativePatternEnd++;
+		}
+		Log.info.println(getID() + ": " + constantPatternCount + " constant, "
+				+ (informativePatternEnd - constantPatternCount) + " parsimony-informative, "
+				+ (n - informativePatternEnd) + " variable uninformative patterns");
+	}
+}

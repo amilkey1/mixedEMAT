@@ -1,4 +1,4 @@
-package mixedemat.likelihood;
+package mixedemat.kernels;
 
 import jdk.incubator.vector.ByteVector;
 import jdk.incubator.vector.IntVector;
@@ -22,7 +22,7 @@ public class ConsensusDistanceVec extends ConsensusDistance {
 	private static final VectorSpecies<Integer> I = IntVector.SPECIES_PREFERRED;
 
 	/** Most vectors that can be summed in a byte lane before Byte.MAX_VALUE is in reach. */
-	private static final int BLOCK = Byte.MAX_VALUE / SubtreePatternTreeLikelihood.CONSENSUS_SCALE;
+	private static final int BLOCK = Byte.MAX_VALUE / CONSENSUS_SCALE;
 
 	/** How many int vectors one byte vector widens into. */
 	private static final int PARTS = S.length() / I.length();

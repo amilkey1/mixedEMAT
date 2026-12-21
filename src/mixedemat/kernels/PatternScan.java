@@ -1,4 +1,4 @@
-package mixedemat.likelihood;
+package mixedemat.kernels;
 
 /**
  * Decides which patterns are still unresolved at a node.
